@@ -27,6 +27,8 @@ rather than taken on trust.
 | EAM-P01-DEF-004 | P2 | `ComposableRuntime` test writes into the repository (non-hermetic) | **CLOSED** | `047e848` |
 | EAM-P01-DEF-005 | P1 | Harness discovery never exits when a harness blocks on `--version` | **CLOSED** | `107f150`, `fee7aa1` |
 | EAM-P01-DEF-011 | P2 | Other test suites still write repo-local `.eamilos/` state | **OPEN** | — |
+| EAM-P01-DEF-012 | P1 | Workspace containment was textual — a symlink escaped the workspace | **CLOSED** | `4c3e716` |
+| EAM-P01-DEF-013 | P1 | Session stop waited a flat 3s, never escalated, leaked grandchildren | **CLOSED** | `5bd8b00` |
 
 Severity definitions (per MD-001): **P0** = prevents install, build, launch, configuration,
 discovery, or invocation of a real harness, or causes unauthorised charge, destructive write,
@@ -220,3 +222,97 @@ a fresh clone's own working tree is a test input.
 **Status.** Open, scheduled for CP-10 (isolation and regression), not yet repaired. Fixing it
 means giving each suite an isolated root, which is a broader change than CP-06 warranted and
 should not be smuggled in under a discovery defect.
+
+---
+
+## EAM-P01-DEF-012 — Symlink escapes workspace containment (P1) — CLOSED
+
+**Observed.** A workspace containing `link -> ../outside` accepted `link/target.txt` as safe. The
+write landed outside the workspace: `../outside/victim.txt` was overwritten with attacker content.
+
+**Reproduced.** Real directories, real symlinks, no mocking — the defect is about what the OS does
+with a path. Verified through `PathValidator` directly, then end-to-end against the exact sequence
+`Workspace.writeArtifact` performs.
+
+**Diagnosis.** Containment was decided **textually**. The validator rejected `..`, absolute paths and
+any string that escaped lexically, then approved the remainder. A symlink contains no traversal
+sequence and resolves *lexically* under the root, so it passed every check — while the OS followed it
+out of the sandbox. The check was correct about strings and wrong about filesystems.
+
+**Repair.** Containment is now decided on the **real** path. `realPathOf()` fully resolves a target
+and tolerates two cases that a naive `realpath` mishandles:
+
+- **Target does not exist yet** (the normal case on a write): resolve the deepest existing ancestor,
+  then rejoin the missing segments, so the comparison is against a real base rather than a guess.
+- **Dangling symlink:** the link is followed by hand, because "target missing" must not be read as
+  "nothing to escape to". My first version of the helper made exactly that mistake and walked past a
+  dangling link; the regression test caught it before commit.
+
+Symlink loops are depth-guarded, and resolution that cannot be trusted is **refused**, not assumed
+safe. New rejection rule: `SYMLINK_ESCAPE`.
+
+**Verification.**
+
+| Check | Result |
+|---|---|
+| 8 new regression tests | pass |
+| same tests on pre-repair code | **4 fail**, including the end-to-end write |
+| symlink staying inside workspace | still allowed (no false positive) |
+| workspace root reached via a symlink | still usable |
+| ordinary nested / new paths (`src/deep/new/file.ts`) | still allowed |
+| `PATH_TRAVERSAL` / `ABSOLUTE_PATH` | unchanged |
+| installed package | `safe=false rule=SYMLINK_ESCAPE` |
+
+**Not claimed.** This is path containment, not a sandbox. It constrains paths that pass through
+`PathValidator`; it does not confine a harness process, which can still write wherever its own
+permissions allow. `StagingWorkspace` copies trees with its own code path and was **not audited**.
+
+---
+
+## EAM-P01-DEF-013 — Session stop is slow, non-escalating and leaks processes (P1) — CLOSED
+
+**Observed**, with real processes through `TerminalSessionManager`:
+
+| Fixture | Before repair |
+|---|---|
+| Session exits on SIGINT | `stopSession` took **3001 ms** |
+| Session ignores SIGINT | stopped only after the flat wait; no escalation attempted |
+| Session spawns `sleep 300` | **grandchild alive after stop**, holding the inherited pipes |
+| Session ignores INT and TERM | never SIGKILLed |
+
+The grandchild survivor also kept the *host* process alive, so the diagnostic probe itself had to be
+killed — the same event-loop pin as DEF-005, arriving through a different door.
+
+**Diagnosis.** `stopSession` wrote Ctrl-C to stdin and then always waited a flat 3000 ms before
+`proc.kill()`. Three faults in one line: the wait was unconditional (no early return when the process
+had already exited), `proc.kill()` is SIGTERM to the **direct child only** (no escalation, no tree),
+and nothing destroyed the inherited pipes.
+
+**Repair.**
+
+- Sessions spawn `detached` on POSIX so each leads its own process group.
+- Ctrl-C on stdin, then **SIGINT → SIGTERM → SIGKILL across the whole group**, budgeted 1.5 s /
+  1.5 s / 1 s, returning as soon as the process actually exits.
+- At finalise, the group is swept once more and the stdio pipes destroyed.
+- The child handle is passed into `finaliseStop` explicitly — the `exit` handler has already removed
+  it from the session map, so looking it up there found nothing. **That gap is why the grandchild
+  survived the first attempt at this fix**, and it is recorded because the same mistake is easy to
+  repeat elsewhere.
+
+**Verification.**
+
+| Fixture | After repair |
+|---|---|
+| A exits on SIGINT | **1 ms**, main gone |
+| B ignores SIGINT | **1.5 s**, main gone (escalated) |
+| C spawns grandchild | **1 ms**, main gone, **grandchild gone** |
+| D ignores INT and TERM | **3.0 s**, main gone (SIGKILL) |
+| survivors after a clean run | **none** |
+| full suite | 116/116 files, 651/651 tests |
+| pre-repair counterfactual | **3 of 4** new tests fail |
+| installed package | `stop=3ms main=gone`, wrapper exits 0 |
+
+**Not claimed.** POSIX only. Windows uses `child.kill()` without `taskkill /t /f`, so **tree
+termination on Windows is unverified**. Escalation behaviour depends on the harness actually reading
+and honouring signals. And per U.2 in the runtime assessment, callers still cannot distinguish a
+clean stop from a failed one — that contract is Phase 02.

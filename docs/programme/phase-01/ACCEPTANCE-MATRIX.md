@@ -42,8 +42,8 @@ new status records *whose responsibility* real-environment validation now is, no
 | **Q.4** CLI and TUI startup | 021–027 | CP-05 | **PARTIAL** | CLI startup and exit codes verified; TUI verified only under a pty. See §Q.4. |
 | **Q.5** Harness discovery | 028–034 | CP-06 | **PASS (as far as verified)** | Discovery bounded, correct, and verified through the installed product. See §Q.5. |
 | **Q.6** Real harness execution | 035–045 | CP-07 | **`DEFERRED`** | Founder-authorised deferral (F-02): no harness available here, founder validates personally after Phase 12. **Not passed. Never filled with a mock.** See §Q.6. |
-| **Q.7** Workspace isolation and validation | 046–051 | CP-08 | **NOT STARTED** | — |
-| **Q.8** Lifecycle and diagnostics | 052–058 | CP-09 | **NOT STARTED** | — |
+| **Q.7** Workspace isolation and validation | 046–051 | CP-08 | **PARTIAL** | Containment repaired and verified end-to-end; validation gating verified. See §Q.7. |
+| **Q.8** Lifecycle and diagnostics | 052–058 | CP-09 | **PARTIAL** | Shutdown repaired and verified with real processes. See §Q.8. |
 | **Q.9** Regression and documentation | 059–068 | CP-10, CP-11 | **IN PROGRESS** | Regression tests are being added per defect; DEF-011 open. See §Q.9. |
 | **Q.10** Governance | 069–075 | CP-12 | **IN PROGRESS** | Registers maintained; **Phase 00 acceptance still unrecorded**. See §Q.10. |
 
@@ -157,12 +157,29 @@ be collapsed into "it worked": process started · process exited · exit code ac
 claimed completion · files changed · tests passed · acceptance criteria satisfied · **independently
 verified**.
 
-## §Q.7 Workspace isolation and validation (046–051) — NOT STARTED
+## §Q.7 Workspace isolation and validation (046–051) — PARTIAL
 
-Deliberately untouched. Note for CP-08: a harness's own sandboxing must not be described as
-something it does not enforce (MD-001 L.3).
+| Requirement area | Status | Evidence |
+|---|---|---|
+| Workspace containment resists traversal | **PASS** | `PATH_TRAVERSAL`, `ABSOLUTE_PATH`, `WORKSPACE_ESCAPE`, `DOT_SEGMENT` all rejected (8 new tests + pre-existing behaviour) |
+| Containment resists symlink escape | **PASS** | Was **FAIL** (DEF-012): `link -> ../outside` was accepted and the write landed outside. Now `SYMLINK_ESCAPE`, decided on the real path. End-to-end test confirms the target file is untouched |
+| Legitimate writes still work | **PASS** | Nested/new paths, and symlinks that stay inside the workspace, still allowed — verified explicitly as no-false-positive cases |
+| Containment verified in the installed package | **PASS** | `safe=false rule=SYMLINK_ESCAPE` against the packed install |
+| Isolated workspace per execution | **PARTIAL** | `Workspace.writeArtifact` confines to a project root; `StagingWorkspace` copies trees independently and **was not audited** |
+| Harness cannot write outside workspace | **NOT CLAIMED** | Path containment is not a sandbox. A harness process can still write wherever its own permissions allow (MD-001 L.3) |
+| Independent validation is wired to the verdict | **EXPLORED, NOT REPAIRED** | `core/verification/` contains `inline-verification.ts` and `re-verification.ts`, both of which construct `PathValidator` against **hardcoded paths** (`/home/user/workspace`, `/workspace`) and contain `console.log` scaffolding. Pre-existing, found while tracing `PathValidator` consumers. Recorded for CP-10, not silently adopted |
 
-## §Q.8 Lifecycle and diagnostics (052–058) — NOT STARTED
+## §Q.8 Lifecycle and diagnostics (052–058) — PARTIAL
+
+| Requirement area | Status | Evidence |
+|---|---|---|
+| Stop terminates the process | **PASS** | Was **FAIL** (DEF-013): grandchild survived. Now the whole process group is signalled |
+| Stop is prompt | **PASS** | Was a flat ~3000 ms; now 1 ms for a compliant process |
+| Stop escalates | **PASS** | SIGINT → SIGTERM → SIGKILL, budgeted 1.5 s / 1.5 s / 1 s; a process ignoring INT and TERM is killed |
+| Diagnostics tell the truth | **PASS (CP-06 scope)** | `doctor` no longer reports built-ins missing (DEF-002); `validate` exit codes gate correctly (DEF-003); discovery reports timeouts as timeouts |
+| Shutdown is observable / durable | **FAIL** | No stop emits a durable record distinguishing exited-0 from killed-after-escalation from kill-failed (U.4). Callers cannot tell a clean stop from a failed one (U.2) |
+| Windows tree termination | **UNVERIFIED** | POSIX only; `taskkill /t /f` is not wired into `stopSession` |
+| Other spawn sites are clean | **NOT CLAIMED** | Four other process-spawn sites were not audited |
 
 ## §Q.9 Regression and documentation (059–068) — IN PROGRESS
 
@@ -171,7 +188,7 @@ something it does not enforce (MD-001 L.3).
 | Regression test per fixed defect | **PASS so far** — DEF-002, DEF-003, DEF-004, DEF-005 each covered; DEF-005's test proven to fail against the old code |
 | Tests that cannot fail | **Corrected** — two DEF-005 tests passed against the broken build and were deleted rather than kept |
 | Repo-local test state (DEF-011) | **OPEN** — suites still write `.eamilos/` into the repository |
-| Documentation set (13 MD-001 deliverables) | **IN PROGRESS** — DEFECT-REGISTER and PERFORMANCE-BASELINE created; remaining documents not yet written |
+| Documentation set (13 MD-001 deliverables) | **IN PROGRESS** — DEFECT-REGISTER, PERFORMANCE-BASELINE, RUNTIME-PATH-ASSESSMENT, ACCEPTANCE-MATRIX created; remaining documents not yet written |
 | Security gate | **OPEN** — CI still runs `npm audit --audit-level=high || true`, i.e. a check that cannot fail |
 
 ## §Q.10 Governance (069–075) — IN PROGRESS
