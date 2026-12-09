@@ -1,6 +1,9 @@
 import { GraphBuilder, GraphQueryEngine, GraphValidator } from '../cognitive-graph/index.js';
 import { MissionEngine } from '../mission/MissionEngine.js';
 import { createAutonomousLoopRuntime } from '../loop/AutonomousLoopFactory.js';
+import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
+import { HarnessRegistry } from '../execution/HarnessRegistry.js';
+import { MissionTaskDispatcher, type DispatchSummary } from '../execution/MissionTaskDispatcher.js';
 import type { AutonomousLoopEngine, LoopInterpretation } from '../loop/index.js';
 import { LoopStateStore } from '../loop/LoopStateStore.js';
 import { LoopEventLog } from '../loop/LoopEventLog.js';
@@ -33,17 +36,35 @@ export class MissionControl {
   readonly policies: MissionPolicyStore;
   readonly approvals: ApprovalStore;
   private readonly runtimeFactory?: (missions: MissionEngine, policy: MissionPolicy) => AutonomousLoopEngine;
+  private dispatcher?: MissionTaskDispatcher;
+  private readonly executeThroughHarnesses: boolean;
 
   constructor(
     missions = new MissionEngine(),
     policies = new MissionPolicyStore(),
     approvals = new ApprovalStore(),
     runtimeFactory?: (missions: MissionEngine, policy: MissionPolicy) => AutonomousLoopEngine,
+    options: { executeThroughHarnesses?: boolean } = {},
   ) {
     this.missions = missions;
     this.policies = policies;
     this.approvals = approvals;
     this.runtimeFactory = runtimeFactory;
+    // EAM-P02-DEF-202: when enabled, mission work is dispatched deterministically
+    // to harnesses through HarnessScheduler instead of depending on an optional
+    // intelligence provider to emit an EXECUTE decision. Off by default so
+    // existing callers and tests are unaffected.
+    this.executeThroughHarnesses = options.executeThroughHarnesses ?? false;
+  }
+
+  /** Lazily built on first use so a mission that never executes pays nothing. */
+  private dispatcherFor(): MissionTaskDispatcher {
+    if (!this.dispatcher) {
+      const registry = new HarnessRegistry();
+      const coordination = new CoordinationEngine(this.missions);
+      this.dispatcher = new MissionTaskDispatcher(this.missions, registry, coordination);
+    }
+    return this.dispatcher;
   }
 
   async create(input: {
@@ -93,6 +114,69 @@ export class MissionControl {
     if (mission.status === 'created') this.missions.start(missionId);
     else if (mission.status === 'paused') this.missions.resume(missionId);
     else if (mission.status !== 'active') throw new Error(`Mission ${missionId} cannot start from ${mission.status}`);
+
+    // EAM-P02-DEF-202: deterministic dispatch first. This is the path a user
+    // reaches via `run --mission`. It must not depend on an optional strategic
+    // planner to decide that READY work should be executed, and it must not
+    // burn loop iterations when there is nothing to do or no harness to do it.
+    if (this.executeThroughHarnesses) {
+      const dispatch = await this.dispatcherFor().runToIdle(missionId);
+      const completed = dispatch.summaries.some((summary) => summary.anyCompleted);
+      const attempted = dispatch.summaries.some((summary) => summary.anyAttempted);
+
+      // If nothing could be dispatched, report an actionable blocked state and
+      // do not run the autonomous loop over an empty graph. Running it would
+      // only produce meaningless iterations and false signs of progress.
+      if (!attempted && dispatch.finalBlocked) {
+        return {
+          started: true,
+          missionId,
+          result: {
+            missionId,
+            status: this.missions.snapshot(missionId).mission.status,
+            dispatch: dispatch.summaries,
+            blocked: true,
+            blockedReason:
+              dispatch.blockedReason ??
+              'No eligible harness is available for the mission\'s ready tasks. Install or authenticate a harness, or assign one explicitly.',
+          },
+        };
+      }
+
+      // Nothing to do at all: the mission has no executable work. Do not hand an
+      // empty graph to the autonomous loop — it can only burn iterations and
+      // report stagnation as if it were attempted progress.
+      if (!attempted && dispatch.finalIdle) {
+        return {
+          started: true,
+          missionId,
+          result: {
+            missionId,
+            status: this.missions.snapshot(missionId).mission.status,
+            dispatch: dispatch.summaries,
+            idle: true,
+            blocked: false,
+            blockedReason:
+              'The mission has no executable tasks. Mission work is created as tasks; a goal alone is not executable work.',
+          },
+        };
+      }
+
+      // Work was attempted. Let the autonomous loop handle follow-up, retries
+      // and completion evaluation over the now-populated graph.
+      const loopResult = await this.runtimeFor(policy).run(missionId, 'USER_REQUESTED');
+      return {
+        started: true,
+        missionId,
+        result: {
+          missionId,
+          status: this.missions.snapshot(missionId).mission.status,
+          dispatch: dispatch.summaries,
+          completed,
+          loop: loopResult,
+        },
+      };
+    }
 
     const loopResult = await this.runtimeFor(policy).run(missionId, 'USER_REQUESTED');
     return {

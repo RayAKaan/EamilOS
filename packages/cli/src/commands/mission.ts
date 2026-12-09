@@ -100,7 +100,28 @@ export function registerMissionCommand(program: Command): void {
         return;
       }
       console.log(`Mission finished with status: ${result.result?.status}`);
-      if (result.result) console.log(`Loop: ${result.result.loop.iterations} iterations, ${result.result.loop.executions} executions`);
+      if (result.result?.blocked) {
+        console.log(`Blocked: ${result.result.blockedReason}`);
+        // EAM-P02-DEF-205: a mission that could not run must not exit 0. Silent
+        // success on a blocked mission is exactly the failure mode this phase
+        // exists to remove.
+        process.exitCode = 2;
+      } else if (result.result?.idle) {
+        console.log(`Nothing to run: ${result.result.blockedReason}`);
+        // Idle is not success either: the operator asked for work and none happened.
+        process.exitCode = 2;
+      }
+      // EAM-P02-DEF-202: report what actually executed, not just loop counters.
+      const dispatch = result.result?.dispatch ?? [];
+      const attempted = dispatch.reduce((n, pass) => n + pass.tasks.filter((t) => t.result).length, 0);
+      const completed = dispatch.reduce(
+        (n, pass) => n + pass.tasks.filter((t) => t.result?.finalResult.status === 'COMPLETED').length, 0);
+      if (attempted > 0) {
+        console.log(`Execution: ${attempted} harness attempt(s), ${completed} completed, awaiting validation`);
+      }
+      if (result.result?.loop) {
+        console.log(`Loop: ${result.result.loop.iterations} iterations, ${result.result.loop.executions} executions`);
+      }
     });
 
   mission.command('start <missionId>')

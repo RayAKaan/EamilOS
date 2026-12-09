@@ -80,7 +80,21 @@ export interface MissionStartResult {
 export interface MissionRunResult {
   missionId: string;
   status: MissionStatus;
-  loop: AutonomousLoopResult;
+  /** Present when the mission ran through the autonomous loop. */
+  loop?: AutonomousLoopResult;
+  /**
+   * Present when mission work was dispatched deterministically to harnesses
+   * (EAM-P02-DEF-202). One entry per dispatch pass.
+   */
+  dispatch?: import('../execution/MissionTaskDispatcher.js').DispatchSummary[];
+  /** True when at least one harness attempt completed during dispatch. */
+  completed?: boolean;
+  /** True when ready work exists but no eligible harness could perform it. */
+  blocked?: boolean;
+  /** True when the mission has no executable work (see MissionTaskDispatcher). */
+  idle?: boolean;
+  /** Actionable explanation when `blocked` is true. */
+  blockedReason?: string;
 }
 
 export interface MissionHistoryEntry {

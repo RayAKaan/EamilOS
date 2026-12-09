@@ -1,0 +1,215 @@
+import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
+import { HarnessScheduler, type ScheduleExecutionResult } from '../execution/HarnessScheduler.js';
+import { HarnessRegistry } from '../execution/HarnessRegistry.js';
+import type { MissionEngine } from '../mission/MissionEngine.js';
+
+/**
+ * Mission task dispatch — the seam that was missing.
+ *
+ * EAM-P02-DEF-202 (P0): `run --mission` created a mission, started an autonomous
+ * loop, and the loop ran to exhaustion reporting `executions: 0`. Root causes,
+ * both verified against source:
+ *
+ *   1. `AutonomousLoopEngine` only reaches its `execute` branch when the
+ *      interpretation's action is EXECUTE/RETRY/REASSIGN. That action comes from
+ *      a *strategic decision* produced by the intelligence layer (`decide` in
+ *      `AutonomousLoopFactory`). With no intelligence provider configured the
+ *      decision never becomes EXECUTE, and `plan` returns `planned: false`,
+ *      which `continue`s the loop without executing.
+ *   2. Even when it does execute, `HarnessScheduler.execute` is reached per task,
+ *      but nothing dispatched READY tasks deterministically.
+ *
+ * So mission orchestration had no path to a harness unless an optional AI
+ * planner said so. That violates MD-002 §L.5 ("simple execution must remain
+ * simple") and §L.8 (intelligence is advisory and must not gate direct work).
+ *
+ * Design constraints honoured (founder decision, 2026-12-10):
+ *   - Reuse `HarnessScheduler`, `HarnessRegistry`, `CoordinationEngine` and
+ *     `MissionEngine`. No new execution engine, no second process manager.
+ *   - Do **not** couple `MissionEngine` to individual harnesses: this class
+ *     holds no harness implementation and no adapter logic. It asks the
+ *     registry what is available and delegates every attempt to the scheduler.
+ *   - Deterministic: works with zero intelligence providers configured.
+ *   - Never consume meaningless iterations: when no harness is eligible it
+ *     returns a blocked state with an actionable reason rather than looping.
+ *   - Does not claim success: the scheduler leaves a completed task at
+ *     VALIDATING, and this class never transitions it to COMPLETED.
+ */
+export interface DispatchOptions {
+  /** Maximum number of tasks to dispatch in one call. Defaults to all ready tasks. */
+  maxTasks?: number;
+  /** Prefer a specific harness (e.g. a user selection). */
+  preferredHarnessId?: string;
+  /** Working directory override; defaults to the mission's workingDir. */
+  workingDir?: string;
+  /** Per-attempt timeout passed through to the scheduler. */
+  timeoutMs?: number;
+  /** Streamed output callback, passed through unchanged. */
+  onOutput?: (harnessId: string, chunk: string) => void;
+}
+
+export interface TaskDispatchRecord {
+  taskId: string;
+  /** Scheduler outcome for this task, when an attempt was made. */
+  result?: ScheduleExecutionResult;
+  /** Set when the task was not attempted. */
+  skipped?: 'NO_ELIGIBLE_HARNESS' | 'DISPATCH_ERROR' | 'LIMIT_REACHED';
+  error?: string;
+}
+
+export interface DispatchSummary {
+  missionId: string;
+  /** True when at least one attempt ran to a completed harness result. */
+  anyCompleted: boolean;
+  /** True when at least one attempt was made. */
+  anyAttempted: boolean;
+  /** True when work remains that could not be dispatched. */
+  blocked: boolean;
+  /** Actionable explanation when `blocked` is true. */
+  blockedReason?: string;
+  tasks: TaskDispatchRecord[];
+  /** Task ids that are READY and were not attempted because the limit was hit. */
+  deferredTaskIds: string[];
+  /**
+   * True when the mission has no executable work at all (no READY or RECOVERABLE
+   * task). Distinct from `blocked`: nothing is waiting on a harness, the mission
+   * simply has nothing to do — which is not the same as being unable to proceed.
+   */
+  idle?: boolean;
+}
+
+export class MissionTaskDispatcher {
+  private readonly scheduler: HarnessScheduler;
+
+  constructor(
+    private readonly missions: MissionEngine,
+    registry: HarnessRegistry,
+    coordination: CoordinationEngine,
+    scheduler?: HarnessScheduler,
+  ) {
+    // Reuse the existing scheduler rather than reimplementing dispatch,
+    // leasing, resource reservation, retry classification or transitions.
+    this.scheduler = scheduler ?? new HarnessScheduler(missions, coordination, registry);
+  }
+
+  /**
+   * Dispatch the mission's READY (and RECOVERABLE) tasks to eligible harnesses.
+   *
+   * Deterministic and intelligence-independent: this is the path a user reaches
+   * via `run --mission` and it must not depend on Jev, Laya or any provider.
+   */
+  async dispatchReadyTasks(missionId: string, options: DispatchOptions = {}): Promise<DispatchSummary> {
+    const ready = this.missions.readyTasks(missionId);
+    const recoverable = this.missions
+      .snapshot(missionId)
+      .tasks
+      .filter((task) => task.state === 'RECOVERABLE');
+
+    // RECOVERABLE first: it is retry work that was already started.
+    const candidates = [...recoverable, ...ready];
+    const limit = options.maxTasks ?? candidates.length;
+    const selected = candidates.slice(0, limit);
+    const deferredTaskIds = candidates.slice(limit).map((task) => task.id);
+
+    const tasks: TaskDispatchRecord[] = [];
+    let anyCompleted = false;
+    let anyAttempted = false;
+    let blockedReason: string | undefined;
+
+    for (const task of selected) {
+      try {
+        const result = await this.scheduler.execute(missionId, task.id, {
+          preferredHarnessId: options.preferredHarnessId,
+          workingDir: options.workingDir,
+          timeoutMs: options.timeoutMs,
+          onOutput: options.onOutput,
+        });
+
+        anyAttempted = true;
+        if (result.finalResult.status === 'COMPLETED') anyCompleted = true;
+        tasks.push({ taskId: task.id, result });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // The scheduler throws when no compatible harness is available. That is
+        // a blocked condition, not a crash, and it must be reported as such
+        // rather than silently consuming more loop iterations.
+        const noHarness = /No compatible harness/i.test(message);
+        if (noHarness) blockedReason = message;
+        tasks.push({
+          taskId: task.id,
+          skipped: noHarness ? 'NO_ELIGIBLE_HARNESS' : 'DISPATCH_ERROR',
+          error: message,
+        });
+      }
+    }
+
+    if (deferredTaskIds.length > 0 && !blockedReason) {
+      blockedReason = `${deferredTaskIds.length} ready task(s) deferred by dispatch limit`;
+    } else if (deferredTaskIds.length > 0) {
+      blockedReason += `; ${deferredTaskIds.length} more task(s) deferred`;
+    }
+
+    const blocked = !anyAttempted && (candidates.length > 0 || Boolean(blockedReason));
+    // EAM-P02-DEF-202: an empty mission is idle, not blocked. Reporting it as
+    // blocked would send the caller looking for a harness that it does not need;
+    // reporting it as neither is what let the caller fall through into the
+    // autonomous loop and spend iterations on an empty graph.
+    const idle = !anyAttempted && candidates.length === 0 && !blockedReason;
+
+    return {
+      missionId,
+      anyCompleted,
+      anyAttempted,
+      idle,
+      blocked,
+      blockedReason,
+      tasks,
+      deferredTaskIds,
+    };
+  }
+
+  /**
+   * Run a mission to idle: dispatch ready work until nothing is dispatchable.
+   *
+   * Used by the mission execution path so a mission actually performs work
+   * without an intelligence provider. Bounded so a pathological graph cannot
+   * spin: the number of passes is capped and no pass is allowed to do nothing
+   * while claiming progress.
+   */
+  async runToIdle(missionId: string, options: DispatchOptions & { maxPasses?: number } = {}): Promise<{
+    passes: number;
+    summaries: DispatchSummary[];
+    finalBlocked: boolean;
+    finalIdle: boolean;
+    blockedReason?: string;
+  }> {
+    const maxPasses = options.maxPasses ?? 10;
+    const summaries: DispatchSummary[] = [];
+    let lastBlocked = false;
+    let lastIdle = false;
+    let blockedReason: string | undefined;
+
+    for (let pass = 0; pass < maxPasses; pass += 1) {
+      const summary = await this.dispatchReadyTasks(missionId, options);
+      summaries.push(summary);
+      lastBlocked = summary.blocked;
+      lastIdle = summary.idle === true;
+      blockedReason = summary.blockedReason ?? blockedReason;
+
+      // Stop when nothing was attempted (blocked or genuinely idle).
+      if (!summary.anyAttempted) break;
+
+      // Continue only while new work is still ready AND the graph can progress.
+      const nextReady = this.missions.readyTasks(missionId).length;
+      if (nextReady === 0) break;
+    }
+
+    return {
+      passes: summaries.length,
+      summaries,
+      finalBlocked: lastBlocked,
+      finalIdle: lastIdle,
+      blockedReason,
+    };
+  }
+}

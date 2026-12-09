@@ -153,13 +153,31 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
   }
 
   async cancel(executionId: string): Promise<void> {
-    const session = this.runtime?.getSessions().find((item) => item.id === executionId || item.status === 'running');
-    if (session && this.runtime) {
-      await this.runtime.stop(session.id);
+    if (!this.runtime) return;
+
+    // EAM-P02-DEF-201: cancellation must target the requested execution and
+    // nothing else. The previous implementation matched
+    // `item.id === executionId || item.status === 'running'`, so cancelling one
+    // execution stopped whichever unrelated session happened to be running.
+    // Never substitute a different session for the one asked for.
+    const sessions = this.runtime.getSessions();
+    const targeted = sessions.find((item) => item.id === executionId);
+    if (targeted) {
+      await this.runtime.stop(targeted.id);
       return;
     }
+
     const record = this.store.get(executionId);
-    if (record?.sessionId && this.runtime) await this.runtime.stop(record.sessionId);
+    if (record?.sessionId) {
+      const viaRecord = sessions.find((item) => item.id === record.sessionId);
+      if (viaRecord) {
+        await this.runtime.stop(viaRecord.id);
+        return;
+      }
+    }
+
+    // Nothing to stop for this execution. Report that honestly by doing nothing:
+    // stopping an unrelated session would be a wrong kill, not a best effort.
   }
 
   async checkpoint(executionId: string): Promise<ExecutionCheckpoint> {

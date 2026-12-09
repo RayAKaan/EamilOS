@@ -14,11 +14,11 @@ correctness · **P2** significant reliability/maintainability · **P3** improvem
 
 | ID | Sev | Title | Status |
 |---|---|---|---|
-| EAM-P02-DEF-201 | **P0** | `UniversalHarnessAdapter.cancel()` terminates unrelated running executions | **OPEN — reproduced** |
-| EAM-P02-DEF-202 | **P0** | Mission execution runs 10 iterations with `executions: 0` — no harness is ever invoked | **OPEN — reproduced** |
+| EAM-P02-DEF-201 | **P0** | `UniversalHarnessAdapter.cancel()` terminates unrelated running executions | **REPAIRED — regression test fails without the fix** |
+| EAM-P02-DEF-202 | **P0** | Mission execution runs 10 iterations with `executions: 0` — no harness is ever invoked | **REPAIRED (execution path) — completion/verification still open** |
 | EAM-P02-DEF-203 | P1 | Two `MissionControl` implementations with incompatible APIs | **OPEN — confirmed** |
 | EAM-P02-DEF-204 | P1 | `cancel()` reports success while the process may still be alive | **OPEN — confirmed by reading** |
-| EAM-P02-DEF-205 | P2 | `run --mission` failure surfaces no error detail | **OPEN — reproduced** |
+| EAM-P02-DEF-205 | P2 | `run --mission` failure surfaces no error detail | **PARTIALLY REPAIRED — exit status truthful; bare-error path open** |
 
 Both P0s were **found by running the product**, not by reading it. Neither was known before Phase 02,
 and DEF-202 in particular contradicts what the Phase 01 handoff implied about mission execution.
@@ -178,3 +178,96 @@ that a harness was never invoked, which is precisely the failure DEF-202 describ
 consistently) depend on it.
 
 **Status:** OPEN. CP-08.
+
+---
+
+## Repair records — 2026-12-10
+
+Full discipline applied: `OBSERVE → REPRODUCE → DIAGNOSE → REPAIR → REGRESSION TEST → VERIFY → RECORD`.
+Every claim below is backed by a test that was **observed to fail** with the repair removed (§P.4).
+
+### EAM-P02-DEF-201 — repaired
+
+**Cause (confirmed by reading and by a process-level reproduction).** The `|| item.status === 'running'`
+clause in `cancel()` let a cancel request with no matching session terminate whichever session happened
+to be running.
+
+**Repair.** `UniversalHarnessAdapter.cancel()` now resolves *only* the requested execution: an exact
+session id match, or the session id recorded for that execution. When neither resolves, it stops
+nothing. Stopping an unrelated process is a wrong kill, not a best effort, so "no match" must be a no-op.
+
+**Regression test.** `src/__tests__/CancelTargeting.regression.test.ts`
+- Spawns **two real child processes** (`/bin/sh` fixtures that record their own pid and sleep).
+- Asserts liveness at the **OS level** via `process.kill(pid, 0)` — not timers, latency or promise
+  settlement, which cannot distinguish "killed" from "slow" (§Q.3).
+- Case 1 (the defect): cancel an execution that matches no session → the unrelated child stays alive.
+- Case 2 (the control): cancel the session that owns the execution → that child **does** die. This
+  second case is what proves the fixture really spawns and stops processes, so Case 1 cannot pass by
+  simply never spawning anything.
+- **Verified to fail:** reverting `cancel()` to the original implementation makes Case 1 fail and
+  Case 2 pass — exactly the defect signature. Restored afterwards.
+
+**Not claimed.** These are fixture harnesses. Nothing here is real-harness verification, which is
+founder-deferred (§B.2).
+
+### EAM-P02-DEF-202 — execution path repaired, completion still open
+
+**Cause (two parts, both confirmed by running the product).**
+1. `AutonomousLoopEngine.execute` is reachable only for `EXECUTE | RETRY | REASSIGN`, which are
+   produced by an intelligence-layer decision. With no provider, `plan` returns `planned: false`,
+   the loop `continue`s before `execute`, and 10 iterations produce `executions: 0` — intelligence
+   was silently gating all direct work.
+2. Nothing dispatched READY tasks deterministically, and a mission created from a goal alone has
+   `taskIds: []` — there was no work to dispatch in the first place.
+
+**Repair (no second engine, no workaround).**
+- **New** `core/execution/MissionTaskDispatcher.ts` — a thin seam that reuses `HarnessScheduler`,
+  `HarnessRegistry` and `CoordinationEngine`. It contains no adapter logic, never transitions a task
+  to `COMPLETED`, and reports `NO_ELIGIBLE_HARNESS` as a blocked condition instead of throwing into
+  a loop.
+- `MissionControl.start()` — dispatch-first branch (`executeThroughHarnesses`, default off; enabled by
+  the runtime kernel unless `EAMILOS_MISSION_DISPATCH=off`). Mission orchestration still decides *what*
+  work is; the runtime still owns *how*. `MissionEngine` is not coupled to any individual harness.
+- **Blocked/idle classification.** `DispatchSummary` gained `idle`. A blocked mission returns an
+  actionable reason and **does not run the autonomous loop**; an idle mission (no executable work)
+  says so. Previously both fell through into the loop, which is how 10 meaningless iterations and an
+  `ESCALATED` status were produced on an empty graph.
+- Basic execution requires no intelligence provider (§L.5/§L.8): the dispatch path is provider-free.
+
+**Regression tests.** `src/__tests__/MissionDispatch.regression.test.ts` (6) and
+`src/__tests__/MissionControlBlocked.regression.test.ts` (3):
+- a READY task reaches a harness with no provider configured, and the workspace actually changes;
+- execution success is **not** completion — the task is parked at `VALIDATING`, never `COMPLETED`;
+- no eligible harness → actionable blocked reason, **one** pass, no spinning;
+- an `AUTH_REQUIRED` harness is not executed;
+- a goal-only mission is reported **idle** with an explanation and the autonomous loop is **not run**
+  (a counting stub asserts `loopRuns === 0`);
+- **Verified to fail:** disabling the dispatch branch (`if (false && this.executeThroughHarnesses)`)
+  makes both blocked-path tests fail. Restored afterwards.
+
+**Verification snapshot (this sandbox).** `tsc --noEmit` 0 · `npm run build` 0 · **120 files / 666
+tests green** (baseline was 117/655; the 11 new tests account for the delta and no existing test broke).
+`run --mission "<goal>"` with no harness now reports `idle` with a reason and exits **2**, where it
+previously reported `ESCALATED` with `executions: 0` and exited 0.
+
+**Still open under DEF-202 — not claimed as done.**
+- **Completion/verification.** Nothing promotes `VALIDATING` → `COMPLETED`. The runtime has no
+  verification step, so a mission with real work runs but cannot finish. This belongs to CP-03
+  (lifecycle contract) and the verification checkpoint.
+- **No real-harness verification.** Every harness in this sandbox is absent or `AUTH_REQUIRED`
+  (`claude-code`: installed, `AUTH_REQUIRED`). Installing or authenticating one is founder-deferred
+  (§B.2) and was not attempted.
+- **Goal→tasks decomposition.** A goal alone still creates no tasks. That is now reported honestly
+  rather than hidden, but planned decomposition is not implemented in Phase 02.
+
+### EAM-P02-DEF-205 — partially repaired
+
+`run --mission` and `mission run` now set a non-zero exit code for blocked and idle outcomes, so a
+caller can no longer mistake "did nothing" for success. The bare-`Error` humanisation path
+(`ErrorHumanizer` collapsing an unexpected exception to "Something went wrong") is **unchanged**;
+`--debug` already prints the underlying error. Diagnosing DEF-202 required bypassing the humaniser.
+
+### DEF-203 / DEF-204 — unchanged
+
+No work attempted in this cycle. DEF-203 (two competing `MissionControl` APIs) is CP-05 work and is
+the remaining subject of §A.4's "competing truths must not exist".

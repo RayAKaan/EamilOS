@@ -53,6 +53,12 @@ export async function run(
     const result = await control.start(mission.id);
     console.log(JSON.stringify({ mission, ...result }, null, 2));
     runtimeHost.shutdown();
+    // EAM-P02-DEF-205: `run --mission` printed a truthful result and exited 0 even
+    // when nothing ran. A caller cannot tell success from "did nothing" that way.
+    // Blocked and idle both mean the requested work did not happen.
+    if (result.result?.blocked || result.result?.idle) {
+      process.exitCode = 2;
+    }
     return;
   }
 
