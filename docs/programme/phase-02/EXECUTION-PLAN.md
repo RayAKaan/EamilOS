@@ -106,6 +106,45 @@ bundle is `/home/user/eamilos-archive/eamilos-phase02-20261210-0005.bundle` (1,2
 a plain `git clone` of a bundle silently leaves refs unfetched. Nothing is pushed; the founder handles
 remote integration.
 
+## 5a. CP-03 strategy — recorded prospectively, before implementation
+
+**Date:** 2026-12-10, revised under MD-002 Continuation Directive 001, **before** the CP-03 code was written.
+
+**What the inventory found** (reading, not assuming):
+
+- `core/runtime/RuntimeController.ts` already contains the runtime lifecycle state machine
+  (`CREATED→STARTING→PLANNING→SCHEDULING→EXECUTING→VALIDATING→…`) with a `validate()` seam that gates
+  completion. It is **not a new engine** — it is the existing one.
+- `RuntimeDriver` (`core/runtime/types.ts`) is the interface that machine drives. It has **no production
+  implementation** — the only implementation in the repo is a mock in `AutonomousRuntime.test.ts`.
+  **This is the missing lifecycle**, not a missing state machine.
+- `core/mission/CompletionEngine.ts` already refuses to complete a mission without evidence. It is
+  sound and is reused unchanged.
+- `core/mission/TaskGraph.ts` already defines the authoritative `TRANSITIONS` table, including
+  `VALIDATING → {COMPLETED, FAILED, RECOVERABLE, BLOCKED, ESCALATED}`. No new table will be added.
+- `core/verification/` contains only ad-hoc `console.log` scripts, not a library. The reusable
+  verification logic lives in `core/validation/`.
+
+**Therefore the CP-03 approach is:**
+
+1. **Implement `MissionRuntimeDriver implements RuntimeDriver`** — the missing production driver. It
+   delegates: `schedule`/`execute` to the existing `MissionTaskDispatcher`/`HarnessScheduler`,
+   `isComplete` to the existing `CompletionEngine`, `validate` to a new deterministic verifier.
+2. **`AcceptanceVerifier`** — evaluates a task's `acceptanceCriteria: string[]` against the real
+   workspace. Criteria use an explicit grammar (`file_exists:…`, `file_contains:…::…`,
+   `command_succeeds:…`, …). **A criterion that does not parse is `inconclusive`, never `passed`.**
+3. **Verdict authority is `driver.validate()` only.** `MissionTaskDispatcher` keeps its current
+   behaviour of parking a task at `VALIDATING` and never completing it. The dispatcher cannot vote on
+   completion.
+4. **No duplicate state representation.** `RuntimeState` (runtime) and `TaskState` (task) remain the
+   two existing axes; the driver maps between them, it does not add a third.
+
+**Order of work:** verifier → driver → readiness classifier → wire into the kernel → tests with
+demonstrated failure → interface integration (CP-08) → recovery/concurrency (CP-10).
+
+This section is prospective. If the approach changes, the change is recorded here as it happens, not
+backdated.
+
 ## 6. Known-open items carried into the next checkpoint
 
 1. **`VALIDATING` → `COMPLETED`** — no verification step exists (CP-03, blocking).
