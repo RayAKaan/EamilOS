@@ -227,3 +227,58 @@ wins and the directive is amended — never silently reinterpreted (§D.2).
 3. Which platform is the founder's primary development machine (affects D-07 tiering and Phase 06).
 4. Is npm publication of 1.9.0 intended, or should the README be corrected downward to 1.8.3 until
    Phase 12?
+
+---
+
+## Part 5 — Founder decisions recorded in Phase 01
+
+Both entries below were issued by the founder in explicit written instruction on 2026-12-10. The
+engineering agent transcribed them; it did not decide them. Neither entry changes any technical
+evidence, readiness measure, or defect status.
+
+### F-01 — Phase 00 accepted; Phase 01 authorised to continue
+
+- **Date:** 2026-12-10 · **Phase:** 00 → 01 · **Status:** `FOUNDER_APPROVED`
+- **Decision:** Phase 00 ACCEPTANCE record moved from `SUBMITTED_FOR_ACCEPTANCE` to
+  `FOUNDER_ACCEPTED`; Phase 01 authorised to continue from its current checkpoint.
+- **Conditions stated by the founder:**
+  - Preserve the historical fact that **Phase 01 commenced before** formal Phase 00 acceptance was
+    recorded. Do not backdate the approval. Do not repeat completed work.
+  - Record the approval in this register, in `PROGRAMME-STATUS.md`, and in the relevant acceptance
+    records.
+  - Do **not** conflate founder acceptance with independent technical validation.
+- **Consequences:** Phase 00 is closed as accepted. M1 (programme progress) is unaffected — Phase 00
+  carries no programme weight, and no readiness measure moves because a document was accepted.
+  D-01…D-09 remain `PROPOSED`: accepting a phase is not approving the architectural directions that
+  phase recommended.
+- **Recorded in:** `docs/programme/phase-00/ACCEPTANCE.md` (header + "Acceptance decision" section),
+  `docs/programme/PROGRAMME-STATUS.md` §1.
+
+### F-02 — CP-07 deferred as founder-authorised real-environment validation
+
+- **Date:** 2026-12-10 · **Phase:** 01 · **Status:** `FOUNDER_APPROVED`
+- **Context:** CP-07 (real harness execution, 15 % of Phase 01) requires invoking a genuine
+  provider-backed harness. This environment contains **no harness binaries**, and the founder's own
+  harness installations are **not reachable from this execution environment**. MD-001 forbids
+  substituting a mock or recording a fabricated pass, so the checkpoint could only be `BLOCKED`.
+- **Decision:** CP-07 is recorded as
+  **`DEFERRED — Founder-authorized, pending real-environment validation`**, and the founder will
+  personally perform real harness execution and end-to-end validation after all 12 development
+  phases are complete.
+- **Explicit constraints stated by the founder:**
+  - Do **not** install additional harnesses, use external accounts, or substitute mocked execution
+    for real verification.
+  - Do **not** mark CP-07 as passed, and do **not** claim real harness execution has been verified.
+  - The deferral must **not** block subsequent phases; continue all remaining engineering work
+    without waiting.
+  - Apply the same treatment to later **environment-dependent** verification requirements, while
+    still completing all feasible implementation and automated testing.
+- **What "deferred" means operationally — and what it does not:** the checkpoint stays unimplemented
+  and unverified. Work that does *not* require a real harness still proceeds in full: fixtures,
+  process-lifecycle correctness, workspace isolation, validation gating, failure handling, automated
+  tests. Anything that would require a mock harness to "pass" is **not** written, and no result is
+  upgraded. The deferral is inherited by CP-10 and CP-12 as a standing backlog item.
+- **Consequences:** Phase 01 can reach a defined terminal state without a real harness invocation,
+  and that state is reported as *incomplete on Q.6*, not as complete.
+- **Recorded in:** `docs/programme/phase-01/ACCEPTANCE-MATRIX.md` §Q.6,
+  `docs/programme/PROGRAMME-STATUS.md`, and the Phase 01 final validation backlog.

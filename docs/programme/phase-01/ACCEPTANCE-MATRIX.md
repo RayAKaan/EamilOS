@@ -1,7 +1,9 @@
 # Phase 01 — Acceptance Matrix (working)
 
 **Directive:** EAMILOS-MD-001 — 75 mandatory requirements `P01-AC-001 … P01-AC-075`, in 10 groups.
-**Status vocabulary:** `PASS` · `FAIL` · `BLOCKED` · `NOT_APPLICABLE` · `NOT_YET_ASSESSED`
+**Status vocabulary:** `PASS` · `FAIL` · `BLOCKED` · `DEFERRED` · `NOT_APPLICABLE` · `NOT_YET_ASSESSED`
+(`DEFERRED` = founder-authorised deferral to real-environment validation; it is **not** a pass and
+must never be reported as one.)
 **Current phase position:** CP-06 complete (harness discovery). CP-07 onward not started.
 
 ---
@@ -23,6 +25,11 @@ It does **not** map plausible-sounding requirement text onto evidence in order t
 fabricated `PASS` here would be worse than a blank, because CP-12 acceptance would then be built
 on invented rows. Per-ID reconciliation must be done with the directive text in hand before CP-12.
 
+**Governance update 2026-12-10.** Two founder decisions changed the framing of this matrix without
+changing any technical evidence: Phase 00 is now `FOUNDER_ACCEPTED` (F-01, retrospective, not
+backdated), and CP-07 is `DEFERRED` rather than `BLOCKED` (F-02). Q.6 remains **unverified** — the
+new status records *whose responsibility* real-environment validation now is, not any new result.
+
 ---
 
 ## Group status overview
@@ -34,7 +41,7 @@ on invented rows. Per-ID reconciliation must be done with the directive text in 
 | **Q.3** Configuration | 015–020 | CP-04 | **PARTIAL** | `validate` exit codes and `doctor` diagnostics repaired and verified. See §Q.3. |
 | **Q.4** CLI and TUI startup | 021–027 | CP-05 | **PARTIAL** | CLI startup and exit codes verified; TUI verified only under a pty. See §Q.4. |
 | **Q.5** Harness discovery | 028–034 | CP-06 | **PASS (as far as verified)** | Discovery bounded, correct, and verified through the installed product. See §Q.5. |
-| **Q.6** Real harness execution | 035–045 | CP-07 | **BLOCKED** | No harness binary available; authorisation unresolved. **Never to be filled with a mock.** See §Q.6. |
+| **Q.6** Real harness execution | 035–045 | CP-07 | **`DEFERRED`** | Founder-authorised deferral (F-02): no harness available here, founder validates personally after Phase 12. **Not passed. Never filled with a mock.** See §Q.6. |
 | **Q.7** Workspace isolation and validation | 046–051 | CP-08 | **NOT STARTED** | — |
 | **Q.8** Lifecycle and diagnostics | 052–058 | CP-09 | **NOT STARTED** | — |
 | **Q.9** Regression and documentation | 059–068 | CP-10, CP-11 | **IN PROGRESS** | Regression tests are being added per defect; DEF-011 open. See §Q.9. |
@@ -116,12 +123,34 @@ Verified through the **installed product**, with fixture harnesses and with a ho
 The limit to carry forward: **no real harness was executed**, so discovery has been verified
 against fixtures and `PATH` contents, not against a live provider-authenticated binary.
 
-## §Q.6 Real harness execution (035–045) — **BLOCKED**
+## §Q.6 Real harness execution (035–045) — **`DEFERRED`**
 
-No real harness binary is installed in this environment, and which provider/harness **account is
-authorised** for a real invocation has not been decided. Under MD-001, CP-07 requires a real
-authorised harness attempt and a mock may never satisfy it, so this group is `BLOCKED` and is
-reported as such rather than approximated.
+**Status:** `DEFERRED — Founder-authorized, pending real-environment validation` (decision F-02).
+
+**Why deferred.** No real harness binary exists in this execution environment, and the founder's own
+harness installations are **not reachable** from it. Under MD-001, CP-07 requires a real authorised
+harness attempt and a mock may never satisfy it, so the checkpoint cannot be completed here.
+
+**What the founder decided (2026-12-10).** CP-07 is deferred until after all 12 development phases
+are complete, at which point the founder will perform real harness execution and end-to-end
+validation personally. Explicit constraints: install no additional harnesses, use no external
+accounts, substitute no mock, do not mark CP-07 passed, do not claim real harness execution has been
+verified.
+
+**This is not a pass.** It is not a partial pass, not "effectively complete", and no readiness
+measure moves because of it. Any later summary of Phase 01 must state that its central premise —
+invoking a real harness and observing real execution — remains **unverified**.
+
+**What still proceeds without a harness.** Everything in CP-08…CP-12 that does not require a live
+provider: workspace isolation, validation gating, failure handling, lifecycle and diagnostics,
+regression, documentation, and independent verification machinery. Fixture harnesses may be used to
+exercise process-lifecycle and failure paths — fixtures validate *our* plumbing, and are never
+presented as evidence that real execution works.
+
+**Inherited backlog.** When the founder performs real-environment validation, these must be
+assessed against a genuine harness, with the K.10 verdicts kept separate: process started · process
+exited · exit code acceptable · agent claimed completion · files changed · tests passed · acceptance
+criteria satisfied · **independently verified**.
 
 Per K.10, when this group is eventually assessed, these must stay **separate** verdicts and must not
 be collapsed into "it worked": process started · process exited · exit code acceptable · agent
@@ -152,7 +181,7 @@ something it does not enforce (MD-001 L.3).
 | Defect register maintained with IDs and evidence | **PASS** |
 | Performance baseline from installed product | **PASS** |
 | Decisions recorded rather than assumed | **PARTIAL** — B-01 (authorised harness/account), B-03 (founder's working copy), D-06 (planner scope) still open; D-01…D-09 remain `PROPOSED` |
-| **Phase 00 acceptance recorded** | **FAIL** — still `SUBMITTED_FOR_ACCEPTANCE`, founder acceptance not recorded. Phase 01 proceeded under MD-001's scope header. Must be reconciled at CP-12; cannot be self-approved |
+| **Phase 00 acceptance recorded** | **PASS (closed 2026-12-10)** — was `FAIL`; founder granted `FOUNDER_ACCEPTED` on 2026-12-10 (F-01), recorded without backdating. The historical fact that Phase 01 began first is preserved in the Phase 00 record and PROGRAMME-STATUS §1a |
 | Readiness reported honestly | **PASS** — six measures reported separately, never averaged; no percentage is claimed to follow from this phase's weight |
 
 ---
@@ -165,4 +194,7 @@ something it does not enforce (MD-001 L.3).
    withdrawn, not counted (DEF-005 precedent).
 3. `BLOCKED` is a legitimate final state for Q.6 and is never upgraded by substitution.
 4. No requirement may be marked `PASS` because a similar-sounding requirement passed.
+4a. `DEFERRED` requirements are reported in a separate line in every summary. They are never folded
+   into a percentage, a pass count, or the phrase "complete apart from…". CP-07 is the standing
+   example: Phase 01's central premise remains unverified by design.
 5. `FOUNDER_ACCEPTED` is set only by the founder.

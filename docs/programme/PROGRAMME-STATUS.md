@@ -9,16 +9,39 @@
 
 | Field | Value |
 |---|---|
-| **Current phase** | **00 — Programme definition and repository reconciliation** |
-| Phase 00 status | `SUBMITTED_FOR_ACCEPTANCE` |
-| Phase 01 status | `NOT_STARTED` — **not authorised** |
-| Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) |
+| **Current phase** | **01 — System recovery, functional foundation, verified execution** |
+| Phase 00 status | **`FOUNDER_ACCEPTED`** (2026-12-10 — see note below) |
+| Phase 01 status | **`IN_PROGRESS`** — CP-01…CP-06 complete; CP-07 deferred by founder |
+| Phase 01 branch | `engineering/phase-01-functional-foundation` (from `0f1519a`) |
+| Phase 01 checkpoints | CP-01 ✅ · CP-02 ✅ · CP-03 ✅ · CP-04 ✅ · CP-05 ✅ · CP-06 ✅ · **CP-07 `DEFERRED`** · CP-08 → CP-12 pending |
+| Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) — `main` untouched by Phase 01 |
 | Phase 00 checkpoint commit | `c549478607cdeae0ad661768e0e42408bb5f0d4e` (documentation only) |
 | Repository state at baseline | clean working tree, no tags, no releases, 0 open PRs |
 | Repository last modified upstream | 2026-10-04 |
 | Programme progress (M1) | **0 %** (no phase founder-accepted; Phase 00 carries no weight) |
 | Mandatory scenarios passing (M4) | **0 / 30** |
 | Release gates satisfied (M6) | **0 / 8** |
+
+---
+
+## 1a. Two governance facts recorded 2026-12-10
+
+**Phase 00 acceptance — granted retrospectively.** The founder formally accepted Phase 00 on
+2026-12-10, after Phase 01 engineering had already begun. The sequence is recorded as it happened:
+Phase 01 work started while the Phase 00 record still read `SUBMITTED_FOR_ACCEPTANCE`. The approval
+is **not backdated**, no Phase 00 deliverable was reopened, and no completed work was repeated.
+Founder acceptance is **not** independent technical validation — it changes no readiness measure
+below. See `DECISION-REGISTER.md` F-01.
+
+**CP-07 — deferred, not passed.** Real harness execution (15 % of Phase 01) is recorded as
+**`DEFERRED — Founder-authorized, pending real-environment validation`**. No harness binary exists in
+this environment and the founder's harness installations are not reachable from it. The founder will
+perform real harness execution and end-to-end validation personally after all 12 phases are
+complete. Per that instruction: no additional harness was installed, no external account was used,
+no mock was substituted, CP-07 is **not** marked passed, and real harness execution is **not**
+claimed to be verified. The deferral does not block subsequent phases. The same treatment applies to
+other environment-dependent verification requirements. See `DECISION-REGISTER.md` F-02 and
+`phase-01/ACCEPTANCE-MATRIX.md` §Q.6.
 
 ---
 

@@ -4,8 +4,21 @@
 **Phase:** 00 — Programme definition, engineering governance, repository reconciliation
 **Baseline commit:** `8abf4da9ff8189189223042e937564fc66f7ae62`
 **Report date:** 2026-12-10
-**Acceptance status:** **`SUBMITTED_FOR_ACCEPTANCE`**
-**Founder acceptance:** **NOT RECORDED** — only the founder may set `FOUNDER_ACCEPTED`
+**Acceptance status:** **`FOUNDER_ACCEPTED`**
+**Founder acceptance:** **GRANTED 2026-12-10** — recorded here by the engineering agent on the
+founder's explicit written instruction. The founder, not the agent, made this decision; the agent
+only transcribed it.
+
+> **Timeline, preserved as fact (not tidied):** Phase 01 engineering work **commenced before** this
+> acceptance was recorded. Phase 01 began at commit `e9e9fde` under MD-001's "AUTHORIZED CURRENT
+> SCOPE" header while this record still read `SUBMITTED_FOR_ACCEPTANCE`. The founder accepted
+> Phase 00 retrospectively on 2026-12-10 and directed that the sequence be recorded rather than
+> backdated. No Phase 00 work was repeated, and no approval date has been altered.
+>
+> **Acceptance is not technical validation.** This records that the *founder accepted the Phase 00
+> deliverables as the basis for proceeding*. It does not upgrade any readiness measure, does not
+> mark any `PASS` that the acceptance matrix reports as failing, and does not constitute independent
+> technical verification of EamilOS.
 
 ---
 
@@ -267,13 +280,28 @@ file or line that produced it.
 
 ---
 
-## Acceptance requested
+## Acceptance decision (recorded 2026-12-10)
 
-The founder is asked to record one of:
+The founder was asked to record one of `FOUNDER_ACCEPTED` or rejection with reasons, and to
+authorise Phase 01 explicitly.
 
-- **`FOUNDER_ACCEPTED`** — and then authorise Phase 01 explicitly, or
-- **rejection with reasons** — noting that a rejected Phase 00 must state what evidence is missing,
-  so it can be gathered rather than guessed.
+**Decision:** `FOUNDER_ACCEPTED`. Phase 00 accepted; Phase 01 authorised to continue.
 
-Phase 01 must not begin on the implication of a favourable-looking report. Explicit authorisation is
-required (§Q.1, §Z).
+Recorded verbatim from the founder's instruction, because the exact wording carries consequences:
+
+> "I hereby formally grant founder acceptance of Phase 00 and authorize Phase 01 to continue. Update
+> the Phase 00 acceptance record from SUBMITTED_FOR_ACCEPTANCE to FOUNDER_ACCEPTED. Record this
+> explicit approval in the authoritative decision register, programme status and relevant acceptance
+> records. Preserve the historical fact that Phase 01 commenced before formal Phase 00 acceptance was
+> recorded. Do not backdate the approval or repeat completed work. Continue Phase 01 from the current
+> checkpoint without interruption. Preserve all outstanding verification requirements, including the
+> previously authorized CP-07 deferral. Do not confuse founder acceptance with independent technical
+> validation."
+
+What this decision does **not** do:
+
+- It does not backdate the approval. Phase 01 commenced before it — see the header note.
+- It does not repeat or reopen any Phase 00 deliverable.
+- It does not constitute independent technical validation, and it changes no readiness measure.
+- It does not resolve the open decisions D-01…D-09, which remain `PROPOSED`. Acceptance of Phase 00
+  as a programme-definition phase is not approval of architectural directions it proposed.
