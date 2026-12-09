@@ -80,6 +80,7 @@ Detailed rows with source references: `CAPABILITY-REGISTER.md`.
 | **8** | **Dependency posture: 3 critical, 7 high, 6 moderate** — including Windows command injection (`cross-spawn`) and a Git editor-detection flaw (`simple-git`). The CI gate is `|| true`, i.e. non-blocking. | executed | `npm audit`, `.github/workflows/ci.yml` |
 | **9** | **Documentation and registry disagree with the repository.** README install instructions yield 1.8.3; `EAMILOS_COMMAND_AUDIT.md` asserts 27/27 working from a different OS/Node/version. | executed | `README.md`, `EAMILOS_COMMAND_AUDIT.md` |
 | **10** | **628 passing tests, 0/30 scenarios.** A green suite has coexisted with a non-functional product; the interfaces, session orchestrator and workspace layer are effectively untested. | executed + measured | `src/**/*.test.ts` |
+| **11** | **Test suite is not hermetic.** `ComposableRuntime.test.ts` writes to a fixed repo-relative path and never cleans up: the suite passes on a clean tree and fails on every subsequent run. The "628 tests pass" figure is conditional, and CI conceals the defect by always starting clean. | executed, reproduced 2× | `src/__tests__/ComposableRuntime.test.ts:23`, `.eamilos/test-session-events/` |
 
 ---
 
@@ -94,7 +95,7 @@ Node v20.20.2 · npm 10.8.2 · Linux x64 (glibc)
 | Typecheck | `npx tsc -p tsconfig.json --noEmit` | 0 | PASS (14.3 s) |
 | Typecheck (all) | `npm run typecheck` | 0 | PASS (18.0 s) |
 | Build | `npm run build` | 0 | PASS — `dist` 8.9 MB, UI bundle 424 kb |
-| Tests | `npx vitest run` | 0 | **113 files / 628 tests PASS** (36.1 s) |
+| Tests | `npx vitest run` | 0 | **113 files / 628 tests PASS** (36.1 s) — **clean tree only**; see finding 11 |
 | Security | `npm audit --audit-level=high` | 0 | **16 vulns: 3 critical / 7 high / 6 moderate** |
 | CLI help | `node bin/eamilos --help` | 0 | PASS — 34 commands |
 | Harness list | `node bin/eamilos agents list` | 0 | PASS — 35 entries |
@@ -247,6 +248,13 @@ is submitted on the basis of the investigation recorded in §Y.5, §Y.4 and the 
 - No provider was invoked; no credential was used; no charge could have been incurred.
 - Two probe errors were found and corrected during the session rather than reported as findings
   (§Y.5). Both corrections are recorded in the decision register.
+- A post-commit re-run of the suite failed, and rather than dismissing it as flaky the cause was
+  isolated and reproduced deterministically: the suite is not hermetic (finding 11, baseline §B7.6).
+  The workspace was returned to a clean state so that the recorded 628-pass figure remains valid for a
+  clean tree, and the figure is now stated with that qualification everywhere it appears.
+- One file outside documentation was changed: `.gitignore`. The change only adds un-ignore rules and a
+  comment; it alters no build, test or runtime behaviour. It was necessary because the existing bare
+  `*.md` rule made `AGENTS.md` and every governance document untrackable (risk R-H07, decision E-08).
 - Where a claim could not be verified, it is marked `UNVERIFIED` or `BLOCKED` with the reason. The
   count of such items is recorded honestly rather than minimised: CI history, macOS/Windows behaviour,
   real-harness provider compatibility, quota behaviour for every provider, and the provenance of

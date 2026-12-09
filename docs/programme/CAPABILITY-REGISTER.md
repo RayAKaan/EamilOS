@@ -37,7 +37,7 @@ integration · `L5` real subsystem · `L6` installed product · `L7` real-world 
 | FND-01 | TypeScript strict compile (src) | `IMPLEMENTED_AND_VERIFIED` | `L2+L6` — `tsc -p tsconfig.json --noEmit` exit 0 | `packages/cli/tsconfig.json` | High | done |
 | FND-02 | TypeScript compile incl. TUI project | `IMPLEMENTED_AND_VERIFIED` | `L2+L6` — `npm run typecheck` exit 0 | `tsconfig.ui.json` | High | done |
 | FND-03 | Production build (tsc + esbuild TUI bundle) | `IMPLEMENTED_AND_VERIFIED` | `L2+L6` — exit 0, `dist` 8.9 MB, UI 424 kb | `packages/cli/package.json`, `src/tui/bundle.js` | High | done |
-| FND-04 | Unit test suite | `IMPLEMENTED_AND_VERIFIED` | `L3` — 113 files / 628 tests pass, 36 s | `src/**/*.test.ts` | High | 01 |
+| FND-04 | Unit test suite | `IMPLEMENTED_PARTIALLY_VERIFIED` | `L3` — 113 files / 628 tests pass **on a clean tree only**; `ComposableRuntime.test.ts` is non-hermetic and fails on re-run (§B7.6, R-J09) | `src/**/*.test.ts` | High | 01 |
 | FND-05 | **Clean install (`npm ci`)** | **`BROKEN`** | `L6` — `EBADPLATFORM` musl/glibc from `opencode-ai` postinstall, exit 1 | `package-lock.json`, `node_modules/opencode-ai/postinstall.mjs` | High | **01** |
 | FND-06 | Native module build (`better-sqlite3`, `node-pty`) | `IMPLEMENTED_PARTIALLY_VERIFIED` | `L6` — only via `npm rebuild` after `--ignore-scripts` | `packages/cli/package.json` | Med | 01 |
 | FND-07 | npm publish of 1.9.0 | **`BROKEN`** | `L6` — registry has **1.8.3**; `README` installs older code | `README.md` §CLI | High | 10/12 |

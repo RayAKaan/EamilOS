@@ -269,6 +269,36 @@ Two of these matter directly to EamilOS's threat model:
 Per directive N.6 these are recorded now and assigned to Phase 11 (with the two criticals pulled
 forward if they become reachable during Phases 02–07).
 
+### B7.6 Test suite is NOT hermetic — passes only on a clean tree
+
+`src/__tests__/ComposableRuntime.test.ts` constructs an `EventSourcedSession` with a **fixed,
+repository-relative path**:
+
+```ts
+new EventSourcedSession('test-runtime-session', { count: 0 }, '.eamilos/test-session-events')
+```
+
+The event log is append-only and the test never cleans up. Reproduced deterministically:
+
+```
+run 1 (clean)  -> 4 tests passed            (2 events written)
+run 2 (dirty)  -> AssertionError: expected [...] to have a length of 2 but got 4
+rm -rf .eamilos/test-session-events
+run 3 (clean)  -> 4 tests passed
+run 4 (dirty)  -> AssertionError ... but got 6
+```
+
+**Consequences:**
+1. The headline "628 tests pass" is **only true on a fresh tree**. On a developer machine the suite
+   fails on re-run. CI hides this because every CI job starts clean.
+2. It is the same class of defect the directive warns about: a green suite that does not prove what it
+   appears to prove (T.1.21, R-J07).
+3. It also means the repository's test isolation standard is not yet established — relevant to
+   Phase 01 WP 01-6.
+
+The Phase 00 exit state for this workspace was restored to clean (`.eamilos/` artefact removed), so the
+recorded 628-pass figure remains valid **for a clean tree**.
+
 ## B8. What could NOT be verified in Phase 00
 
 | Item | Reason | Consequence |

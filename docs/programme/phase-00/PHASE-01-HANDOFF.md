@@ -70,6 +70,7 @@ npm run build
 | P2 | 3 critical CVEs; CI security gate is `\|\| true` | `.github/workflows/ci.yml`, deps | flag to 11; blocking gate now |
 | P2 | No tests for `commands/`, `detection/`, `terminal/`, `core/session/` | — | 01-6, 01-10 |
 | P3 | Un-awaited assertion warning in `FleetIntelligence.test.ts:28` | — | 01-10 |
+| P2 | **Test suite not hermetic** — `ComposableRuntime.test.ts` writes to `.eamilos/test-session-events` and never cleans up; passes once, then fails | `src/__tests__/ComposableRuntime.test.ts:23` | 01-6, 01-10 |
 
 ---
 
@@ -82,7 +83,7 @@ npm run build
 | **01-3** | Native build reliability (`better-sqlite3`, `node-pty`) on the supported matrix | no manual `npm rebuild` needed |
 | **01-4** | Build/startup stays green | `build`, `--help`, `tui` all pass |
 | **01-5** | Config init: `validate` non-zero on failure with actionable message; `doctor` no false negatives; add positive+negative tests | both behaviours tested |
-| **01-6** | Isolated test repositories + fixture harnesses (`docs/testing/…` §3.1) | fixtures executable in CI, no network |
+| **01-6** | Isolated test repositories + fixture harnesses (`docs/testing/…` §3.1); **fix non-hermetic tests** (per-test temp dirs, no writes outside tmpdir) | fixtures executable in CI, no network; **suite passes on repeated runs** |
 | **01-7** | **Installed-package smoke test**: `npm pack` → install into temp prefix → `eamilos --help`, `agents list` | automated test in CI |
 | **01-8** | Harness discovery: assert installed/not-installed/unauthenticated are distinguished | test with fixture binaries on `PATH` |
 | **01-9** | **One real harness, one real task, independently verified** | task completed **and** its outcome verified by a check that is not the agent's own claim |
@@ -105,6 +106,7 @@ All must hold, with evidence:
 - [ ] Successful real harness discovery (installed vs not, distinguishable)
 - [ ] **≥ 1 real coding task completed and independently validated**
 - [ ] Mandatory baseline checks passing in CI (typecheck, tests, build, install, security gate blocking)
+- [ ] Test suite is **hermetic**: passes on a clean tree *and* on repeated re-runs
 - [ ] No unresolved fundamental startup blocker
 - [ ] `CAPABILITY-REGISTER.md`, `PROGRAMME-STATUS.md` updated with evidence
 

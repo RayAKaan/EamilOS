@@ -134,6 +134,7 @@ that closed them. Severity = Impact × Likelihood (H/M/L).
 | R-J06 | Premature feature work on unverified foundations | H | M | phase gates | enforce §Q.1 | all | OPEN |
 | R-J07 | Test suite gives false confidence (628 green tests, 0 scenarios pass) | **H** | H | — | L5 evidence requirement | all | **OPEN** — verified |
 | R-J08 | Agent-context loss between sessions | M | H | — | durable programme docs (Phase 00) | 00 | **CLOSED** |
+| R-J09 | **Test suite not hermetic** — a test writes to a fixed repo path; suite passes once then fails on re-run | **H** | **H (observed)** | none | per-test temp dirs; no writes outside tmpdir | 01 | **OPEN** — verified, reproduced 2× |
 
 ---
 

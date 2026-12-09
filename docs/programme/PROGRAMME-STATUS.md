@@ -106,6 +106,7 @@ D-08 (intelligence optionality), D-09 (product statement) — all `PROPOSED`, se
 | 8 | `doctor` reports false failures on every run | Medium | INT-07 |
 | 9 | Docs and npm registry disagree with the repository | High | R-J01, R-H03 |
 | 10 | 628 green tests, 0/30 scenarios → false confidence | High | R-J07 |
+| 11 | Test suite not hermetic: passes once, fails on re-run | High | R-J09 |
 
 ---
 
