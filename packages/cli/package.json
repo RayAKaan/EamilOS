@@ -1,7 +1,7 @@
 {
   "name": "@eamilos/cli",
   "version": "1.9.0",
-  "description": "EamilOS v1.9.0 — mission control and universal agent execution platform",
+  "description": "EamilOS v1.9.0 \u2014 mission control and universal agent execution platform",
   "type": "module",
   "main": "dist/index.js",
   "publishConfig": {
@@ -77,13 +77,15 @@
     "commander": "^13.1.0",
     "execa": "^9.5.0",
     "nanoid": "^5.1.0",
-    "opencode-ai": "^1.17.13",
     "ora": "^8.2.0",
     "simple-git": "^3.27.0",
     "ws": "^8.21.0",
     "yaml": "^2.7.0",
     "zod": "^3.24.0",
     "node-pty": "1.1.0"
+  },
+  "optionalDependencies": {
+    "opencode-ai": "^1.17.13"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
