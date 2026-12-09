@@ -62,10 +62,17 @@ ollama_extracted/
 install_ollama.ps1
 
 # Boilerplate documentation (AI-provided templates)
+# NOTE (EAMILOS-MD-000 Phase 00): the bare `*.md` rule below previously made every
+# governance document untrackable, including AGENTS.md and docs/programme/*.
+# Programme documentation is normative and MUST be version-controlled, so explicit
+# un-ignore rules are declared here. Recorded as risk R-H07 / decision E-08.
 *.md
 !README.md
-!packages/*/README.md
+!AGENTS.md
 !DEPRECATION.md
+!EAMILOS_COMMAND_AUDIT.md
+!packages/*/README.md
+!docs/**/*.md
 
 # npm pack output
 *.tgz
