@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { probeProcess, firstLine } from './probeProcess.js';
 import type { UniversalAgentDefinition, AgentDetectionResult, AgentHealthResult, UniversalCapabilities } from './types.js';
 import { UNIVERSAL_AGENT_CATALOG } from './catalog.js';
 import { UniversalAgentRuntime } from './AgentRuntime.js';
@@ -9,74 +9,18 @@ import type { ExecutionStore } from './ExecutionStore.js';
 /**
  * Probe whether an executable exists and capture its version line.
  *
- * EAM-P01-DEF-005 (P1): the previous implementation called `child.kill()` on
- * timeout but spawns through a shell, so only the shell received SIGTERM. Any
- * grandchild (very common: an `npx`/`sh` wrapper, or a harness that blocks)
- * survived, inherited the stdio pipes, and kept the Node event loop alive.
- * Result: `agents list` / `agents doctor` hung indefinitely — 90s and 300s
- * observed with a harness whose `--version` blocks.
- *
- * A discovery probe must always return within its bound and must never leave
- * a live process behind (directive CP-06 J.5, J.6).
- *
- * Fixes: spawn detached on POSIX so the child leads its own process group,
- * terminate the whole group (SIGTERM then SIGKILL), destroy the stdio pipes,
- * and unref the handle so a survivor can never hold the CLI open.
+ * Delegates to the shared bounded probe (see probeProcess.ts). The original
+ * inline implementation caused EAM-P01-DEF-005: it killed only the direct
+ * child, so a surviving grandchild held the inherited stdio pipes open and
+ * pinned the CLI process forever. Discovery must always return within its
+ * bound and never leave a process behind (MD-001 CP-06 J.5, J.6).
  */
-function commandExists(command: string, args: string[], timeoutMs = 3000): Promise<{ ok: boolean; version?: string; error?: string }> {
-  return new Promise((resolve) => {
-    const isWindows = process.platform === 'win32';
-    const child = isWindows
-      ? spawn('cmd.exe', ['/d', '/c', command, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-      : spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-
-    let out = '';
-    let err = '';
-    let settled = false;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const releasePipes = () => {
-      try { child.stdout?.destroy(); } catch { /* already closed */ }
-      try { child.stderr?.destroy(); } catch { /* already closed */ }
-    };
-
-    const terminateGroup = () => {
-      if (!child.pid) return;
-      if (isWindows) {
-        // taskkill terminates the child and its tree; best effort only.
-        try { spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }); } catch { /* ignore */ }
-        return;
-      }
-      try { process.kill(-child.pid, 'SIGTERM'); } catch { /* group already gone */ }
-      killTimer = setTimeout(() => {
-        try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already gone */ }
-      }, 250);
-      killTimer.unref?.();
-    };
-
-    const finish = (result: { ok: boolean; version?: string; error?: string }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
-      releasePipes();
-      try { child.unref(); } catch { /* ignore */ }
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      terminateGroup();
-      finish({ ok: false, error: `timeout after ${timeoutMs}ms` });
-    }, timeoutMs);
-    timer.unref?.();
-
-    child.stdout?.on('data', (d: Buffer) => { out += d.toString(); });
-    child.stderr?.on('data', (d: Buffer) => { err += d.toString(); });
-    child.once('error', (e) => finish({ ok: false, error: e.message }));
-    child.once('close', (code) => finish(code === 0
-      ? { ok: true, version: (out || err).trim().split(/\r?\n/)[0] || 'installed' }
-      : { ok: false, error: err.trim() || 'exit code ' + (code ?? 'unknown') }));
-  });
+async function commandExists(command: string, args: string[], timeoutMs = 3000): Promise<{ ok: boolean; version?: string; error?: string }> {
+  const result = await probeProcess(command, args, timeoutMs);
+  if (result.ok) return { ok: true, version: firstLine(result.output) || 'installed' };
+  // Preserve the exact error wording discovery surfaces to the user.
+  if (result.timedOut) return { ok: false, error: `timeout after ${timeoutMs}ms` };
+  return { ok: false, error: result.error };
 }
 
 export class UniversalAgentRegistry {

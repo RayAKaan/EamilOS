@@ -1,20 +1,12 @@
-import { spawn } from 'node:child_process';
+import { probeProcess, firstLine } from './probeProcess.js';
 import { UniversalAgentRegistry } from './UniversalAgentRegistry.js';
 import type { AgentDoctorOptions, AgentHealthResult, UniversalAgentDefinition } from './types.js';
 
-function probe(executable: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; detail: string }> {
-  return new Promise((resolve) => {
-    const child = process.platform === 'win32'
-      ? spawn('cmd.exe', ['/d', '/c', executable, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-      : spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = ''; let settled = false;
-    const finish = (value: { ok: boolean; detail: string }) => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
-    const timer = setTimeout(() => { try { child.kill(); } catch {} finish({ ok: false, detail: 'probe timed out' }); }, timeoutMs);
-    child.stdout?.on('data', (d: Buffer) => { output += d.toString(); });
-    child.stderr?.on('data', (d: Buffer) => { output += d.toString(); });
-    child.once('error', (e) => finish({ ok: false, detail: e.message }));
-    child.once('close', (code) => finish({ ok: code === 0, detail: output.trim().split(/\r?\n/)[0] || `exit code ${code ?? 'unknown'}` }));
-  });
+async function probe(executable: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; detail: string }> {
+  // Shared bounded probe — see probeProcess.ts (EAM-P01-DEF-005).
+  const result = await probeProcess(executable, args, timeoutMs);
+  if (result.timedOut) return { ok: false, detail: 'probe timed out' };
+  return { ok: result.ok, detail: firstLine(result.output) || (result.error ?? `exit code ${result.code ?? 'unknown'}`) };
 }
 
 export class AgentDoctor {
