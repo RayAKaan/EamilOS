@@ -13,6 +13,7 @@
 | Phase 00 status | `SUBMITTED_FOR_ACCEPTANCE` |
 | Phase 01 status | `NOT_STARTED` — **not authorised** |
 | Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) |
+| Phase 00 checkpoint commit | `c549478607cdeae0ad661768e0e42408bb5f0d4e` (documentation only) |
 | Repository state at baseline | clean working tree, no tags, no releases, 0 open PRs |
 | Repository last modified upstream | 2026-10-04 |
 | Programme progress (M1) | **0 %** (no phase founder-accepted; Phase 00 carries no weight) |

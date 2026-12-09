@@ -41,7 +41,7 @@ reconstruction.
 | Repository | `https://github.com/RayAKaan/EamilOS.git` |
 | Default / working branch | `main` |
 | Initial commit assessed | `8abf4da9ff8189189223042e937564fc66f7ae62` |
-| Final commit after Phase 00 | see §Y.11 (documentation-only commit) |
+| **Final commit after Phase 00** | `c549478607cdeae0ad661768e0e42408bb5f0d4e` — docs(phase-00): programme definition, baseline reconciliation and governance |
 | Working tree at start | clean |
 | Tags / releases / open PRs | none / none / 0 |
 | Published npm version | **1.8.3** (repository is 1.9.0 — divergence recorded) |
