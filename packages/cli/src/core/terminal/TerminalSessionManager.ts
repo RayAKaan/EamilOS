@@ -39,7 +39,16 @@ export class TerminalSessionManager extends EventEmitter {
     this.emit('session:started', { sessionId: id, agentId });
     try {
       const env = buildAgentEnv(agentId, { EAMILOS_TERMINAL_SESSION: id, ...extraEnv });
-      const proc = spawn(command, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env, shell: process.platform === 'win32' });
+      // POSIX: lead a new process group so stopSession can signal the whole
+      // tree. Without this, terminating a session leaves its grandchildren
+      // running (EAM-P01-DEF-013).
+      const proc = spawn(command, args, {
+        cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env,
+        shell: process.platform === 'win32',
+        detached: process.platform !== 'win32',
+      });
       session.status = 'running';
       session.pid = proc.pid;
       this.processes.set(id, proc);
@@ -68,11 +77,106 @@ export class TerminalSessionManager extends EventEmitter {
   }
   getAllSessions(): TerminalSession[] { return Array.from(this.sessions.values()); }
 
+  /**
+   * Stop a session and everything it spawned, promptly and with escalation.
+   *
+   * EAM-P01-DEF-013 (P1). The previous implementation wrote Ctrl-C and then
+   * *always* waited a flat 3000 ms before calling `proc.kill()`. Three
+   * problems, all observed:
+   *
+   *  1. It never returned early. A session that exited immediately on SIGINT
+   *     still blocked shutdown for the full 3 s — measured 3001 ms.
+   *  2. There was no escalation. `proc.kill()` sends SIGTERM to the direct
+   *     child only; a process that ignores SIGINT and outlives SIGTERM was
+   *     never SIGKILLed.
+   *  3. It killed the direct child only, so grandchildren survived. A fixture
+   *     that spawned `sleep 300` left that child running and, because it
+   *     inherited the stdio pipes, kept the host process alive indefinitely —
+   *     the same event-loop pin as EAM-P01-DEF-005.
+   *
+   * Safe shutdown is a Phase 01 requirement: a stop that leaks processes is
+   * not a shutdown.
+   */
   async stopSession(id: string): Promise<void> {
     const proc = this.processes.get(id);
+    if (!proc) return;
+
+    const session = this.sessions.get(id);
+    const exited = this.waitForExit(proc);
+
+    // 1. Ask politely — Ctrl-C on stdin, then SIGINT to the group.
+    try { proc.stdin?.write('\x03'); } catch { /* already closed */ }
+    this.signalTree(proc, 'SIGINT');
+    if (await this.raceWithTimeout(exited, 1500)) return this.finaliseStop(id, session, proc);
+
+    // 2. Escalate to SIGTERM.
+    this.signalTree(proc, 'SIGTERM');
+    if (await this.raceWithTimeout(exited, 1500)) return this.finaliseStop(id, session, proc);
+
+    // 3. Last resort.
+    this.signalTree(proc, 'SIGKILL');
+    await this.raceWithTimeout(exited, 1000);
+    this.finaliseStop(id, session, proc);
+  }
+
+  /** Resolve when the process exits; never rejects. */
+  private waitForExit(proc: ChildProcess): Promise<void> {
+    return new Promise<void>((resolve) => {
+      if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
+      proc.once('exit', () => resolve());
+      proc.once('close', () => resolve());
+      proc.once('error', () => resolve());
+    });
+  }
+
+  /** True if `promise` settled within `ms`. */
+  private raceWithTimeout(promise: Promise<void>, ms: number): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), ms);
+      promise.then(() => { clearTimeout(timer); resolve(true); });
+    });
+  }
+
+  /**
+   * Signal the child's whole process group on POSIX so grandchildren die with
+   * it; fall back to the direct child where that is not available.
+   */
+  private signalTree(proc: ChildProcess, signal: NodeJS.Signals): void {
+    if (process.platform !== 'win32' && proc.pid) {
+      try {
+        process.kill(-proc.pid, signal);
+        return;
+      } catch (error) {
+        // ESRCH: group already gone. Anything else: fall through to the
+        // direct-child kill so we never silently do nothing.
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+      }
+    }
+    try { proc.kill(signal); } catch { /* already gone */ }
+  }
+
+  private finaliseStop(id: string, session: TerminalSession | undefined, proc: ChildProcess): void {
+    // A leader that exits on the first signal can still leave group members
+    // alive (a harness that daemonises a helper, a backgrounded pipeline). The
+    // group id remains valid while any member lives, so sweep it once more and
+    // release the inherited pipes — otherwise a survivor pins the event loop.
+    // The handle is passed in because the 'exit' handler has already removed
+    // this process from the map by the time we get here.
     if (proc) {
-      proc.stdin?.write('\x03');
-      await new Promise<void>((resolve) => setTimeout(() => { try { proc.kill(); } catch {} resolve(); }, 3000));
+      if (process.platform !== 'win32' && proc.pid) {
+        try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* group empty */ }
+      }
+      try { proc.stdout?.destroy(); } catch { /* closed */ }
+      try { proc.stderr?.destroy(); } catch { /* closed */ }
+      try { proc.stdin?.destroy(); } catch { /* closed */ }
+      try { proc.unref(); } catch { /* ignore */ }
+    }
+    this.processes.delete(id);
+    if (session && session.status === 'running') {
+      // The exit handler normally sets this; make the stop observable even if
+      // the process died without emitting.
+      session.status = 'exited';
+      this.emit('session:exited', { sessionId: id, agentId: session.agentId, exitCode: session.exitCode ?? -1 });
     }
   }
 
