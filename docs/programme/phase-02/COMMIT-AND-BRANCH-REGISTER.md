@@ -75,6 +75,8 @@ The GitHub API returned `401` unauthenticated, so branch protection could not be
 |---|---|
 | `eb5a4d8` | docs(02-01..02-02): predecessor reconciliation and runtime inventory; Phase 02 defect register |
 | `e326d08` | fix(p02): repair DEF-201 cancellation targeting and DEF-202 mission dispatch |
+| `7a8af96` | docs(02): record DEF-201/DEF-202 repairs and the new recovery bundle |
+| `4312e4d` | docs(02): write EXECUTION-PLAN.md, recording the §Y.7 deviation |
 | *(appended as Phase 02 proceeds — see `git log` for the live list)* | |
 
 ## 4. Recovery bundle — procedure and verification
@@ -111,16 +113,17 @@ clone**, so bundle history referenced grafted parents that did not exist locally
 |---|---|
 | `git bundle verify` | "records a complete history" |
 | Test restore into an empty repo | 3 branches present |
-| Commits after restore | 1,220 (matches source) |
+| Commits after restore | 1,222 (matches source) |
 | Phase 01 head after restore | `0b0176f` ✓ |
-| Phase 02 head after restore | `e326d08` ✓ |
+| Phase 02 head after restore | `4312e4d` ✓ |
 | `0b0176f` is ancestor of phase-02 | **YES** (ancestry preserved) |
-| Documents after restore | phase-01: 13, phase-02: 3 |
+| Documents after restore | phase-01: 13, phase-02: 4 |
 | `git fsck --strict` | clean (only notice: `HEAD` points to unborn `master`, expected for a `git init` restore) |
 
-**Latest bundle:** `/home/user/eamilos-archive/eamilos-phase02-20261210-0005.bundle`
-(created and test-restored after `e326d08`). The earlier `…-20261209-2330.bundle` is retained and still
-verifies to `eb5a4d8`; bundles are append-only artefacts and are not overwritten.
+**Latest bundle:** `/home/user/eamilos-archive/eamilos-phase02-20261210-0030.bundle`
+(created, verified complete, and test-restored after `4312e4d`; 1,222 commits, 3 branches). Earlier
+bundles (`…-20261209-2330`, `…-20261210-0005`) are retained rather than overwritten — bundles are
+append-only artefacts.
 
 ## 5. Standing rules honoured
 
