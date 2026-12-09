@@ -7,6 +7,7 @@ import {
 import {
   SqliteDistributedMissionStateStore,
 } from '../distributed-mission/DistributedMissionStateStore.js';
+import { statePath } from '../stateRoot.js';
 
 export interface DistributedMissionAuthorityOptions {
   readonly root?: string;
@@ -29,7 +30,7 @@ export class DistributedMissionAuthority {
   constructor(options: DistributedMissionAuthorityOptions = {}) {
     const filename =
       options.filename ??
-      join(options.root ?? join(process.cwd(), '.eamilos', 'distributed'), 'missions.sqlite');
+      join(options.root ?? statePath('distributed'), 'missions.sqlite');
     this.store = new SqliteDistributedMissionStateStore({
       filename,
       busyTimeoutMs: options.busyTimeoutMs,

@@ -1,9 +1,10 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AutonomousLoopState } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 export class LoopStateStore {
-  constructor(private readonly root = join(process.cwd(), '.eamilos', 'loops')) {}
+  constructor(private readonly root = statePath('loops')) {}
 
   private path(missionId: string): string {
     return join(this.root, `${missionId}.json`);

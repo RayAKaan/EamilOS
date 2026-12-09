@@ -2,9 +2,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ApprovalRequestSchema, type ApprovalRequest, type MissionControlAction } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 export class ApprovalStore {
-  constructor(private readonly root = join(process.cwd(), '.eamilos', 'approvals')) {}
+  constructor(private readonly root = statePath('approvals')) {}
 
   private path(missionId: string): string {
     return join(this.root, `${missionId}.json`);

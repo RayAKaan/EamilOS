@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { RuntimeEventSchema, type RuntimeEvent, type RuntimeEventType } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 export interface MissionEventInput {
   missionId: string;
@@ -34,7 +35,7 @@ export class MissionEventStore {
   private readonly checkpointEvery: number;
 
   constructor(options: MissionEventStoreOptions = {}) {
-    this.root = options.root ?? join(process.cwd(), '.eamilos', 'missions');
+    this.root = options.root ?? statePath('missions');
     this.checkpointEvery = Math.max(1, options.checkpointEvery ?? 50);
   }
 

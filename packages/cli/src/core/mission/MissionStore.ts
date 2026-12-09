@@ -12,6 +12,7 @@ import {
   type MissionEvent,
   type MissionSnapshot,
 } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 interface MissionFile {
   mission: Mission;
@@ -24,7 +25,7 @@ interface MissionFile {
 export class MissionStore {
   private readonly baseDir: string;
 
-  constructor(baseDir = join(process.cwd(), '.eamilos', 'missions')) {
+  constructor(baseDir = statePath('missions')) {
     this.baseDir = baseDir;
     mkdirSync(this.baseDir, { recursive: true });
   }

@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'fs';
 import { join } from 'path';
 import { CoordinationSnapshotSchema, type CoordinationSnapshot } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 export class CoordinationStore {
   private readonly baseDir: string;
 
-  constructor(baseDir = join(process.cwd(), '.eamilos', 'coordination')) {
+  constructor(baseDir = statePath('coordination')) {
     this.baseDir = baseDir;
     mkdirSync(this.baseDir, { recursive: true });
   }

@@ -3,9 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { canonicalJson } from '../cognitive-graph/CognitiveGraph.js';
 import type { AutonomousLoopState, LoopEvent, LoopPhase } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 export class LoopEventLog {
-  constructor(private readonly root = join(process.cwd(), '.eamilos', 'loops')) {}
+  constructor(private readonly root = statePath('loops')) {}
 
   private path(missionId: string): string {
     return join(this.root, `${missionId}.events.jsonl`);
