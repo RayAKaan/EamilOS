@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { execFileSync } from 'node:child_process';
+
 import { checkDependencies } from '../commands/doctor.js';
+import { UniversalAgentRegistry } from '../core/agents/universal/UniversalAgentRegistry.js';
+import type { UniversalAgentDefinition } from '../core/agents/universal/types.js';
 import { validateCommand, validateConfig } from '../commands/validate.js';
 
 /**
@@ -75,4 +79,100 @@ describe('EAM-P01-DEF-003: validate reports outcome', () => {
     expect(result.valid).toBe(false);
     expect(Array.isArray(result.errors)).toBe(true);
   });
+});
+
+/**
+ * EAM-P01-DEF-005 (P1) — harness discovery hung indefinitely when a harness
+ * on PATH had a blocking `--version`.
+ *
+ * Observed before the repair: `agents list` 90s+ and `agents doctor` 300s+,
+ * both still running when the external timeout ceiling killed them.
+ *
+ * The critical detail found during diagnosis: the probe's *promise* always
+ * settled within its 3s bound. The hang was that the CLI **never exited**,
+ * because `child.kill()` killed only the shell wrapper while the surviving
+ * grandchild kept the inherited stdout/stderr pipes open and pinned the Node
+ * event loop. A test that measures promise latency therefore cannot detect
+ * this defect — it must run a real process and require it to exit.
+ *
+ * This test therefore executes a real child process that calls the probe
+ * against a harness spawning a blocking grandchild, and asserts the process
+ * exits on its own.
+ */
+describe('EAM-P01-DEF-005: discovery must not pin the CLI process open', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'eamilos-def005-'));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const buildProbe = (outDir: string): string => {
+    const entry = join(outDir, 'entry.ts');
+    writeFileSync(entry, `import { UniversalAgentRegistry } from '${join(process.cwd(), 'src/core/agents/universal/UniversalAgentRegistry.ts')}';
+
+const registry = new UniversalAgentRegistry([{
+  id: 'hanging-fixture',
+  name: 'Hanging Fixture',
+  kind: 'cli',
+  description: 'fixture',
+  executableCandidates: [process.env.FIXTURE_HARNESS as string],
+  versionArgs: ['--version'],
+}] as never);
+
+const started = Date.now();
+registry.detectAll({ timeoutMs: 400 }).then((results) => {
+  console.log('RESULT ' + JSON.stringify(results) + ' elapsed=' + (Date.now() - started));
+});
+`, 'utf8');
+
+    const bundle = join(outDir, 'probe.cjs');
+    // esbuild is hoisted to the workspace root, not the package.
+    const esbuildBin = require.resolve('esbuild/bin/esbuild');
+    execFileSync(esbuildBin, [
+      entry, '--bundle', '--platform=node', '--format=cjs',
+      '--outfile=' + bundle, '--log-level=error',
+    ]);
+    return bundle;
+  };
+
+  it('exits on its own when a harness blocks forever and spawns a grandchild', () => {
+    if (process.platform === 'win32') return; // POSIX process-group semantics only
+
+    const harness = join(dir, 'hanging-harness');
+    // The grandchild is the poison: it inherits stdout/stderr and outlives the
+    // shell, exactly like an `npx`/`sh` wrapper around a real harness.
+    writeFileSync(harness, '#!/bin/sh\n( sleep 30 ) &\nsleep 30\n', { mode: 0o755 });
+
+    const bundle = buildProbe(dir);
+    const started = Date.now();
+    let stdout = '';
+    let timedOut = false;
+
+    try {
+      stdout = execFileSync(process.execPath, [bundle], {
+        env: { ...process.env, FIXTURE_HARNESS: harness },
+        timeout: 15000,
+        encoding: 'utf8',
+        // stdio must be piped: that inheritance is what the defect needs.
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      const err = error as { stdout?: string; signal?: string; killed?: boolean };
+      timedOut = Boolean(err.killed) || err.signal === 'SIGTERM';
+      stdout = err.stdout ?? '';
+    }
+
+    const elapsed = Date.now() - started;
+    try { execFileSync('pkill', ['-f', harness]); } catch { /* nothing left */ }
+
+    // Pre-fix: this process is still alive at the 15s ceiling.
+    expect(timedOut).toBe(false);
+    expect(elapsed).toBeLessThan(12000);
+    expect(stdout).toContain('RESULT');
+    expect(stdout).toContain('timeout after 400ms');
+  }, 30000);
 });
