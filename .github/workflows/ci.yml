@@ -28,8 +28,26 @@ jobs:
       - name: Run test suite
         run: npm test
         working-directory: packages/cli
-      - name: Check for high-severity vulnerabilities
-        run: npm audit --audit-level=high || true
       - name: Build production bundle
         run: npm run build
         working-directory: packages/cli
+
+      # EAM-P01-DEF-014: this step previously read
+      #     npm audit --audit-level=high || true
+      # The `|| true` made it structurally incapable of failing, so the job was
+      # green while the tree carried known high and critical advisories. A gate
+      # that cannot fail is not proof of security, so it now can fail.
+      #
+      # It is scoped to production dependencies, because those are what ship.
+      # Dev-only advisories (vite, ws via test tooling) are reported by the
+      # advisory job below rather than conflated with the shipping surface.
+      #
+      # EXPECTED TO BE RED until the advisories listed in
+      # docs/programme/phase-01/SECURITY-AND-LIMITATIONS.md are resolved. Red is
+      # the honest state; see that document for the remediation plan and why the
+      # remaining fixes are breaking-major upgrades scheduled for Phase 02.
+      - name: Security gate — production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Security report — all dependencies (informational)
+        if: always()
+        run: npm audit --audit-level=high || true

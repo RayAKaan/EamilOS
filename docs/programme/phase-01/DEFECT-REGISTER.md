@@ -26,9 +26,10 @@ rather than taken on trust.
 | EAM-P01-DEF-003 | P1 | `validate` never signals failure (always exits 0) | **CLOSED** | `047e848` |
 | EAM-P01-DEF-004 | P2 | `ComposableRuntime` test writes into the repository (non-hermetic) | **CLOSED** | `047e848` |
 | EAM-P01-DEF-005 | P1 | Harness discovery never exits when a harness blocks on `--version` | **CLOSED** | `107f150`, `fee7aa1` |
-| EAM-P01-DEF-011 | P2 | Other test suites still write repo-local `.eamilos/` state | **OPEN** | — |
 | EAM-P01-DEF-012 | P1 | Workspace containment was textual — a symlink escaped the workspace | **CLOSED** | `4c3e716` |
 | EAM-P01-DEF-013 | P1 | Session stop waited a flat 3s, never escalated, leaked grandchildren | **CLOSED** | `5bd8b00` |
+| EAM-P01-DEF-011 | P2 | Test suites wrote state into the repository | **CLOSED** | `960d060` |
+| EAM-P01-DEF-014 | P1 | CI security gate could never fail (`\|\| true`) | **CLOSED (gate) / OPEN (advisories)** | CP-11 |
 
 Severity definitions (per MD-001): **P0** = prevents install, build, launch, configuration,
 discovery, or invocation of a real harness, or causes unauthorised charge, destructive write,
@@ -316,3 +317,82 @@ and nothing destroyed the inherited pipes.
 termination on Windows is unverified**. Escalation behaviour depends on the harness actually reading
 and honouring signals. And per U.2 in the runtime assessment, callers still cannot distinguish a
 clean stop from a failed one — that contract is Phase 02.
+
+---
+
+## EAM-P01-DEF-011 — Test suite writes state into the repository (P2) — CLOSED
+
+**Observed.** After a full suite run, the checkout contained 33 files under `.eamilos/` across six
+directories: `comms/messages`, `distributed/missions.sqlite`, `loops`, `mission-policies`, `missions`
+and `test_session.json`. `git status` could never be clean after tests.
+
+**Diagnosis.** Not one hardcoded path — a pattern. Roughly twenty stores each computed
+`join(process.cwd(), '.eamilos', ...)`, which made the **working directory the de facto state owner**.
+The test runner's `cwd` is the package root, so every suite wrote into the checkout. This is also the
+mechanism behind DEF-004's non-hermeticity: state survived between runs.
+
+**Repair.** Made the state root an **input** rather than a hardcoded expression:
+
+- `core/stateRoot.ts` — `stateRoot()` / `statePath()`. `EAMILOS_STATE_DIR` wins; otherwise
+  `process.cwd()/.eamilos`, so normal CLI behaviour is byte-identical.
+- 14 stores switched to `statePath(...)`.
+- `vitest.config.ts` gives each run a throwaway temp root, exported through `env` so every worker
+  inherits it, cleaned on exit.
+- `CallsignRegistry.test.ts` was using the literal `'./.eamilos/test_session.json'` — fixed to an
+  `mkdtemp` root (same class as DEF-004).
+
+**A trap worth recording.** The first version of the vitest config *looked* green: the suite passed
+and the state directory was gone. But it was green because the config pointed stores at a temp root —
+the stores that hardcoded `process.cwd()` had simply not been touched. The guard test caught it: it
+asserted the run leaves nothing in the checkout, and failed. **A green run is not evidence the defect
+is fixed**; the guard is what made the remaining leak visible.
+
+**Verification.**
+
+| Check | Result |
+|---|---|
+| Full suite, repo-local state afterwards | **NONE** (was 33 files / 6 dirs) |
+| Full suite | 117/117 files, 655/655 tests |
+| `tsc --noEmit` | exit 0 |
+| `EAMILOS_STATE_DIR` honoured | `validate` runs with no `.eamilos` created in cwd |
+| CLI behaviour unchanged | `agents list` exit 0 |
+| Pre-existing state migrated? | **No** — deliberately. Choosing where state belongs is Phase 02 |
+
+---
+
+## EAM-P01-DEF-014 — CI security gate structurally unable to fail (P1) — CLOSED (gate); OPEN (advisories)
+
+**Observed.** `.github/workflows/ci.yml`:
+
+```yaml
+run: npm audit --audit-level=high || true
+```
+
+**Diagnosis.** `|| true` makes the step exit 0 unconditionally. CI was green while the tree carried
+**2 critical and 7 high** advisories. This is the exact anti-pattern MD-001 names — a vulnerability
+check that cannot fail is not proof of security.
+
+**Repair.** Split into a real gate and an informational report:
+
+```yaml
+- name: Security gate — production dependencies
+  run: npm audit --omit=dev --audit-level=high
+- name: Security report — all dependencies (informational)
+  if: always()
+  run: npm audit --audit-level=high || true
+```
+
+**Verification.** `npm audit --omit=dev --audit-level=high` locally → **exit 1**. The gate can now
+fail, and does.
+
+**Partially remediated advisories.** `npm update cross-spawn nanoid` cleared two (production
+advisories 5 → 4). Remaining: `simple-git` (critical), `zod` (high), `ws` (high) — all requiring
+breaking-major upgrades, which are out of Phase 01 scope and scheduled for Phase 02.
+
+**Honest status.** **The gate is fixed. The vulnerabilities are not.** CI is now expected to be red on
+this step, and that is the correct state — it was only ever green because the check was disabled. Do
+not report this as "security resolved".
+
+An attempt to fix `ws` by adding it to the root `package.json` was **reverted**: it deduped the
+lockfile but changed EamilOS's own dependency surface to address a transitive dev-tool advisory — a
+cosmetic fix paying a real cost. See `SECURITY-AND-LIMITATIONS.md` §1b.
