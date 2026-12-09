@@ -176,7 +176,10 @@ program
   .option('--verbose', 'Show detailed output', false)
   .action(async (options) => {
     try {
-      await validateCommand({ config: options.config, verbose: options.verbose });
+      const valid = await validateCommand({ config: options.config, verbose: options.verbose });
+      // EAM-P01-DEF-003: surface validation outcome in the exit status so
+      // scripts and CI can gate on it.
+      if (!valid) process.exitCode = 1;
     } catch (error) {
       handleFatalError(error);
     }
