@@ -1,4 +1,5 @@
 import path from "path";
+import { realpathSync, existsSync, lstatSync, readlinkSync } from "fs";
 
 export interface PathValidationResult {
   safe: boolean;
@@ -110,6 +111,17 @@ export class PathValidator {
     }
 
     const resolved = path.resolve(this.workspaceRoot, normalized);
+
+    // EAM-P01-DEF-012: containment must be checked on the REAL filesystem path,
+    // not just the textually resolved one. A symlink inside the workspace
+    // pointing outside it passes every textual check (`link/target.txt` has no
+    // `..` and resolves under the root lexically) while the OS follows it and
+    // writes outside the sandbox. Resolve the deepest existing ancestor.
+    const realEscape = this.resolveRealEscape(this.workspaceRoot, resolved);
+    if (realEscape) {
+      return this.reject(original, normalized, "SYMLINK_ESCAPE", realEscape);
+    }
+
     if (!resolved.startsWith(this.workspaceRoot + path.sep) &&
         resolved !== this.workspaceRoot) {
       return this.reject(original, normalized, "WORKSPACE_ESCAPE",
@@ -176,6 +188,85 @@ export class PathValidator {
       normalizedPath: normalized,
       originalPath: original
     };
+  }
+
+  /**
+   * Return a rejection reason if following symlinks takes `resolved` outside
+   * the (real) workspace root, else null.
+   *
+   * Containment has to be decided on the path the OS will actually write to.
+   * A symlink containing no `..` resolves *lexically* inside the workspace but
+   * the OS follows it out of the sandbox, so the textual check above cannot see
+   * the escape.
+   */
+  private resolveRealEscape(workspaceRoot: string, resolved: string): string | null {
+    const realRoot = this.realPathOf(workspaceRoot);
+    if (realRoot === null) {
+      // Workspace root cannot be resolved; refuse rather than assume it is fine.
+      return `Cannot resolve the real path of the workspace root ${workspaceRoot}`;
+    }
+
+    const realTarget = this.realPathOf(resolved);
+    if (realTarget === null) {
+      return `Cannot resolve the real path of ${resolved}; refusing to write`;
+    }
+
+    if (realTarget === realRoot || realTarget.startsWith(realRoot + path.sep)) {
+      return null;
+    }
+
+    return "Path resolves outside the workspace once symbolic links are followed. " +
+      "Workspace (real): " + realRoot + " | Target (real): " + realTarget;
+  }
+
+  /**
+   * Fully resolve `target` to its real path, tolerating targets that do not
+   * exist yet (the usual case on a write) and symlinks whose ultimate target
+   * does not exist (a dangling link is still an escape).
+   *
+   * Returns null when resolution cannot be trusted: a symlink loop, or an
+   * unresolvable chain. Callers treat null as unsafe.
+   */
+  private realPathOf(target: string, depth = 0): string | null {
+    if (depth > 32) return null; // symlink loop guard
+
+    let stats;
+    try {
+      stats = lstatSync(target);
+    } catch {
+      stats = null;
+    }
+
+    if (stats) {
+      if (stats.isSymbolicLink()) {
+        try {
+          return realpathSync(target);
+        } catch {
+          // Dangling symlink: follow the link text ourselves.
+          let linkTarget: string;
+          try {
+            linkTarget = readlinkSync(target);
+          } catch {
+            return null;
+          }
+          const absolute = path.resolve(path.dirname(target), linkTarget);
+          return this.realPathOf(absolute, depth + 1);
+        }
+      }
+      try {
+        return realpathSync(target);
+      } catch {
+        return null;
+      }
+    }
+
+    // Does not exist yet — resolve the deepest existing ancestor, then rejoin
+    // the missing segments so the final comparison uses a real base.
+    const parent = path.dirname(target);
+    if (parent === target) return target; // reached filesystem root
+    const parentReal = this.realPathOf(parent, depth + 1);
+    if (parentReal === null) return null;
+    return path.resolve(parentReal, path.basename(target));
   }
 
   private normalizePath(p: string): string {
