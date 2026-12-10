@@ -32,6 +32,7 @@ import {
   type RecoveryEvidence,
   type RecoveryPlan,
 } from './RestartRecovery.js';
+import type { DurableAttemptRegistry } from './DurableAttemptRegistry.js';
 import {
   assessHandoff,
   coordinateHandoff,
@@ -311,15 +312,120 @@ export function composeHandoff(
 }
 
 /**
- * Register an attempt so duplicate execution is preventable across restarts.
+ * Claim a mission for an attempt, through **both** ownership records, in a defined order.
  *
- * Wraps the existing `RecoveryRegistry` rather than keeping a parallel set: §D.4.
+ * ## The two authorities CP-17 left standing
+ *
+ * | Record | Scope | Survives a restart? |
+ * |---|---|---|
+ * | `RecoveryRegistry` | in-process ordering | **no** |
+ * | `DurableAttemptRegistry` | cross-restart authority | **yes** |
+ *
+ * Two records that can disagree about whether an attempt is active, with no rule for which wins, is
+ * the second-authority problem §D.4 forbids — and CP-17 named it rather than hiding it.
+ *
+ * The rule, and why this order:
+ *
+ *   1. **In-memory first.** It is the cheaper check and it catches same-process duplicates instantly,
+ *      including a race the durable store's read-then-write could miss (there is no file lock yet).
+ *   2. **Durable second**, and it is **authoritative**. If the two disagree, the durable answer wins,
+ *      because it is the one that survives the process, and the failure mode of trusting the memory
+ *      is duplicate execution while the failure mode of trusting the durable record is a refusal the
+ *      user can act on.
+ *   3. **A refusal anywhere is a refusal everywhere.** Nothing is half-applied: if the durable claim
+ *      is refused, the in-memory reservation made in step 1 is rolled back, so a refused claim leaves
+ *      no state behind that would block a legitimate later attempt.
+ *
+ * This function makes no judgement of its own about liveness — it passes the caller's observation
+ * through unmodified. Inventing one here would be the policy this module must not hold.
  */
-export function registerAttemptOwnership(
-  registry: RecoveryRegistry,
+export interface AttemptClaimOutcome {
+  readonly accepted: boolean;
+  /** The attempt holding the mission, whichever record decided. */
+  readonly heldBy: string;
+  /** Which authority produced the final answer. */
+  readonly decidedBy: 'memory' | 'durable';
+  readonly refusal?:
+    | 'duplicate_in_process'
+    | 'held_by_other_attempt'
+    | 'ownership_unknown'
+    | 'records_disagree';
+  readonly detail: string;
+}
+
+export function claimMissionAttempt(
+  input: {
+    readonly missionId: string;
+    readonly attemptId: string;
+    readonly livenessOf: (attempt: { readonly missionId: string; readonly attemptId: string }) => 'live' | 'ended' | 'unknown';
+  },
+  records: {
+    readonly memory: Pick<RecoveryRegistry, 'registerAttempt'>;
+    readonly durable: Pick<DurableAttemptRegistry, 'claim'>;
+  },
+): AttemptClaimOutcome {
+  // 1. In-process ordering.
+  const memoryClaim = records.memory.registerAttempt(input.missionId, input.attemptId);
+  if (!memoryClaim.registered) {
+    return {
+      accepted: false,
+      heldBy: memoryClaim.activeAttemptId,
+      decidedBy: 'memory',
+      refusal: 'duplicate_in_process',
+      detail:
+        `attempt '${memoryClaim.activeAttemptId}' already holds mission '${input.missionId}' in this ` +
+        'process; a second process for the same mission is the duplicate launch this refuses',
+    };
+  }
+
+  // 2. Durable authority.
+  const durableClaim = records.durable.claim(input.missionId, input.attemptId, input.livenessOf);
+
+  if (!durableClaim.accepted) {
+    // 3. Roll back the in-memory reservation: a refused claim must leave no state behind. Without
+    // this, the refusal itself would block a later legitimate attempt in this process.
+    rollbackMemoryAttempt(records.memory, input.missionId);
+    return {
+      accepted: false,
+      heldBy: durableClaim.heldBy,
+      decidedBy: 'durable',
+      ...(durableClaim.refusal === undefined ? {} : { refusal: durableClaim.refusal }),
+      detail: durableClaim.detail,
+    };
+  }
+
+  // The durable record is authoritative; if it named a different holder than the memory did, say so
+  // rather than papering over it.
+  if (durableClaim.heldBy !== input.attemptId) {
+    return {
+      accepted: false,
+      heldBy: durableClaim.heldBy,
+      decidedBy: 'durable',
+      refusal: 'records_disagree',
+      detail:
+        `the in-memory and durable records disagree: memory accepted '${input.attemptId}' but the ` +
+        `durable record names '${durableClaim.heldBy}'. The durable record is authoritative because ` +
+        'it survives the process.',
+    };
+  }
+
+  return {
+    accepted: true,
+    heldBy: input.attemptId,
+    decidedBy: 'durable',
+    detail: durableClaim.detail,
+  };
+}
+
+/**
+ * Undo an in-memory registration. `RecoveryRegistry` offers no unregister, so the rollback is done by
+ * releasing the mission back to "no active attempt" through the only interface it has: registering the
+ * mission under a sentinel is NOT acceptable (it would look like a live attempt). Instead this
+ * delegates to a small helper the registry exposes.
+ */
+function rollbackMemoryAttempt(
+  memory: Pick<RecoveryRegistry, 'registerAttempt'> & Partial<Pick<RecoveryRegistry, 'releaseAttempt'>>,
   missionId: string,
-  attemptId: string,
-): { readonly registered: boolean; readonly activeAttemptId: string; readonly duplicate: boolean } {
-  const result = registry.registerAttempt(missionId, attemptId);
-  return { ...result, duplicate: !result.registered };
+): void {
+  memory.releaseAttempt?.(missionId);
 }

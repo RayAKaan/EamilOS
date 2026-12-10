@@ -20,10 +20,11 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { reconcileStartup, registerAttemptOwnership, composeHandoff } from './ProductionContinuity.js';
+import { reconcileStartup, claimMissionAttempt, composeHandoff } from './ProductionContinuity.js';
 import { RecoveryRegistry } from './RestartRecovery.js';
 import type { HandoffDependencies, HandoffEnvironment, HandoffRequest } from './HandoffCoordinator.js';
 import { EngineeringMemoryStore } from './EngineeringMemory.js';
+import { DurableAttemptRegistry } from './DurableAttemptRegistry.js';
 
 /**
  * Real dependencies, not `{} as never`.
@@ -124,16 +125,19 @@ describe('startup reconciliation — observed, unknown, and absent are three dif
   });
 });
 
-describe('attempt ownership — duplicate execution is preventable', () => {
+describe('attempt ownership — one claim across both authorities (CP-18)', () => {
   it('refuses a second attempt for a mission with one already active', () => {
-    const registry = new RecoveryRegistry();
-    const first = registerAttemptOwnership(registry, 'm1', 'a1');
-    expect(first.registered).toBe(true);
-    expect(first.duplicate).toBe(false);
+    const memory = new RecoveryRegistry();
+    const durable = new DurableAttemptRegistry({ persistPath: dir });
+    const records = { memory, durable };
 
-    const second = registerAttemptOwnership(registry, 'm1', 'a2');
-    // The existing registry refuses, and this composition reports that as a duplicate.
-    expect(second.duplicate).toBe(true);
+    const first = claimMissionAttempt({ missionId: 'm1', attemptId: 'a1', livenessOf: () => 'unknown' }, records);
+    expect(first.accepted).toBe(true);
+    expect(first.decidedBy).toBe('durable');
+
+    const second = claimMissionAttempt({ missionId: 'm1', attemptId: 'a2', livenessOf: () => 'unknown' }, records);
+    expect(second.accepted).toBe(false);
+    expect(second.refusal).toBe('duplicate_in_process');
   });
 });
 

@@ -407,6 +407,25 @@ export class RecoveryRegistry {
     return { plan, applied: true, note: `recovery ${plan.recoveryId} applied` };
   }
 
+  /**
+   * Release a mission's in-memory attempt reservation.
+   *
+   * Added for CP-18: a claim that succeeds in memory and is then refused by the durable authority
+   * must leave **no** state behind, or the refusal itself blocks the next legitimate attempt. There is
+   * no sentinel attempt here — a placeholder would look like a live attempt to every reader, which is
+   * the ambiguity §G-24 forbids. Releasing returns the mission to "nobody has it", which is what the
+   * rollback actually means.
+   *
+   * Deliberately narrow: it can only *clear*, never transfer to another attempt. Ownership transfer
+   * goes through the handoff path, where it is admissible-checked.
+   */
+  releaseAttempt(missionId: string): { readonly released: boolean; readonly wasHeldBy?: string } {
+    const existing = this.attempts.get(missionId);
+    if (existing === undefined) return { released: false };
+    this.attempts.delete(missionId);
+    return { released: true, wasHeldBy: existing };
+  }
+
   /** `P05-AC-184` — at most one active attempt per mission. */
   registerAttempt(missionId: string, attemptId: string): { registered: boolean; activeAttemptId: string } {
     const existing = this.attempts.get(missionId);
