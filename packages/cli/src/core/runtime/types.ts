@@ -13,7 +13,11 @@ export type RuntimeBudget = z.infer<typeof RuntimeBudgetSchema>;
 export interface RuntimeCounters { executions:number; retries:number; replans:number; jevDecisions:number; layaPlans:number; costUsd:number; startedAt:string; }
 export interface RuntimeSnapshot { version:number; missionId:string; state:RuntimeState; health:RuntimeHealth; counters:RuntimeCounters; activeExecutions:string[]; lastEventId?:string; lastCheckpointId?:string; updatedAt:string; }
 export interface RuntimeValidationResult { passed:boolean; checks:Array<{name:string;passed:boolean;details?:string}>; }
-export interface RuntimeExecutionResult { executionId:string; taskId:string; status:'COMPLETED'|'FAILED'|'RECOVERABLE'|'QUOTA_EXHAUSTED'|'WORKER_LOST'|'CANCELLED'; checkpointId?:string; validation?:RuntimeValidationResult; costUsd?:number; retryable?:boolean; }
+export interface RuntimeExecutionResult { executionId:string; taskId:string; status:'COMPLETED'|'FAILED'|'RECOVERABLE'|'QUOTA_EXHAUSTED'|'WORKER_LOST'|'CANCELLED'; checkpointId?:string; validation?:RuntimeValidationResult; costUsd?:number; retryable?:boolean;
+  /** Set when execution could not proceed for a resource reason (e.g. no eligible harness). Distinguishes "waiting on a resource" from "the work failed". */
+  blockedReason?:string;
+  /** True when the blocking cause is specifically the absence of an eligible harness. */
+  blockedOnHarness?:boolean; }
 export interface RuntimeDriver { plan(missionId:string):Promise<{planned:boolean;replanned?:boolean;message?:string}>; schedule(missionId:string):Promise<{scheduled:boolean;taskId?:string;message?:string}>; execute(missionId:string,taskId:string):Promise<RuntimeExecutionResult>; validate(missionId:string,taskId:string,execution:RuntimeExecutionResult):Promise<RuntimeValidationResult>; recover?(missionId:string,execution:RuntimeExecutionResult):Promise<{recovered:boolean;taskId?:string;message?:string}>; isComplete(missionId:string):Promise<boolean>; }
 export interface RuntimePolicy { budget:RuntimeBudget; maxStagnantIterations:number; maxRuntimeEvents:number; allowAutonomousExecution:boolean; }
 export interface RuntimeStatus { snapshot:RuntimeSnapshot; recentEvents:RuntimeEvent[]; }

@@ -4,6 +4,8 @@ import { createAutonomousLoopRuntime } from '../loop/AutonomousLoopFactory.js';
 import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
 import { HarnessRegistry } from '../execution/HarnessRegistry.js';
 import { MissionTaskDispatcher, type DispatchSummary } from '../execution/MissionTaskDispatcher.js';
+import { MissionRuntimeDriver } from '../runtime/MissionRuntimeDriver.js';
+import { MissionReadinessClassifier } from '../runtime/MissionReadinessClassifier.js';
 import type { AutonomousLoopEngine, LoopInterpretation } from '../loop/index.js';
 import { LoopStateStore } from '../loop/LoopStateStore.js';
 import { LoopEventLog } from '../loop/LoopEventLog.js';
@@ -19,6 +21,7 @@ import {
   type MissionControlAction,
   type MissionHistoryEntry,
   type MissionPolicy,
+  type MissionLifecycleRecord,
   type MissionRunResult,
   type MissionStartResult,
   type MissionStatusView,
@@ -37,6 +40,8 @@ export class MissionControl {
   readonly approvals: ApprovalStore;
   private readonly runtimeFactory?: (missions: MissionEngine, policy: MissionPolicy) => AutonomousLoopEngine;
   private dispatcher?: MissionTaskDispatcher;
+  private runtimeDriver?: MissionRuntimeDriver;
+  private readonly readinessClassifier: MissionReadinessClassifier;
   private readonly executeThroughHarnesses: boolean;
 
   constructor(
@@ -55,6 +60,18 @@ export class MissionControl {
     // intelligence provider to emit an EXECUTE decision. Off by default so
     // existing callers and tests are unaffected.
     this.executeThroughHarnesses = options.executeThroughHarnesses ?? false;
+    this.readinessClassifier = new MissionReadinessClassifier(this.missions);
+  }
+
+  /**
+   * Lazily built so a mission that never executes pays nothing. Shares the same
+   * MissionEngine, so there is one authoritative state owner (CP-04).
+   */
+  private driverFor(): MissionRuntimeDriver {
+    if (!this.runtimeDriver) {
+      this.runtimeDriver = new MissionRuntimeDriver(this.missions, this.dispatcherFor());
+    }
+    return this.runtimeDriver;
   }
 
   /** Lazily built on first use so a mission that never executes pays nothing. */
@@ -120,24 +137,85 @@ export class MissionControl {
     // planner to decide that READY work should be executed, and it must not
     // burn loop iterations when there is nothing to do or no harness to do it.
     if (this.executeThroughHarnesses) {
-      const dispatch = await this.dispatcherFor().runToIdle(missionId);
-      const completed = dispatch.summaries.some((summary) => summary.anyCompleted);
-      const attempted = dispatch.summaries.some((summary) => summary.anyAttempted);
+      // EAM-P02 CP-03: drive the *full* lifecycle, not just dispatch. Dispatching a
+      // task is not completing it; the driver executes, then independently verifies,
+      // and only verification may produce COMPLETED. Bounded so a pathological graph
+      // cannot spin.
+      const driver = this.driverFor();
+      const lifecycle: MissionLifecycleRecord[] = [];
+      const maxSteps = Math.max(1, this.missions.snapshot(missionId).tasks.length * 3 + 3);
+      const dispatchSummaries: DispatchSummary[] = [];
+      let blockedOnHarness = false;
+
+      for (let step = 0; step < maxSteps; step += 1) {
+        const readiness = this.readinessClassifier.classify(missionId);
+        if (readiness.complete) {
+          lifecycle.push({ step, outcome: 'VERIFIED_COMPLETE', detail: readiness.reason });
+          break;
+        }
+
+        const scheduled = await driver.schedule(missionId);
+        if (!scheduled.scheduled || !scheduled.taskId) {
+          lifecycle.push({ step, outcome: 'NOTHING_SCHEDULABLE', detail: readiness.reason });
+          break;
+        }
+
+        const execution = await driver.execute(missionId, scheduled.taskId);
+        lifecycle.push({
+          step,
+          outcome: `EXECUTED_${execution.status}`,
+          taskId: scheduled.taskId,
+          detail: `attempt ${execution.executionId}`,
+        });
+
+        if (execution.status === 'COMPLETED') {
+          const validation = await driver.validate(missionId, scheduled.taskId, execution);
+          lifecycle.push({
+            step,
+            outcome: validation.passed ? 'VALIDATION_PASSED' : 'VALIDATION_FAILED',
+            taskId: scheduled.taskId,
+            detail: validation.checks.map((check) => `${check.name}: ${check.passed ? 'pass' : 'fail'}`).join('; '),
+          });
+          if (!validation.passed) break;
+          continue;
+        }
+
+        if (execution.blockedOnHarness) blockedOnHarness = true;
+
+        // RECOVERABLE / QUOTA_EXHAUSTED are resource conditions; FAILED / CANCELLED
+        // mean no progress is possible on this task. Neither should be retried blindly.
+        break;
+      }
+
+      const attempted = lifecycle.some((entry) => entry.outcome.startsWith('EXECUTED_'));
+      const completed = this.missions.snapshot(missionId).mission.status === 'completed';
+      const validationFailed = lifecycle.some((entry) => entry.outcome === 'VALIDATION_FAILED');
+      // Resource availability is knowledge the dispatcher has and the classifier does
+      // not; pass it through so BLOCKED_RESOURCES is reported instead of misreading a
+      // stalled mission as merely executable.
+      const finalReadiness = this.readinessClassifier.classify(missionId, {
+        ...(blockedOnHarness ? { hasEligibleHarness: false } : {}),
+      });
 
       // If nothing could be dispatched, report an actionable blocked state and
       // do not run the autonomous loop over an empty graph. Running it would
       // only produce meaningless iterations and false signs of progress.
-      if (!attempted && dispatch.finalBlocked) {
+      // A mission that could not proceed because no harness exists is blocked whether
+      // or not a dispatch attempt was recorded: an attempt that never reached a
+      // harness is not progress, and must not be reported as a completed run.
+      if (finalReadiness.readiness === 'BLOCKED_RESOURCES' && !completed) {
         return {
           started: true,
           missionId,
           result: {
             missionId,
             status: this.missions.snapshot(missionId).mission.status,
-            dispatch: dispatch.summaries,
+            dispatch: dispatchSummaries,
+            lifecycle,
+            readiness: finalReadiness.readiness,
             blocked: true,
             blockedReason:
-              dispatch.blockedReason ??
+              finalReadiness.reason ||
               'No eligible harness is available for the mission\'s ready tasks. Install or authenticate a harness, or assign one explicitly.',
           },
         };
@@ -146,14 +224,16 @@ export class MissionControl {
       // Nothing to do at all: the mission has no executable work. Do not hand an
       // empty graph to the autonomous loop — it can only burn iterations and
       // report stagnation as if it were attempted progress.
-      if (!attempted && dispatch.finalIdle) {
+      if (finalReadiness.readiness === 'AWAITING_PLANNING') {
         return {
           started: true,
           missionId,
           result: {
             missionId,
             status: this.missions.snapshot(missionId).mission.status,
-            dispatch: dispatch.summaries,
+            dispatch: dispatchSummaries,
+            lifecycle,
+            readiness: finalReadiness.readiness,
             idle: true,
             blocked: false,
             blockedReason:
@@ -162,18 +242,21 @@ export class MissionControl {
         };
       }
 
-      // Work was attempted. Let the autonomous loop handle follow-up, retries
-      // and completion evaluation over the now-populated graph.
-      const loopResult = await this.runtimeFor(policy).run(missionId, 'USER_REQUESTED');
       return {
         started: true,
         missionId,
         result: {
           missionId,
           status: this.missions.snapshot(missionId).mission.status,
-          dispatch: dispatch.summaries,
+          dispatch: dispatchSummaries,
+          lifecycle,
+          readiness: finalReadiness.readiness,
           completed,
-          loop: loopResult,
+          verificationFailed: validationFailed,
+          blocked: false,
+          blockedReason: validationFailed
+            ? 'Acceptance verification failed or was inconclusive for a task; the mission is not complete.'
+            : undefined,
         },
       };
     }
