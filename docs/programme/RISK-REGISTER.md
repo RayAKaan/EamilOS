@@ -173,6 +173,6 @@ that closed them. Severity = Impact × Likelihood (H/M/L).
 | **R-C03 — unknown billing treated as free** | **CLOSED (implementation)** | Unknown is its own class; Free Only rejects it; evidence strength must be authoritative. Real classification remains unverified (V-01). |
 | R-C04 — a reset timer used as proof of restoration | **CLOSED (implementation)** | `reset_pending` blocks; restoration requires an observation; a second unconfirmed wait is refused. |
 | R-C05 — partial work rerun after a recoverable failure | **CLOSED (implementation)** | Partial-work check precedes all retry logic. |
-| **R-C06 — TUI bypasses resource policy** | **OPEN, NEW, P1** | P04-D-02. The TUI can dispatch without any billing or allowance evaluation. This is the highest-severity open risk entering Phase 05. |
+| **R-C06 — TUI bypasses resource policy** | **OPEN, NEW, P1 — assigned to Phase 05 CP-01** | P04-D-02. The TUI can dispatch without any billing or allowance evaluation. This is the highest-severity open risk entering Phase 05, confirmed as such by FD-004 item 2, which makes its repair the phase's first checkpoint and withholds 0.18 pp against it. |
 | R-C07 — two spending ceilings, one ignored | **OPEN, NEW, P2** | P04-D-08. A founder setting a limit on an account record has no effect under Budget Controlled. |
 | R-J07 — passing tests create unearned confidence | **AMENDED** | Now 1047 tests / 153 files. The risk is **larger**, not smaller: more passing tests, and still 0 real-harness verification. Recorded so the count is not mistaken for evidence. |

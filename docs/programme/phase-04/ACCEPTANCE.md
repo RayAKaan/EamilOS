@@ -1,7 +1,12 @@
 # Phase 04 — Acceptance Record
 
 **Directive:** EAMILOS-MD-004 `P04-AC-211` · **Recorded:** 2026-12-10
-**Status: RECOMMENDED FOR ACCEPTANCE. NOT SELF-ACCEPTED.**
+**Status: `FOUNDER_QUALIFIED_ACCEPTANCE_GRANTED` — 2026-12-10, 98/100.**
+
+**Founder Decision FD-004** (`FOUNDER-DECISION-004.md`) grants qualified development acceptance at the
+assessed 98/100, **releasing 8.82 pp of the 9 pp allocation and retaining 0.18 pp** until `P04-D-02`
+is repaired and verified. Acceptance was granted by the founder; it was not self-granted by
+engineering, and the two FAILs below remain FAIL.
 
 ---
 
@@ -71,10 +76,23 @@ earned, whether the two FAILs are acceptable for progression, and whether the al
 | Release readiness | **0 / 7** |
 | Outstanding from Phase 03 | **1.17 pp**, not recovered by Phase 04 |
 
-## 5. What the founder is being asked to decide
+## 5. Founder decision — recorded 2026-12-10
 
-1. Whether to accept Phase 04 development at the assessed 98 / 100, with two FAILs recorded.
-2. Whether `P04-D-02` (TUI routing, P1) may carry into Phase 05 rather than blocking progression.
-3. Whether the allocation for Phase 04 is released.
+| Question asked | Founder decision |
+|---|---|
+| Accept at 98/100 with two FAILs recorded? | **Accepted**, qualified development acceptance |
+| May `P04-D-02` carry into Phase 05? | **Yes** — as a mandatory inherited P1 defect, to be repaired as the **first** Phase 05 checkpoint |
+| Is the allocation released? | **8.82 of 9 pp released; 0.18 pp retained** until `P04-AC-018` and `-151` are repaired and verified |
 
-**No acceptance is recorded above. This document recommends; it does not grant.**
+Full record: `FOUNDER-DECISION-004.md`.
+
+## 6. Status of the two FAILs after acceptance
+
+**They remain FAIL.** Acceptance does not convert them. `P04-AC-018` and `P04-AC-151` stay `FAIL` in
+`ACCEPTANCE-MATRIX.md`; the repair in Phase 05 will add new verification evidence alongside the
+preserved historical failure (§F.10, §B.4).
+
+## 7. What qualified acceptance is not
+
+Not technical acceptance, not independent validation, not real-environment verification, not remote
+integration, not release readiness. All remain at zero and are recorded as zero.

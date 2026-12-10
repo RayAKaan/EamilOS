@@ -19,6 +19,11 @@
 Every row is judged individually against evidence produced in this phase. No row inherits a
 status from another, and no FAIL is reclassified as a deferral (§Z.3).
 
+**Founder Decision FD-004 (2026-12-10):** qualified development acceptance granted at 98/100. The two
+FAIL rows below **remain FAIL** — acceptance did not convert them. Both were authorized to carry into
+Phase 05 as mandatory inherited P1 work (`P04-D-02`), with 0.18 pp of allocation retained against them.
+See `FOUNDER-DECISION-004.md`.
+
 ---
 
 
@@ -48,7 +53,7 @@ status from another, and no FAIL is reclassified as a deferral (§Z.3).
 | P04-AC-015 | Authoritative routing boundary established. | **PASS** | Boundary: core/resources/ResourceRouter.route is the only decision authority (V.1) |
 | P04-AC-016 | Competing invocation sources reconciled or safely isolated. | **PASS** | Two invocation sources reconciled: InvocationAuthority makes the registry authoritative; legacy table retained as non-authoritative — CP-01 commit d90e5e0 |
 | P04-AC-017 | Safe custom harness registration implemented or genuine blocker recorded. | **PASS** | CustomHarnessRegistration implemented: namespaced id, restricted argv, billing starts unknown and cannot be self-set — commit d90e5e0 |
-| P04-AC-018 | Applicable TUI execution boundaries exercised. | **FAIL** | TUI execution path NOT routed through the resource authority and NOT exercised. Open defect P04-D-02. Implementation gap with an owner, NOT an external deferral (§Z.3) |
+| P04-AC-018 | Applicable TUI execution boundaries exercised. | **FAIL** | TUI execution path NOT routed through the resource authority and NOT exercised. Open defect P04-D-02. Implementation gap with an owner, NOT an external deferral (§Z.3). **FD-004: carried into Phase 05 as mandatory inherited P1; 0.18 pp retained; status unchanged** |
 | P04-AC-019 | Existing execution authority preserved. | **PASS** | Existing execution authority preserved: scheduler, supervisor, leases, coordination untouched — RoutedScheduler.integration.test.ts |
 | P04-AC-020 | Remaining catalog implementation backlog preserved. | **PASS** | 23 catalog-only entries preserved as backlog; catalog size never presented as integration count — BASELINE §3 I-03 |
 
@@ -231,7 +236,7 @@ status from another, and no FAIL is reclassified as a deferral (§Z.3).
 |---|---|---|---|
 | P04-AC-149 | Resource routing reachable through direct execution. | **PASS** | Direct execution -> scheduler -> ResourceGate |
 | P04-AC-150 | Resource routing reachable through mission execution. | **PASS** | Mission execution -> scheduler -> ResourceGate; RoutedScheduler.integration.test.ts drives the real scheduler |
-| P04-AC-151 | Applicable TUI execution uses resource authority. | **FAIL** | TUI execution does not use the resource authority. P04-D-02. Implementation gap, not a deferral |
+| P04-AC-151 | Applicable TUI execution uses resource authority. | **FAIL** | TUI execution does not use the resource authority. P04-D-02. Implementation gap, not a deferral. **FD-004: carried into Phase 05 as mandatory inherited P1; 0.18 pp retained; status unchanged** |
 | P04-AC-152 | Existing graph execution boundaries preserved. | **PASS** | Graph execution boundaries preserved; no change to TaskGraph or its callers |
 | P04-AC-153 | Existing loop execution boundaries preserved. | **PASS** | Loop execution boundaries preserved; no change |
 | P04-AC-154 | Attempt provenance includes routing decision. | **PASS** | GateOutcome carries the routing decision into dispatch |

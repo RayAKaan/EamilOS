@@ -1,7 +1,14 @@
 # Phase 04 → Phase 05 Handoff
 
 **Directive:** EAMILOS-MD-004 `P04-AC-210`, `-212` · **Recorded:** 2026-12-10
-**Phase 05 status: NOT AUTHORIZED, NOT BEGUN.**
+**Phase 05 status: `AUTHORIZED`** by EAMILOS-MD-005 and Founder Decision 004. Read this with
+`phase-05/MASTER-DIRECTIVE-005.md` and `phase-05/BASELINE-AND-INHERITED-WORK.md`.
+
+**Closure addendum — Founder Decision 004 (2026-12-10).** Phase 04 accepted at **98 / 100**, qualified
+development acceptance: **8.82 pp released, 0.18 pp retained** pending repair of `P04-AC-018`/`-151`.
+The two FAILs are **not** converted. `P04-D-02` is **P1 and mandatory-first** in Phase 05 — CP-01
+repairs the TUI path before any substantive continuity work. The standing F-02 deferral continues until
+after Phase 12. Full record: `FOUNDER-DECISION-004.md`.
 
 ---
 

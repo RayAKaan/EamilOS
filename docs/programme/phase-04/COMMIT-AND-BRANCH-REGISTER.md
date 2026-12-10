@@ -10,7 +10,7 @@
 |---|---|
 | Branch | `engineering/phase-04-resource-intelligence` |
 | Base commit | `b07ae70` — Phase 03 final candidate |
-| Commits on branch | 8 (7 implementation/documentation + this register) |
+| Commits on branch | **9** (7 implementation/documentation + this register + the final report). **Corrected 2026-12-10:** this row read `8` when written; `386243c` (final report) was committed after the register, so the register was accurate for its own commit and wrong for the branch. Recorded, not silently normalised — see Phase 05 `BASELINE-AND-INHERITED-WORK.md` §8. |
 | Working tree | clean at handoff |
 | `main` | `0f1519a` — **unchanged** |
 | `origin/main` | `8abf4da` — **unchanged** |
@@ -30,7 +30,8 @@
 | 5 | `2517e44` | CP-13 — persistence and counterfactual verification of twelve protections |
 | 6 | `1f563e9` | CP-12 — user controls; provider-signal classification from documented sources |
 | 7 | `92641dc` | Fix — replenishment is not a contradiction; prove the routed chain executes |
-| 8 | *(this commit)* | Documentation set (§Y), acceptance matrix, registers, handoff |
+| 8 | `d72f39a` | Documentation set (§Y), acceptance matrix, registers, handoff |
+| 9 | `386243c` | Final report for founder review — committed after this register was written, hence the count correction above |
 
 The order matters and is checkable: commit 1 contains **no code**, which is how "requirements preserved
 before implementation" is verified rather than asserted.

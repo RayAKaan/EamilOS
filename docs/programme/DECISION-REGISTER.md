@@ -315,3 +315,28 @@ as founder-deferred verification. *Consequence:* Phase 04 is assessed at 98, not
 **D-04-06 — No acceptance granted by engineering.**
 The assessment (98/100) is a recommendation. The founder decides whether the two FAILs may carry into
 Phase 05.
+
+## Founder decisions
+
+**FD-004 — Phase 04 qualified acceptance (2026-12-10).**
+Qualified development acceptance of Phase 04 at **98 / 100**, preserving both FAILs and the deferred
+external verification. `P04-D-02` carries into Phase 05 as a **mandatory inherited P1 defect** and must
+be repaired as the **first** Phase 05 implementation checkpoint. **8.82 pp of 9 pp released; 0.18 pp
+retained** until `P04-AC-018` and `P04-AC-151` are repaired and verified — the later release is a
+reconciliation of withheld allocation, **not new Phase 05 progress**. TUI routing is **not cosmetic**:
+every TUI-originated execution must pass the same authoritative policy, eligibility, ranking,
+reservation and execution boundaries as CLI and mission execution, demonstrated by controlled
+execution rather than by asserting a mock was called. All Phase 04 corrections, tests, demonstrations,
+security gates and inherited gaps are preserved. Full record: `phase-04/FOUNDER-DECISION-004.md`.
+*Supersedes:* D-04-06 (the decision engineering declined to take).
+
+**D-05-01 — MD-005 §Y text is committed before any Phase 05 implementation.**
+All 263 requirement statements were recorded in
+`phase-05/ACCEPTANCE-REQUIREMENTS-MD005-SECTION-Y.md` in the commit that opens the phase, before a
+single line of Phase 05 code. Phase 02 closed with 126 of 133 texts unrecoverable because it did not
+do this; the cost is paid once per phase and it is cheap. *Consequence:* the acceptance matrix can
+quote every requirement rather than paraphrase an intention.
+
+**D-05-02 — The retained Phase 04 allocation is reconciled, never double-counted.**
+Repairing `P04-D-02` releases the 0.18 pp withheld by FD-004. That 0.18 pp is Phase 04's,
+recognised late; it is excluded from Phase 05's own 8 % claim. Reported as two separate figures.
