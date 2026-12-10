@@ -1,6 +1,8 @@
 import { EamilOS } from '../core/index.js';
 import { header, success, info, kv, divider, error as printError } from '../ui.js';
 import { createSessionOrchestrator } from '../core/session/SessionOrchestrator.js';
+import { discoverHerdr } from '../core/terminal/herdr/HerdrDiscovery.js';
+import { HerdrTerminalBackend } from '../core/terminal/herdr/HerdrTerminalBackend.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
@@ -132,6 +134,11 @@ export async function run(
     info(`Resource routing inactive: ${authority.reason}`);
   }
 
+  const herdr = await discoverHerdr();
+  if (!herdr.available) {
+    info(`Herdr terminals unavailable: ${herdr.reason}`);
+  }
+
   const session = createSessionOrchestrator({
     goal,
     projectId: project.id,
@@ -143,6 +150,10 @@ export async function run(
     preferredProvider: options.provider,
     preferredModel: options.model,
     ...(authority.available ? { resourceGate: authority.authority.gate } : {}),
+    // EAM-P06 CP-06 — supply the Herdr backend when a core is reachable. Discovery is honest about
+    // absence (§G-35): a missing core prints why and the session keeps the inherited spawn path
+    // instead of pretending a terminal exists.
+    ...(herdr.available ? { terminalBackend: new HerdrTerminalBackend({ discovery: herdr }) } : {}),
   });
 
   if (options.debug) {

@@ -131,6 +131,15 @@ export class SessionOrchestrator extends EventEmitter {
    * proves a component works, not that the product uses it.
    */
   private readonly continuity: import('../continuity/SessionContinuity.js').SessionContinuity | null;
+  /**
+   * EAM-P06 CP-06 — the terminal backend, when one is supplied (D-06-01/D-06-02).
+   *
+   * Held rather than merely accepted so that a later checkpoint can route execution onto it. At this
+   * checkpoint it is available to the session and reported in the result, but the harness launch
+   * itself is unchanged: routing execution through it is CP-08/CP-09 work, and claiming it now
+   * would be the "adapter exists" completion §AL explicitly rejects.
+   */
+  private readonly terminalBackend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
 
   constructor(config: SessionConfig) {
     super();
@@ -149,6 +158,7 @@ export class SessionOrchestrator extends EventEmitter {
     this.missionEventStore = new MissionEventStore();
     this.resourceGate = config.resourceGate ?? null;
     this.continuity = config.continuity ?? null;
+    this.terminalBackend = config.terminalBackend ?? null;
     this.permissionService.on('permission:requested', (request) => {
       this.emit('permission.requested', {
         agentId: request.agentId,

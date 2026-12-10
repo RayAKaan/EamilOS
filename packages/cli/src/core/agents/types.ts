@@ -130,4 +130,17 @@ export interface SessionConfig {
    * something true, not be rewritten to accommodate the new path.
    */
   continuity?: import('../continuity/SessionContinuity.js').SessionContinuity;
+  /**
+   * EAM-P06 CP-06 (D-06-01) — the terminal backend for this session.
+   *
+   * When present, agent sessions are run on a real Herdr-native terminal (herdr-core over JSON-RPC),
+   * so the process is addressable, observable, attachable and recoverable rather than a bare child
+   * of this process. Absent means the inherited spawn path, preserved deliberately: the suite that
+   * proves Phase 05 behaviour must keep proving something true, not be rewritten around the new path.
+   *
+   * D-06-02: this seam sits below the harness fork so that BOTH the AgentFactory/BaseAgent path and
+   * the UniversalAgentRuntime path can reach it. The production `run` command goes through the
+   * former, and a backend wired only to the latter would leave the shipped command unchanged.
+   */
+  terminalBackend?: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend;
 }

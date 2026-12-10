@@ -108,12 +108,22 @@ describe('starting a real terminal', () => {
     });
     created.push(handle.address);
 
-    // The address is the identity, and it is a real one the core assigned.
-    expect(handle.address).toMatch(/^t\d+$/);
+    // The address is the identity. It is OPAQUE: the docs illustrate the shape as `t7`, but real
+    // cores assign `t1v`, `t1w`, `t1x`… (found by this test failing: an earlier version asserted
+    // /^t\d+$/, which over-specified a format the core does not guarantee). What matters is that it
+    // is non-empty, and that the same token keeps identifying the same terminal.
+    expect(typeof handle.address).toBe('string');
+    expect(handle.address.length).toBeGreaterThan(0);
 
     const facts = await handle.facts();
     expect(facts.state).toBe('live');
+    // Identity stability: reading by that address returns that address.
     expect(facts.address).toBe(handle.address);
+
+    // And it is stable across reads, not a per-call handle.
+    const again = await handle.facts();
+    expect(again.address).toBe(handle.address);
+    expect(again.pid).toBe(facts.pid);
     expect(facts.pid).toBeGreaterThan(0);
     expect(facts.termination).toEqual({ kind: 'running' });
   });
