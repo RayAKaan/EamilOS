@@ -176,3 +176,19 @@ that closed them. Severity = Impact × Likelihood (H/M/L).
 | **R-C06 — TUI bypasses resource policy** | **CLOSED IN IMPLEMENTATION (CP-01, 2026-12-10)** | P04-D-02. The TUI can dispatch without any billing or allowance evaluation. Was the highest-severity open risk entering Phase 05 (FD-004 item 2). Repaired in CP-01 and recorded expanded: the bypass was **product-wide** — no shipped path constructed a router, so the CLI and mission paths were equally ungated. Evidence: `phase-05/CP-01-BASELINE-AND-INHERITED-CORRECTION.md`. The residual risk is a future entry point being added **without** an authority, which is now the thing to watch. |
 | R-C07 — two spending ceilings, one ignored | **OPEN, NEW, P2** | P04-D-08. A founder setting a limit on an account record has no effect under Budget Controlled. |
 | R-J07 — passing tests create unearned confidence | **AMENDED** | Now 1047 tests / 153 files. The risk is **larger**, not smaller: more passing tests, and still 0 real-harness verification. Recorded so the count is not mistaken for evidence. |
+
+---
+
+## Phase 05 risks
+
+| ID | Sev | Risk | Status |
+|---|---|---|---|
+| R-05-01 | **HIGH** | A continuity layer that grows large enough to become an authority — asserting verification, granting approval, or authorising its own continuation. Realised once: `P05-D-07`, where `P05-AC-058`'s guard existed but was never called. | **CLOSED** — guard enforced at the single write path; rejected by design elsewhere (`reconstructContext` accepts no harness claims; `assertNoRecursiveSummary` throws; no CLI command acts) |
+| R-05-02 | HIGH | Silent context loss masked by a fluent continuation: a harness answers plausibly from a fresh session and nobody notices the mission was lost. | **MITIGATING** — native resume requires confirmed session identity; unconfirmed responses fall back. Residual: a real harness could still do this and we cannot test it (0 real-harness) |
+| R-05-03 | HIGH | Recursive summary degradation across many hops. | **CLOSED** — every continuation rebuilt from authoritative state; `assertNoRecursiveSummary` throws on a context derived from another context |
+| R-05-04 | **HIGH** | Two processes writing one working tree after an unobserved termination. | **CLOSED** — no `assumed` termination variant; unknown ownership blocks recovery; handoff refuses on timeout |
+| R-05-05 | MEDIUM | A checkpoint store that cannot reload its own writes, manufacturing false corruption during recovery. | **CLOSED** — `P05-D-05`; hash the persisted form; write→reopen→verify tests |
+| R-05-06 | MEDIUM | Mandatory constraints silently dropped by budgeting. | **CLOSED** — `P05-D-10`; mandatory floor reserved once; impossible budget refuses loudly |
+| R-05-07 | MEDIUM | Prompt injection through untrusted repository text. | **MITIGATING** — untrusted material fenced with provenance and structurally excluded from objective/constraints; residual risk is harness-side, untestable here |
+| R-05-08 | MEDIUM | Handoff and recovery are complete but unwired, so a user may believe switching works. | **OPEN** — stated in the integration matrix, the final report and the Phase 06 handoff |
+| R-05-09 | LOW | O(n²) checkpoint writes degrade long missions. | **CLOSED** — `P05-D-09`; 17.11 → 2.40 ms/op |

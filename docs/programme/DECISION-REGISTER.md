@@ -375,3 +375,28 @@ fabricated to make routing succeed. What changes is that the wiring must actuall
 supply the facts the authority needs, and readiness must be derived from what was observed rather than
 defaulting to "unknown forever". *Consequence:* CP-02 is no longer only architecture recovery; it
 carries a repair.
+
+---
+
+**D-05-07 — Phase 05 adopts integrity contracts rather than new formats (2026-12-10).** CP-02's audit
+found six checkpoint implementations and five memory stores. The phase adds **one memory record type**
+(SQLite, authority-ranked) and **one checkpoint contract** (content hash, sequence, parent, atomic
+publish) adopted from `comms/a2a/EamilosCheckpointStore.ts`. It adds no seventh checkpoint shape and
+merges no memory stores. Rationale: a seventh format is a portability liability, and the requirement set
+needs the *properties*, not another file layout.
+
+**D-05-08 — Continuity is wired as an optional dependency, not a mandatory stage (2026-12-10).**
+`SessionConfig.continuity` mirrors CP-01's `resourceGate`. When absent, behaviour is Phase 03's exactly.
+Rationale: the inherited 1251-test suite must keep proving something true rather than being rewritten to
+accommodate a new path, and continuity failure must never block execution — it is evidence *about* a
+run, not a precondition for it.
+
+**D-05-09 — Handoff and recovery remain unwired at Phase 05 close (2026-12-10).** Both are complete and
+tested. Neither is invoked by a product path, because no product path yet requests a handoff or runs a
+recovery at startup. Recorded as `NOT_WIRED` rather than claimed as integrated, which is the exact
+discipline `P04-D-02` was repaired to establish.
+
+**D-05-10 — No command may resume, approve or clear a blocking condition (2026-12-10).**
+`P05-AC-201`/`-203` are satisfied through CP-11's authorization requirement plus the existing mission and
+approval surfaces. A `continuity switch --force` would have created a second authorization path
+(§A.6/§D.2), so it does not exist.

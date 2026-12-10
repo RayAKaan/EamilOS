@@ -1,7 +1,7 @@
 # PROGRAMME STATUS
 
 **Live status document — the first thing a new agent reads after `AGENTS.md`.**
-**Last updated:** 2026-12-10 (Phase 05 opening)
+**Last updated:** 2026-12-10 (Phase 05 complete, awaiting founder acceptance)
 
 ---
 
@@ -16,17 +16,21 @@
 | Phase 03 status | `QUALIFIED_ACCEPTANCE` (2026-12-10) — **87 / 100**, CP-07 and CP-08 partial |
 | Phase 04 status | **`FOUNDER_QUALIFIED_ACCEPTANCE`** (FD-004, 2026-12-10) at **98 / 100**; 209 PASS / 2 FAIL / 1 DEFERRED of 212. The two FAILs remain FAIL. |
 | Phase 04 branch | `engineering/phase-04-resource-intelligence` (from `b07ae70`); `main` untouched |
-| Phase 05 status | **`AUTHORIZED`** by MD-005 and Founder Decision 004 |
+| Phase 05 status | **`COMPLETE — AWAITING_FOUNDER_ACCEPTANCE`** (2026-12-10). 100/100 weighted points; 263/263 requirements PASS. |
 | Phase 05 branch | `engineering/phase-05-cross-harness-continuity` (from the Phase 04 final candidate) |
 | **Inherited P1 defect** | **P04-D-02 — REPAIRED and CLOSED in CP-01** (FD-005 item 4). Diagnosis: the bypass was product-wide, not TUI-only. `P04-AC-018`/`-151` reconciled to PASS on evidence; **0.18 pp released**. |
-| **Open P2 — mandatory** | **P05-D-01** — production observation/readiness not wired (FD-005). Fail-closed preserved; **must not** be deferred as real-provider verification. Owner: CP-02. |
-| Phase 05 progress | **CP-01 … CP-16 complete** — **100 of 100 implemented**. CP-17 integrated verification and CP-18 governance pending. |
+| **Open P2 — mandatory** | **None at Phase 05 close.** `P05-D-01` closed in CP-02 (`ResourceReadiness.ts` + `DiscoveryReadiness.ts`, 13 tests). All fourteen Phase 05 defects closed. |
+| Phase 05 progress | **COMPLETE — 100 of 100 · 263/263 requirements PASS · 0 FAIL.** CP-01…CP-18 delivered. **Founder acceptance not self-granted.** |
 | Phase 01 branch | `engineering/phase-01-functional-foundation` (from `0f1519a`) |
 | Phase 01 checkpoints | CP-01 ✅ · CP-02 ✅ · CP-03 ✅ · CP-04 ✅ · CP-05 ✅ · CP-06 ✅ · **CP-07 `DEFERRED`** · CP-08 → CP-12 pending |
 | Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) — `main` untouched by Phase 01 |
 | Phase 00 checkpoint commit | `c549478607cdeae0ad661768e0e42408bb5f0d4e` (documentation only) |
 | Repository state at baseline | clean working tree, no tags, no releases, 0 open PRs |
 | Repository last modified upstream | 2026-10-04 |
+| Phase 05 allocation | **8.00 pp released** on completion; cumulative accepted ≈ **43.00 pp** of the 43 pp planned through Phase 05 |
+| Phase 05 verification | tsc **0** · build **0** · **168 files / 1251 tests** · P04 79/79 · P03 37/37 · P02 33/33 · CP-01 24/24 · CP-14 13/13 · CP-17 23/23 · audit 0 |
+| Phase 05 honest limits | **0 real-harness verified** · 0 real-provider · independent validation **none** · remote integration **none** · release readiness **0/7** · Phase 03's unearned ≈1.17 pp preserved |
+| Production integration | 8 subsystems **INTEGRATED** · 2 **NOT_WIRED** (handoff coordinator, recovery) · 1 **PARTIAL** (TUI continuity panel) — see `phase-05/PRODUCTION-INTEGRATION-MATRIX.md` |
 | Programme progress (M1) | **0 %** (no phase founder-accepted; Phase 00 carries no weight) |
 | Accepted development allocation | **26 %** (Phases 00–03) + **9.00 pp** (Phase 04, fully released: 8.82 at FD-004 + 0.18 at FD-005) = **35.00 pp** |
 | Retained allocation | **1.17 pp** from Phase 03 (87/100) only. Phase 04 holds nothing. |
