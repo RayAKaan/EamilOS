@@ -276,6 +276,14 @@ export class EngineeringMemoryStore {
    *   `correct()`. Kept in the union so callers can see the distinction explicitly.
    */
   ingest(input: IngestInput): IngestOutcome {
+    // P05-AC-058, enforced at the one place every write goes through.
+    //
+    // The guard existed and was exported and unit-tested, but was never *called* here — so a harness
+    // could record `verified_work` through the documented API and the store accepted it. A guard that
+    // is available is not a guard that is applied; the CP-15 adversarial test caught it, not the CP-04
+    // tests, because those exercised the function directly.
+    assertMemoryAuthorityAllowed(input.kind, input.provenance.authority);
+
     const id = input.idOverride ?? deterministicMemoryId({ kind: input.kind, scope: input.scope, content: input.content });
 
     const existing = this.get(id);

@@ -203,7 +203,11 @@ export class CheckpointStore {
 
   constructor(stateDir: string) {
     this.dir = join(stateDir, 'checkpoints');
-    mkdirSync(this.dir, { recursive: true });
+    // Owner-only. A checkpoint carries the mission objective, mandatory constraints, workspace paths
+    // and commit ids: material an unrelated local account has no business reading. Created with the
+    // mode in the `mkdir` call rather than chmod-ing afterwards, so there is no window in which the
+    // directory exists with default permissions.
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
 
   private pathFor(checkpointId: string): string {
@@ -214,11 +218,41 @@ export class CheckpointStore {
     return join(this.dir, `${checkpointId}.json.partial`);
   }
 
-  /** The current chain tip, or `null` when there are no checkpoints yet. */
+  /**
+   * The newest complete checkpoint for a mission.
+   *
+   * Filenames carry the sequence (`ckpt-<seq4>-<hash>.json`), so the tip is found with one `readdir`
+   * and **one** file read instead of parsing the whole chain. The previous version called `list()` and
+   * parsed every file, making `create()` cost O(n^2): 17 ms per checkpoint at 100 checkpoints, measured
+   * in `scripts/phase05-cp16-performance.mjs` and recorded under P05-AC-226.
+   *
+   * Deriving from filenames rather than caching in memory also keeps this correct when a second store
+   * instance writes to the same directory -- the case a cache silently misses.
+   */
   tip(missionId: string): CheckpointRecord | null {
-    const complete = this.list(MemoryMissionFilter(missionId)).filter((c) => c.lifecycle === 'complete');
-    if (complete.length === 0) return null;
-    return complete.sort((a, b) => b.sequence - a.sequence)[0] ?? null;
+    let bestSequence = -1;
+    let bestFile: string | null = null;
+    for (const file of readdirSync(this.dir)) {
+      const match = /^ckpt-(\d+)-.*\.json$/.exec(file);
+      if (match === null) continue;
+      const sequence = Number(match[1]);
+      if (sequence > bestSequence) {
+        bestSequence = sequence;
+        bestFile = file;
+      }
+    }
+    if (bestFile === null) return null;
+
+    try {
+      const parsed = CheckpointRecordSchema.parse(JSON.parse(readFileSync(join(this.dir, bestFile), 'utf8')));
+      if (parsed.context.missionId === missionId) {
+        return parsed.lifecycle === 'complete' ? parsed : null;
+      }
+    } catch {
+      // fall through to the full read below
+    }
+    const complete = this.list(missionId).filter((c) => c.lifecycle === 'complete');
+    return complete.length === 0 ? null : complete.sort((a, b) => b.sequence - a.sequence)[0] ?? null;
   }
 
   /** Every readable checkpoint for a mission, oldest first. */
