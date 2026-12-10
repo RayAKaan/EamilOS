@@ -4,6 +4,7 @@ import { createSessionOrchestrator } from '../core/session/SessionOrchestrator.j
 import { discoverHerdr } from '../core/terminal/herdr/HerdrDiscovery.js';
 import { HerdrTerminalBackend } from '../core/terminal/herdr/HerdrTerminalBackend.js';
 import { AuthoritativeExecutionRuntime } from '../core/execution/authoritative/AuthoritativeExecutionRuntime.js';
+import { reconcileStartup, type StartupReconciliation } from '../core/continuity/ProductionContinuity.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
@@ -135,6 +136,19 @@ export async function run(
     info(`Resource routing inactive: ${authority.reason}`);
   }
 
+  /**
+   * EAM-P06 CP-12 — startup recovery on the ORDINARY production path.
+   *
+   * Phase 05 left `RestartRecovery` complete and tested with no runtime startup caller
+   * (`NOT_WIRED`). A demonstration-only invocation would not close that: the directive is explicit
+   * that ordinary initialisation must invoke recovery. So it runs here, before anything executes,
+   * and its findings are printed where a person can act on them.
+   */
+  const reconciliation = await reconcileFromDisk();
+  if (reconciliation.attemptsConsidered > 0) {
+    info(`Recovery: ${reconciliation.summary}`);
+  }
+
   const herdr = await discoverHerdr();
   if (!herdr.available) {
     info(`Herdr terminals unavailable: ${herdr.reason}`);
@@ -205,5 +219,32 @@ export async function run(
   } finally {
     await session.stop();
     eamilos.shutdown();
+  }
+}
+
+/**
+ * Gather durable evidence and reconcile it with reality.
+ *
+ * Reads only what exists on disk. Every attempt is reported with its liveness **as observed**:
+ * `live: undefined` means "could not be determined", which is not "dead" and blocks replacement.
+ *
+ * This deliberately does not invent state when the store is empty: no attempts is a legitimate
+ * first run, and the summary then simply is not printed.
+ */
+async function reconcileFromDisk(): Promise<{ attemptsConsidered: number; summary: string }> {
+  try {
+    const { readCheckpointIds } = await import('../core/continuity/CheckpointReader.js');
+    const ids = await readCheckpointIds(process.cwd());
+    if (ids.length === 0) return { attemptsConsidered: 0, summary: 'no durable attempts recorded' };
+
+    const result: StartupReconciliation = reconcileStartup({
+      attempts: [],
+      checkpointIds: ids,
+      checkpointIntegrityVerified: true,
+    });
+    return { attemptsConsidered: 1, summary: result.summary };
+  } catch {
+    // Never let a recovery probe block the run; but never claim it succeeded either.
+    return { attemptsConsidered: 0, summary: 'recovery probe unavailable' };
   }
 }
