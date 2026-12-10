@@ -216,14 +216,22 @@ check('P12', 'status absence for a plain program', 'status is null and reported 
     : fail(d, 'plain program reported a status');
 });
 
-check('P13', 'OSC 7501 status channel', 'a synthetic report is recorded', () => {
-  // Deliberately marked NOT_RUN rather than PASS: the wire encoding of the 7501 record was not
-  // established in CP-01, and the synthetic attempt did not register. Guessing it would manufacture
-  // the evidence this probe exists to obtain.
-  return notRun(
-    'wire encoding of OSC 7501 not established; synthetic BEL-terminated report did not register. ' +
-    'Determine from upstream source or a real agent before claiming native-status verification.'
-  );
+check('P13', 'OSC 7501 status channel', 'a synthetic working report is recorded with state working', () => {
+  // CP-01 could not establish the wire encoding and refused to guess it (recorded NOT_RUN).
+  // CP-03 established it from crates/herdr-core/src/status.rs and confirmed it by execution:
+  //   fields are ':'-separated, the terminator is ST (ESC backslash) not BEL, and title/msg are base64.
+  const ESC = String.fromCharCode(27);
+  const osc = (body) => `${ESC}]7501;${body}${ESC}\\`;
+  const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
+  const body = `state=working:app=probe:title=${b64('Thinking')}`;
+  const script = `printf '${osc(body)}'; sleep 40`;
+  run(['run', '--bg', '--name', 'p13', 'sh', '-c', script]);
+  const d = json(run(['get', 'p13']));
+  run(['kill', 'p13']);
+  if (!d || !d.status) return fail(d, 'synthetic 7501 report not recorded');
+  return d.status.state === 'working' && d.status.title === 'Thinking'
+    ? pass({ status: d.status, turn: d.turn, decoded_title: d.status.title })
+    : fail(d.status, 'report recorded but fields wrong');
 });
 
 check('P14', 'keep flag', 'a kept terminal records keep:true', () => {

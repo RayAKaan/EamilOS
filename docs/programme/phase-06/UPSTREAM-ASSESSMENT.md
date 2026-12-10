@@ -292,9 +292,9 @@ That is a security constraint (§C.4: AI output cannot grant permission), not a 
 | The 44-method OpenRPC contract | **VERIFIED** (schema fetched and parsed) |
 | Error kinds and CLI exit codes | **VERIFIED** (schema + manual) |
 | Dual-hazard `kill`/name-collision behaviour | **VERIFIED by experiment** |
-| OSC 7501 status channel **accepted by `hc` from a live program** | **NOT VERIFIED** — my probe's escape sequence did not register (`status` stayed `null`). The wire syntax must be taken from upstream source or a real agent, not guessed. |
+| OSC 7501 status channel **accepted by `hc` from a live program** | **VERIFIED in CP-03** — encoding taken from `crates/herdr-core/src/status.rs` and confirmed by execution (`state`, `progress`, base64 `title`/`msg`, `:` separators, ST terminator). Probe P13 now passes. |
 | Cross-reboot `--keep` recovery | **DESIGNED_NOT_EXERCISED** (no init here) |
-| `hc` socket protocol details (framing, `hello` negotiation, auth) | **NOT YET INSPECTED** — CP-03 work |
+| `hc` socket protocol details | **PARTIALLY VERIFIED in CP-03** — socket path, JSON-RPC line mode and `hello` negotiated by hand; framed mode and socket auth still open |
 | `docs/security.md`, `SKILL.md`, `hc.server` internals | **NOT YET READ** |
 | `herdr`'s `herdr-api.schema.json` | **NOT INSPECTED** — out of scope unless the TUI is adopted |
 
