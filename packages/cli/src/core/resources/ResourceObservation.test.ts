@@ -90,6 +90,29 @@ describe('observation store', () => {
     expect(result.contradictions).toHaveLength(0);
   });
 
+  it('does not treat replenishment as a contradiction (a rising allowance is normal)', () => {
+    // Anthropic documents a continuously replenished token bucket, so remaining going up is the
+    // expected behaviour of a real provider, not a dispute between two reports.
+    const clock = new ManualClock(T0);
+    const store = new ResourceObservationStore(clock);
+    store.ingest(obs({ observationId: 'a', key: 'k', remaining: 0, limit: 1000, observedAt: iso(0) }));
+    clock.advance(60_000);
+    const result = store.ingest(obs({ observationId: 'b', key: 'k', remaining: 1000, limit: 1000, observedAt: iso(60_000) }));
+    expect(result.contradictions).toHaveLength(0);
+    const snapshot = store.snapshot('k', 'requests');
+    expect(snapshot.contradictions).toHaveLength(0);
+    expect(interpretAllowance(snapshot).kind).toBe('known');
+  });
+
+  it('still treats a sharp decrease as a contradiction', () => {
+    const clock = new ManualClock(T0);
+    const store = new ResourceObservationStore(clock);
+    store.ingest(obs({ observationId: 'a', key: 'k', remaining: 900, limit: 1000, observedAt: iso(0) }));
+    clock.advance(30_000);
+    const result = store.ingest(obs({ observationId: 'b', key: 'k', remaining: 50, limit: 1000, observedAt: iso(30_000) }));
+    expect(result.contradictions).toHaveLength(1);
+  });
+
   it('is idempotent on observation id (V.25)', () => {
     const clock = new ManualClock(T0);
     const store = new ResourceObservationStore(clock);

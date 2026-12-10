@@ -94,7 +94,7 @@ function harness(over: Partial<UserResourceControls> = {}): Harness {
     clock,
     facts: {
       axesFor: (key) => factMap.get(resourceKeyString(key)),
-      ...({ capabilitiesFor: () => capabilities } as object),
+      capabilitiesFor: () => capabilities,
     },
     controls: () => controls,
   });

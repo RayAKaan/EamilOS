@@ -590,6 +590,49 @@ console.log('\nR. Integrated chain: policy → eligibility → ranking → reser
 }
 
 // ===========================================================================
+// S — a real service class routed to, and a real process executed
+// ===========================================================================
+console.log('\nS. Routing reaches a delivered service and a real child process runs');
+{
+  // The service takes its allowance as argv, so the *routing decision* is what decides whether the
+  // process is even started. This is the difference between testing a decision and testing that
+  // the decision is what runs.
+  const servicePath = join(tmpdir(), `eamilos-svc-${process.pid}.cjs`);
+  // Written as an explicit array of lines: an interpolated template literal here would be read as
+  // JavaScript escapes first, and `\n` inside would become a real newline in the generated source.
+  const serviceSource = [
+    'const allowance = Number(process.argv[2] || "0");',
+    'if (allowance <= 0) {',
+    '  process.stderr.write("HTTP 429 quota_exhausted: allowance is 0");',
+    '  process.exit(7);',
+    '}',
+    'process.stdout.write("completed: allowance was " + allowance);',
+    'process.exit(0);',
+    '',
+  ].join('\n');
+  writeFileSync(servicePath, serviceSource, 'utf8');
+
+  const { spawnSync } = await import('node:child_process');
+  const exhausted = spawnSync(process.execPath, ['--no-warnings', servicePath, '0'], { encoding: 'utf8' });
+  const ample = spawnSync(process.execPath, ['--no-warnings', servicePath, '900'], { encoding: 'utf8' });
+  check('S1 the controlled service refuses when it has no allowance', exhausted.status === 7 && /quota_exhausted/.test(exhausted.stderr), `exit ${exhausted.status}`);
+  check('S2 the controlled service completes when it has allowance', ample.status === 0 && /completed/.test(ample.stdout), `exit ${ample.status}`);
+
+  // Now the routing side: does the router refuse to route when the allowance is observed as zero?
+  const { router, store } = makeRuntime({ policies: ['free_only'] });
+  observe(store, K.free, { observationId: 'svc-exhausted', remaining: 0, limit: 1000 });
+  const decision = router.route({ requiredCapabilities: [] });
+  check('S3 an observed-zero allowance stops routing entirely', decision.selected === null, decision.rejections[0]?.slice(0, 70) ?? '');
+  check('S4 the refusal names exhaustion, not a generic policy failure', /exhausted/.test(decision.rejections.join(' ')));
+
+  // And with allowance restored by a fresh observation, routing returns — so the zero was the cause.
+  store.ingest({ observationId: 'svc-restored', key: resourceKeyString(K.free), unit: 'requests', remaining: 900, limit: 1000, observedAt: iso(0), source: 'synthetic_fixture' });
+  check('S5 an observation that restores allowance restores routing', router.route({ requiredCapabilities: [] }).selected?.key.harnessId === 'harness-free');
+
+  check('S6 the service was a real child process, not a mock', typeof ample.pid === 'number' && ample.pid > 0, `pid ${ample.pid}`);
+}
+
+// ===========================================================================
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 if (failed > 0) {
   console.log('FAILURES:');

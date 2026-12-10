@@ -46,6 +46,15 @@ import { deriveStatus, mayAttempt, applyEvent } from './AvailabilityState.js';
 export interface ResourceFactSource {
   /** Axes per resource key. Anything absent is treated as `unknownAxes()`. */
   axesFor(key: ResourceKey): AvailabilityAxes | undefined;
+  /**
+   * Capability flags per resource key, from discovery.
+   *
+   * Optional, and deliberately so: a fact source that cannot answer returns `undefined`, and the
+   * router then reports **no** capabilities rather than a default matrix. An invented capability set
+   * would make every task look eligible against every resource, which is worse than reporting that
+   * nothing is known.
+   */
+  capabilitiesFor?(key: ResourceKey): Record<string, boolean> | undefined;
 }
 
 export interface UserResourceControls {
@@ -528,11 +537,9 @@ export class ResourceRouter {
   }
 
   private capabilitiesFor(key: ResourceKey): Record<string, boolean> {
-    // Capability facts live with discovery, not the registry. The router asks the fact source when
-    // it can and otherwise reports nothing — an invented capability matrix would be worse than a
-    // missing one, because it would make every task look eligible.
-    const facts = this.options.facts as ResourceFactSource & { capabilitiesFor?: (key: ResourceKey) => Record<string, boolean> };
-    return facts.capabilitiesFor?.(key) ?? {};
+    // Capability facts live with discovery, not the registry. A fact source that cannot answer
+    // yields an empty set, never a default.
+    return this.options.facts.capabilitiesFor?.(key) ?? {};
   }
 }
 

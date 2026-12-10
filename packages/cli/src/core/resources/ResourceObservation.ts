@@ -418,6 +418,14 @@ export class ResourceObservationStore {
     const gap = Math.abs(Date.parse(incoming.observedAt) - Date.parse(previous.observedAt));
     if (gap > this.freshnessMs) return [];
 
+    // **An increase is never a contradiction.** Allowance going UP is replenishment, and Anthropic
+    // documents its limits as a token bucket "continuously replenished ... rather than being reset at
+    // fixed intervals" — so for at least one real provider, rising remaining is the normal case.
+    // Treating it as a dispute would make the resource permanently unroutable: this was found by a
+    // demonstration fixture where an exhausted resource was restored and the router refused to
+    // believe it. A DECREASE larger than tolerance is the only shape that contradicts.
+    if (incoming.remaining > previous.remaining) return [];
+
     const reference = incoming.limit ?? previous.limit;
     const tolerance = reference === null ? 0 : reference * CONTRADICTION_TOLERANCE_RATIO;
     const delta = Math.abs(incoming.remaining - previous.remaining);

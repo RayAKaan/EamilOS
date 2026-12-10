@@ -89,6 +89,17 @@ export interface SignalClassification {
 // ---------------------------------------------------------------------------
 
 /**
+ * Machine-readable signal names, exported so a caller does not have to remember the string.
+ *
+ * A magic string in two places is a bug waiting to happen, and this one decides whether the product
+ * waits in a loop against the founder's own budget.
+ */
+export const ANTHROPIC_SIGNALS = {
+  /** Anthropic documents this code on a 429 when the organisation's monthly spend cap is reached. */
+  SPEND_CAP_REACHED: 'enforced_spend_limit_reached',
+} as const;
+
+/**
  * Anthropic — `platform.claude.com/docs/en/api/rate-limits` (accessed 2026-12-10).
  *
  * Note the deliberate absence of a synthesised reset for the monthly cap: the documentation states
