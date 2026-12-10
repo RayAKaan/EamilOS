@@ -105,3 +105,57 @@ been satisfied.
 
 *Recorded by engineering, 2026-12-10. This file is the honest version of a gap that would otherwise have
 been papered over by a plausible-looking matrix.*
+
+---
+
+## 7. Update — Founder Continuation Directive, 2026-12-10
+
+**Decision B directs that the complete EAMILOS-MD-006 Revision 002 directive, "including Sections AE and
+AF, is supplied alongside this continuation directive."**
+
+**It was not.** The continuation directive arrived as narrative only. The payload contained:
+
+- Founder decisions A–E
+- The 20-checkpoint remaining-weight table (CP-07…CP-20 = 67)
+- Prose instructions per checkpoint
+- The 23-step integrated product demonstration
+- Governance, allocation and archive instructions
+
+It did **not** contain:
+
+- `P06-AC-001…300` texts
+- `P06-AC-301…340` texts
+- The body of §AE or §AF
+
+Verified by filesystem search at commit `ee90ad1` and after: no file in this repository, and no file in
+the sandbox, contains a single requirement statement. `grep -rl "P06-AC-001" docs/` returns only this
+programme's own provenance records, which contain the *identifier* and no text.
+
+### What engineering did about it
+
+This is recorded, not worked around. Per Decision B — *"Do not fabricate missing requirements"* — and per
+§P of this document, no matrix is generated from a reconstruction.
+
+**Engineering proceeds** with CP-07 onward. The engineering does not depend on the numbering: every
+checkpoint in the continuation directive is specified by *behaviour* (prose), and behaviour can be
+implemented and verified without a numbered statement attached to it.
+
+**What is gated:** only CP-20's per-requirement classification table, which by definition needs the 340
+texts. CP-20 can and will deliver everything else — production integration matrix, counterfactuals,
+installed-package evidence, allocation ledger, defect register, Phase 07 handoff — and will report the
+classification table as **BLOCKED on source**, with the exact reason.
+
+### Recorded honestly
+
+| Fact | Value |
+|---|---|
+| Decision B issued | 2026-12-10 |
+| Requirement texts received | **No** — as of commit `ee90ad1` and this record |
+| Directive texts available before Decision B | **No** — never |
+| Fabricated requirement statements | **0** (deliberate) |
+| Checkpoints blocked by the absence | **CP-20 classification only** |
+| Checkpoints proceeding on behaviour | CP-07 … CP-19, and all non-classification CP-20 work |
+
+A later arrival of the directive text must be recorded here with its **date and the commit at which it
+became available**, exactly as Decision B requires. That line is currently empty because the event has
+not occurred.
