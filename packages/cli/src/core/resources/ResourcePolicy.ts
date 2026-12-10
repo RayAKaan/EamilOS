@@ -66,6 +66,15 @@ export interface PolicyContext {
   automaticSwitchPermitted: boolean;
   /** This resource's priority weight from user configuration (higher = preferred). */
   priority: number;
+  /**
+   * The reason billing was found ineligible, when it was.
+   *
+   * The router computes billing eligibility against the policy before filtering, and the hard gate
+   * then refuses the resource. Without this field the refusal would read `billing:
+   * ineligible_by_policy`, which is a code rather than a reason — and "subscription-included is not
+   * free, because the subscription itself is a cost" is the sentence the user needs (V.23).
+   */
+  billingIneligibleReason?: string;
 }
 
 export type PolicyVerdict = 'allow' | 'reject';
@@ -114,7 +123,11 @@ const decision = (
 function hardGate(context: PolicyContext, policy: PolicyId, pins: boolean): PolicyDecision | null {
   const attempt = mayAttempt(context.axes);
   if (!attempt.allowed) {
-    return decision(policy, 'reject', [`availability gate: ${attempt.reason}`], [], pins);
+    const reasons = [`availability gate: ${attempt.reason}`];
+    if (attempt.reason.startsWith('billing:') && context.billingIneligibleReason !== undefined) {
+      reasons.push(context.billingIneligibleReason);
+    }
+    return decision(policy, 'reject', reasons, [], pins);
   }
   return null;
 }

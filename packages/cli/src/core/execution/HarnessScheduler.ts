@@ -3,6 +3,7 @@ import type { ResourceRef } from '../coordination/types.js';
 import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
 import { MissionEngine } from '../mission/MissionEngine.js';
 import { CandidateSelector } from './CandidateSelector.js';
+import { ResourceGate } from './ResourceGate.js';
 import { ExecutionStore } from './ExecutionStore.js';
 import { ExecutionSupervisor } from './ExecutionSupervisor.js';
 import { HarnessRegistry } from './HarnessRegistry.js';
@@ -27,6 +28,11 @@ export interface ScheduleExecutionOptions {
   environment?: Record<string, string>;
   policy?: Record<string, unknown>;
   onOutput?: (harnessId: string, chunk: string) => void;
+  /**
+   * EAM-P04 CP-11 — when present, the resource router gates every dispatch. When absent, behaviour
+   * is exactly Phase 03's, which is what keeps the inherited suite meaningful.
+   */
+  resourceGate?: ResourceGate;
 }
 
 export interface ScheduleExecutionResult {
@@ -75,12 +81,32 @@ export class HarnessScheduler {
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const task = this.missions.snapshot(missionId).tasks.find((candidate) => candidate.id === taskId)!;
 
-      const candidate = this.selector.select({
-        task,
-        harnesses: this.registry.available(),
-        excludedHarnesses: retrySameHarness ? new Set<string>() : excludedHarnesses,
-        preferredHarnessId: preferredHarness,
-      });
+      const discovered = this.registry.available();
+      let candidate: { harnessId: string; workerId: string } | null;
+
+      if (options.resourceGate !== undefined && options.resourceGate.active) {
+        // V.1 — the resource router decides what may run. The scheduler only dispatches.
+        const gate = options.resourceGate.decide({
+          task,
+          harnesses: discovered,
+          excludedHarnesses: retrySameHarness ? new Set<string>() : excludedHarnesses,
+          preferredHarnessId: preferredHarness,
+          retrySameHarness,
+        });
+        candidate = gate.harnessId === null ? null : { harnessId: gate.harnessId, workerId: 'routed' };
+        if (gate.harnessId === null) {
+          // A resource-policy refusal is a decision, not a compatibility accident, and the message
+          // must say which one it was.
+          throw new Error(`Resource policy refused to dispatch task ${taskId}: ${gate.reason}`);
+        }
+      } else {
+        candidate = this.selector.select({
+          task,
+          harnesses: discovered,
+          excludedHarnesses: retrySameHarness ? new Set<string>() : excludedHarnesses,
+          preferredHarnessId: preferredHarness,
+        });
+      }
 
       if (!candidate) {
         if (lastResult) {

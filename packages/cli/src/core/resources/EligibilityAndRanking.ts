@@ -60,6 +60,8 @@ export interface ResourceCandidate {
   automaticSwitchPermitted: boolean;
   /** Capability flags, keyed by the same aliases the task uses. */
   capabilities: Record<string, boolean>;
+  /** Why billing was found ineligible, when it was — carried into the rejection reason (V.23). */
+  billingIneligibleReason?: string;
 }
 
 export interface EligibilityRequest {
@@ -124,6 +126,7 @@ export function contextFor(candidate: ResourceCandidate, policy: PolicyId): Poli
     manuallySelected: candidate.manuallySelected,
     automaticSwitchPermitted: candidate.automaticSwitchPermitted,
     priority: candidate.priority,
+    billingIneligibleReason: candidate.billingIneligibleReason,
   };
 }
 

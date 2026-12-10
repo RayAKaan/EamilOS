@@ -98,6 +98,16 @@ export interface RoutingDecision {
   explanation: string;
   /** Assumptions carried into an allowed decision. */
   assumptions: string[];
+  /**
+   * The candidate set the decision was made from, with billing eligibility and allowance already
+   * resolved against the policy in force.
+   *
+   * Exposed so that a caller which needs to *re-rank* a subset (the scheduler restricts to harnesses
+   * discovery actually saw) re-ranks from the same prepared facts. Rebuilding candidates by calling
+   * `candidates()` again would produce raw axes and a different answer — which is precisely the
+   * divergence this field removes.
+   */
+  candidates: ResourceCandidate[];
 }
 
 // ---------------------------------------------------------------------------
@@ -197,19 +207,29 @@ export class ResourceRouter {
           'No resource policy is configured, so nothing is eligible. Select a policy — Free Only, Subscription Included, ' +
           'Local Only, Budget Controlled, Best Available, or Manual — before running work.',
         assumptions: [],
+        candidates: [],
       };
     }
 
     const allCandidates = this.candidates(controls);
+    // Billing reasons are computed once per candidate and attached to the context so a refusal can
+    // quote the policy's own explanation instead of a status code (V.23).
+    const billingReasons = new Map<string, string | undefined>();
 
     // Billing eligibility is a *policy-relative* fact. Compute it before filtering so the axes the
     // policy sees are already consistent with the policy in force.
     for (const candidate of allCandidates) {
       const decision = POLICIES[policy.effective].evaluate(contextFor(candidate, policy.effective));
-      candidate.axes.billing = decision.verdict === 'allow' ? 'eligible' : this.billingIneligibility(candidate, policy.effective);
+      const eligibility = this.billingEligibility(candidate, policy.effective);
+      candidate.axes.billing = eligibility.state;
+      billingReasons.set(resourceKeyString(candidate.key), eligibility.reason);
       // Re-derive allowance axis from the observation snapshot so the hard gate and the policy
       // cannot disagree about the same fact.
       candidate.axes.allowance = this.allowanceAxis(candidate.snapshot, candidate.axes.allowance);
+    }
+
+    for (const candidate of allCandidates) {
+      candidate.billingIneligibleReason = billingReasons.get(resourceKeyString(candidate.key));
     }
 
     const result = selectResource({
@@ -237,6 +257,7 @@ export class ResourceRouter {
         proposal: null,
         explanation,
         assumptions,
+        candidates: allCandidates,
       };
     }
 
@@ -257,6 +278,7 @@ export class ResourceRouter {
       proposal,
       explanation,
       assumptions,
+      candidates: allCandidates,
     };
   }
 
@@ -420,13 +442,60 @@ export class ResourceRouter {
     return harnessPermitted ? 'permitted' : 'disabled_by_user';
   }
 
-  private billingIneligibility(candidate: ResourceCandidate, policy: PolicyId): AvailabilityAxes['billing'] {
-    if (candidate.billingClass === 'unknown') return 'ineligible_unknown_class';
-    const decision = POLICIES[policy].evaluate(contextFor({ ...candidate, axes: { ...candidate.axes, billing: 'eligible' } }, policy));
-    if (decision.verdict === 'allow') return 'eligible';
-    return decision.reasons.some((reason) => reason.includes('evidence'))
-      ? 'ineligible_unverified_evidence'
-      : 'ineligible_by_policy';
+  /**
+   * Whether a resource's *billing* is acceptable to the policy in force.
+   *
+   * This must answer the billing question and nothing else. Evaluating the policy on the real
+   * candidate would conflate "your allowance is unobserved" with "your billing class is wrong",
+   * and the gate would then refuse a perfectly good free resource for the wrong reason — which is
+   * exactly the bug this method was rewritten to remove.
+   *
+   * The technique is a counterfactual: evaluate the same policy on the same candidate with every
+   * *other* axis at its best case and a generously-known allowance. Any remaining rejection is
+   * then attributable to billing alone. It reuses the policy's own rules rather than duplicating
+   * them, so the two can never drift apart.
+   */
+  private billingEligibility(
+    candidate: ResourceCandidate,
+    policy: PolicyId,
+  ): { state: AvailabilityAxes['billing']; reason?: string } {
+    if (candidate.billingClass === 'unknown') {
+      return { state: 'ineligible_unknown_class', reason: 'billing class is unknown; an unknown billing class is not a free one' };
+    }
+
+    const hypothetical: ResourceCandidate = {
+      ...candidate,
+      axes: {
+        installation: 'installed',
+        authentication: 'authenticated',
+        billing: 'eligible',
+        allowance: 'ample',
+        health: 'healthy',
+        permission: 'permitted',
+      },
+      snapshot: {
+        ...candidate.snapshot,
+        reported: 1_000_000,
+        limit: 1_000_000,
+        estimated: 0,
+        neverObserved: false,
+        stale: false,
+        contradictions: [],
+        retryAfterMs: null,
+      },
+      // A ceiling, when configured, is evaluated with zero spend so that *this* question is about
+      // the class; the real ceiling is enforced by the policy at selection time.
+      spentUsd: candidate.spendingLimitUsd === null ? null : 0,
+    };
+
+    const decision = POLICIES[policy].evaluate(contextFor(hypothetical, policy));
+    if (decision.verdict === 'allow') return { state: 'eligible' };
+    return {
+      state: decision.reasons.some((reason) => reason.includes('evidence'))
+        ? 'ineligible_unverified_evidence'
+        : 'ineligible_by_policy',
+      reason: decision.reasons.join('; '),
+    };
   }
 
   private allowanceAxis(snapshot: ResourceCandidate['snapshot'], fallback: AvailabilityAxes['allowance']): AvailabilityAxes['allowance'] {
