@@ -25,7 +25,7 @@ resource authority was wired into three entry points; the same standard applies 
 | **Context compaction** | `SessionContinuity.resume` | inside `reconstructContext` | **INTEGRATED** | applied as part of reconstruction |
 | **Handoff coordinator** | — | — | **NOT_WIRED** | 10 tests; complete, but no product path requests a handoff yet |
 | **Native resume** | — | — | **NOT_WIRED** | 13 tests; admissibility, confirmation, redaction (controlled, not real harness) |
-| **Recovery** | — | — | **N/A** | CP-11/CP-12 |
+| **Recovery** | — | — | **NOT_WIRED** | 13 tests; `planRecovery` pure and idempotent, no runtime startup caller yet |
 | **Workspace continuity** | `SessionContinuity.buildState` | `captureWorkspaceState` | **INTEGRATED** | captured at both run boundaries |
 | **Verification authority** | `SessionOrchestrator` validation stage | `ChangeValidationPipeline` | **INTEGRATED** (inherited) | Phase 02/03 gates |
 | **CLI continuity surface** | — | — | **N/A** | CP-14 |
