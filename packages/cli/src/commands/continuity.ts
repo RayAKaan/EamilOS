@@ -1,4 +1,7 @@
 import { Command } from 'commander';
+
+import { DOCUMENTED_CAPABILITIES, capabilitiesFor } from '../core/agents/universal/HarnessCapabilities.js';
+import { evaluateNativeResume } from '../core/continuity/NativeSessionContinuation.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CheckpointStore } from '../core/continuity/ContinuityCheckpoint.js';
@@ -197,5 +200,44 @@ export function registerContinuityCommand(program: Command): void {
         console.log(`  ${change.status}  ${change.path}`);
       }
       for (const gap of workspace.gaps) console.log(`note: ${gap}`);
+    });
+
+  // --- CP-15: native session continuation, decided from capability evidence rather than optimism.
+  continuity
+    .command('resume')
+    .description('Report whether each harness can natively resume a session, and why')
+    .option('--json', 'machine-readable output')
+    .action((options: { json?: boolean }) => {
+      const rows = Object.keys(DOCUMENTED_CAPABILITIES).map((harnessId) => {
+        const evaluation = evaluateNativeResume(capabilitiesFor(harnessId));
+        return {
+          harness: harnessId,
+          admissible: evaluation.admissible,
+          verdict: evaluation.verdict,
+          reason: evaluation.reason,
+        };
+      });
+
+      if (options.json === true) {
+        console.log(JSON.stringify({ harnesses: rows }, null, 2));
+        return;
+      }
+
+      console.log('Native session resume, per harness\n');
+      for (const row of rows) {
+        const mark = row.admissible ? 'yes' : 'no ';
+        console.log(`  ${mark}  ${row.harness}`);
+        console.log(`        ${row.reason}`);
+      }
+
+      const refusals = rows.filter((row) => !row.admissible);
+      console.log('');
+      // The distinction that matters: a refused harness is not a harness that will silently start a
+      // fresh session and call it a continuation. It falls back to the portable package, which
+      // rebuilds context from records rather than pretending a process is the same one.
+      console.log(refusals.length === 0
+        ? 'Every harness documents native resume.'
+        : `${refusals.length} harness(es) will NOT be resumed natively. Their continuation falls back to the portable package — context rebuilt from records, no new process presented as the old one.`);
+      console.log('\nThis command starts nothing and resumes nothing. It reports evidence.');
     });
 }
