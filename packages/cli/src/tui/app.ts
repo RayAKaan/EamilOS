@@ -12,6 +12,7 @@ import { createAgentRegistry, runAgentDetection, assignCallsigns } from './servi
 import type { AgentRegistry } from '../core/agents/AgentRegistry.js';
 import { runSession } from './services/sessionBridge.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
+import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import { readGitHubState } from './services/gitHubState.js';
 import { paletteOpen, paletteClose, paletteInput, paletteBackspace, paletteMove } from './palette.js';
 import { commandMatches } from './commands/registry.js';
@@ -233,7 +234,8 @@ export class EamilOSTuiApp {
       // EAM-P05 CP-01 (P04-D-02, FD-004 items 4 and 5) — every TUI-originated execution carries the
       // resource authority. If it cannot be built, the reason is logged where the user can see it,
       // and the session runs ungated *knowingly* rather than appearing gated and not being so.
-      const authority = loadResourceAuthority({ workingDir: process.cwd() });
+      const discovery = await collectDiscoverySignals();
+      const authority = loadResourceAuthority({ workingDir: process.cwd(), discovery });
       if (!authority.available) {
         this.onLog(`Resource routing inactive: ${authority.reason}`);
       }

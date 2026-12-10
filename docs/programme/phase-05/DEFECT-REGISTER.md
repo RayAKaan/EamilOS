@@ -11,8 +11,10 @@ execution where execution is feasible.
 
 | ID | Sev | Defect | Requirements | Owner | State |
 |---|---|---|---|---|---|
-| **P05-D-01** | **P2** (raised from P3 by FD-005) | **Production observation and readiness is not wired.** On a fresh installation every resource is refused until a probe has established authentication — correct, but the underlying gap is that discovery does not feed the authority the facts it needs, so readiness can never be established by the product itself. **An operational implementation gap, not a messaging problem.** | `P05-AC-198`, `P05-AC-024` | **CP-02** | **OPEN — mandatory in CP-02** |
+| — | — | *No open P1/P2 defects.* | — | — | — |
 | P05-D-02 | P3 | `P05-AC-013`/`-014` asked for reverification of Phase 04 rows, which engineering could not perform | `P05-AC-013`, `-014` | Founder | **CLOSED** — FD-005 items 2–3 authorized the reconciliation |
+| **P05-D-01** | **P2** | **Production observation and readiness was not wired.** A correctly-configured installation routed nothing because discovery never fed the authority the facts it had. Raised P3→P2 by FD-005 as an operational gap, not a messaging problem. | `P05-AC-198`, `P05-AC-024` | CP-02 | **CLOSED** — `ResourceReadiness.ts` + `DiscoveryReadiness.ts`; 13 tests incl. the remove-the-signal counterfactual |
+| P05-D-04 | P3 | The readiness projection set `health: 'failing'` when authentication was missing, so a user with no configured credential was told "recent attempts have failed repeatedly". | CP-02 | **CLOSED** — health answers only its own question; the gate names authentication |
 | P05-D-03 | P3 | FD-004 item 4 names **five** boundaries; CP-01's first cut applied four. The session path never reserved. Two concurrent sessions could both be told the last unit was theirs. | `P04-AC-151` | CP-01 | **CLOSED** — reservation added before dispatch, released in `finally`; 3 tests |
 
 ## Carried from Phase 04

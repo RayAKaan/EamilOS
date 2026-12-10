@@ -5,6 +5,7 @@ import { ResourceObservationStore, systemClock, type Clock } from './ResourceObs
 import { ResourceStateStore, restoreObservations, type ResourceStateFile } from './ResourceStore.js';
 import { ResourceRouter, type ResourceFactSource, type UserResourceControls } from './ResourceRouter.js';
 import { ResourceGate } from '../execution/ResourceGate.js';
+import { readinessAxes, type HarnessDiscoverySignal } from './ResourceReadiness.js';
 import {
   deriveStatus,
   unknownAxes,
@@ -57,6 +58,18 @@ export interface ResourceAuthorityOptions {
    * behalf (§C.4: AI and infrastructure may not fabricate authorisation).
    */
   axes?: (key: ResourceKey) => Partial<AvailabilityAxes> | undefined;
+  /**
+   * EAM-P05 CP-02 / P05-D-01 — discovery signals for the harnesses the caller intends to route.
+   *
+   * This is the production wiring. `UniversalAgentRegistry.health()` already establishes installation
+   * and a tri-state authentication verdict from each agent's own definition; passing those signals in
+   * is what lets a correctly-configured installation actually route, without anyone asserting
+   * anything on the harnesses' behalf.
+   *
+   * `authenticated: 'unknown'` still refuses. That is the whole point: wiring the observation is not
+   * the same as presuming its answer.
+   */
+  discovery?: ReadonlyArray<HarnessDiscoverySignal>;
 }
 
 export interface ResourceAuthority {
@@ -232,6 +245,12 @@ export function loadResourceAuthority(options: ResourceAuthorityOptions = {}): A
   //                  harnesses only, so `installed` is known, not assumed.
   // Authentication, allowance and health are NOT derived: they require a probe or an observation,
   // and answering them from the registry would be the exact fabrication the fact source refuses.
+  // Composed once, in the order documented above. `readinessAxes` reads discovery; `options.axes` is
+  // treated as the probe layer and therefore wins.
+  const mergedFacts = readinessAxes(options.discovery ?? [], {
+    probe: options.axes,
+  });
+
   const facts: ResourceFactSource = {
     axesFor: (key) => {
       const keyString = resourceKeyString(key);
@@ -248,9 +267,12 @@ export function loadResourceAuthority(options: ResourceAuthorityOptions = {}): A
         return bindingKey === keyString;
       });
 
-      // Caller-supplied facts win, because they come from something that actually looked. What the
-      // caller does not supply keeps the honest default from `base`.
-      const supplied = options.axes?.(key) ?? {};
+      // Facts win in order of how directly they were established:
+      //   1. an explicit probe or caller-supplied fact (`axes`) — something looked at this key;
+      //   2. discovery (`discovery`) — something looked at this harness;
+      //   3. the honest default from `base` — nothing looked.
+      // What any of them do not supply stays unknown from `base`.
+      const supplied = mergedFacts(key);
 
       return {
         ...base,
