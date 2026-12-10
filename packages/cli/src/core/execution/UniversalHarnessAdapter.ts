@@ -116,6 +116,11 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     await this.ensureStoreLoaded();
     const runtime = this.createRuntime(request);
     this.runtime = runtime;
+    // EAM-P02 CP-06: retain the runtime that owns a live execution so cancellation can
+    // reach it. Without this, the adapter held only the MOST RECENT runtime, so a
+    // cancel arriving while an execution was starting (its session not yet registered
+    // in the runtime map) matched nothing and reported "no execution was started".
+    this.activeRuntimes.set(request.executionId, runtime);
     const response = await runtime.execute({
       id: request.executionId,
       sessionId: request.executionId,
@@ -152,6 +157,9 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     return result;
   }
 
+  /** Runtimes holding live executions, keyed by execution id (CP-06). */
+  private readonly activeRuntimes = new Map<string, UniversalAgentRuntime>();
+
   async cancel(executionId: string): Promise<void> {
     await this.cancelObserved(executionId);
   }
@@ -169,7 +177,12 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     escalatedTo: string;
     uncertainty?: string;
   }> {
-    if (!this.runtime) {
+    // Prefer the runtime that owns THIS execution, including one still starting.
+    const owning = this.activeRuntimes.get(executionId);
+    const runtime = owning ?? this.runtime;
+    if (owning) this.activeRuntimes.delete(executionId);
+
+    if (!runtime) {
       return {
         terminated: false, alreadyExited: false, escalatedTo: 'none',
         uncertainty: 'Adapter has no runtime; no execution was started by it.',
@@ -181,10 +194,10 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     // `item.id === executionId || item.status === 'running'`, so cancelling one
     // execution stopped whichever unrelated session happened to be running.
     // Never substitute a different session for the one asked for.
-    const sessions = this.runtime.getSessions();
+    const sessions = runtime.getSessions();
     const targeted = sessions.find((item) => item.id === executionId);
     if (targeted) {
-      const result = await this.runtime.stop(targeted.id);
+      const result = await runtime.stop(targeted.id);
       return {
         terminated: result.terminated,
         alreadyExited: result.alreadyExited,
@@ -197,7 +210,7 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     if (record?.sessionId) {
       const viaRecord = sessions.find((item) => item.id === record.sessionId);
       if (viaRecord) {
-        const result = await this.runtime.stop(viaRecord.id);
+        const result = await runtime.stop(viaRecord.id);
         return {
           terminated: result.terminated,
           alreadyExited: result.alreadyExited,

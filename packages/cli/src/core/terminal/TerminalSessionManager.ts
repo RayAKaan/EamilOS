@@ -71,6 +71,11 @@ export class TerminalSessionManager extends EventEmitter {
       session.status = 'running';
       session.pid = proc.pid;
       this.processes.set(id, proc);
+      // A child that exits between spawn and the first write can raise EPIPE on any
+      // of its pipes. Unhandled, that terminates the host process.
+      proc.stdin?.on('error', () => { /* peer gone; stopSession handles liveness */ });
+      proc.stdout?.on('error', () => { /* pipe closed */ });
+      proc.stderr?.on('error', () => { /* pipe closed */ });
       proc.stdout?.on('data', (data: Buffer) => { const chunk = data.toString(); session.stdout += chunk; this.emit('session:output', { sessionId: id, agentId, data: chunk }); });
       proc.stderr?.on('data', (data: Buffer) => { const chunk = data.toString(); session.stderr += chunk; this.emit('session:stderr', { sessionId: id, agentId, data: chunk }); });
       proc.on('error', (err) => { session.status = 'failed'; this.emit('session:failed', { sessionId: id, agentId, error: err.message }); });
@@ -156,7 +161,16 @@ export class TerminalSessionManager extends EventEmitter {
     const exited = this.waitForExit(proc);
 
     // 1. Ask politely — Ctrl-C on stdin, then SIGINT to the group.
-    try { proc.stdin?.write('\x03'); } catch { /* already closed */ }
+    // EPIPE is emitted asynchronously as an 'error' event on the socket, so a
+    // synchronous try/catch cannot catch it — an unguarded write to a client that has
+    // already exited crashes the whole runtime. Ignore that specific error only.
+    try {
+      const stdin = proc.stdin;
+      if (stdin && !stdin.destroyed && stdin.writable) {
+        stdin.once('error', () => { /* peer already gone */ });
+        stdin.write('\x03');
+      }
+    } catch { /* already closed */ }
     this.signalTree(proc, 'SIGINT');
     if (await this.raceWithTimeout(exited, 1500)) {
       return this.finaliseStop(id, session, proc, 'SIGINT', pid);

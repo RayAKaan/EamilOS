@@ -175,3 +175,54 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
     expect(sb.id).toBeTruthy();
   });
 });
+
+/**
+ * EAM-P02 CP-06: an execution that exits between spawn and the cancel must not crash
+ * the host process.
+ *
+ * Found by the CP-12 integrated demonstration: writing Ctrl-C to a socket whose peer
+ * had already gone emitted EPIPE asynchronously as an 'error' event. A synchronous
+ * try/catch cannot catch that, and an unhandled 'error' event terminates Node. The
+ * whole runtime died because a child finished slightly too fast.
+ */
+describe('EAM-P02 CP-06: stop is safe when the process already exited', { timeout: 30000 }, () => {
+  let dir: string;
+  let manager: TerminalSessionManager;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'eamilos-epipe-'));
+    manager = new TerminalSessionManager();
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('does not crash when stopping an already-exited process', async () => {
+    const path = join(dir, 'quick');
+    writeFileSync(path, '#!/bin/sh\nexit 0\n', 'utf8');
+    chmodSync(path, 0o755);
+
+    const session = await manager.createSession('fixture', path, [], dir, 'execution');
+    // Wait for it to be well and truly gone, so stdin is definitely closed.
+    await sleep(300);
+
+    // The test itself fails if this throws or if an unhandled 'error' crashes the run.
+    const result = await manager.stopSession(session.id);
+    expect(result).toBeDefined();
+    expect(typeof result.terminated).toBe('boolean');
+  });
+
+  it('survives repeated stops of the same already-exited session', async () => {
+    const path = join(dir, 'quick2');
+    writeFileSync(path, '#!/bin/sh\nexit 0\n', 'utf8');
+    chmodSync(path, 0o755);
+
+    const session = await manager.createSession('fixture', path, [], dir, 'execution');
+    await sleep(300);
+
+    for (let i = 0; i < 3; i += 1) {
+      await expect(manager.stopSession(session.id)).resolves.toBeDefined();
+    }
+  });
+});

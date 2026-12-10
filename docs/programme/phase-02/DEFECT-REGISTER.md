@@ -14,6 +14,7 @@ correctness · **P2** significant reliability/maintainability · **P3** improvem
 
 | ID | Sev | Title | Status |
 |---|---|---|---|
+| EAM-P02-DEF-206 | **P0** | A child exiting during cancel crashes the whole runtime (unhandled EPIPE) | **REPAIRED — regression test fails without the fix** |
 | EAM-P02-DEF-201 | **P0** | `UniversalHarnessAdapter.cancel()` terminates unrelated running executions | **REPAIRED — regression test fails without the fix** |
 | EAM-P02-DEF-202 | **P0** | Mission execution runs 10 iterations with `executions: 0` — no harness is ever invoked | **REPAIRED (execution path) — completion/verification still open** |
 | EAM-P02-DEF-203 | P1 | `MissionControlPlane` projection can diverge from the engine, serving a cancelled mission as active | **REPAIRED — regression test fails without the fix** |
@@ -398,3 +399,37 @@ at OS level with `process.kill(pid, 0)`:
 
 **Not claimed.** `/bin/sh` fixtures verify process supervision only. No AI harness was cancelled
 because none could be authenticated in this environment (founder-deferred, §B.2).
+
+
+---
+
+## EAM-P02-DEF-206 — unhandled EPIPE on cancel crashes the runtime (P0) — REPAIRED
+
+**Found by:** the CP-12 integrated demonstration, not by reading code. The first execution that
+finished *just* before its cancellation was attempted killed the whole Node process:
+
+```
+Error: write EPIPE
+    at TerminalSessionManager.stopSession (TerminalSessionManager.js:111)
+Emitted 'error' event on Socket instance
+Node.js v20.20.2     <- process terminated
+```
+
+**Cause.** `stopSession()` writes Ctrl-C (`\x03`) to the child's stdin as its first, polite escalation
+step. If the child has already exited, that write raises `EPIPE`. The write was wrapped in a synchronous
+`try/catch`, which **cannot** catch it: Node surfaces the failure asynchronously as an `'error'` event on
+the socket, and an unhandled `'error'` event terminates the process. So a harness that finished slightly
+too fast crashed the entire runtime — including every other execution it was supervising.
+
+**Repair.** The stdin write is now guarded on `stdin.writable && !stdin.destroyed` with an `'error'`
+listener attached, and the spawn-time pipes (`stdin`, `stdout`, `stderr`) each carry an `'error'`
+handler. Only the peer-gone case is swallowed; cancellation liveness is still decided by
+`process.kill(pid, 0)`, not by the write succeeding.
+
+**Regression test.** `src/__tests__/ProcessTermination.test.ts` — two cases that stop an already-exited
+process, once and three times. Without the guard these crash the test worker rather than failing an
+assertion, which is exactly the observable behaviour of the defect.
+
+**Why this matters more than its size.** The failure mode was not "cancellation is unreliable"; it was
+"cancellation of a *finished* execution takes down every concurrent execution". In a multi-mission
+deployment that is a denial of service triggered by good news.
