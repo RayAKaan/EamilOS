@@ -285,6 +285,35 @@ export class HerdrTerminalBackend implements TerminalBackend {
     }
   }
 
+  /**
+   * Interrupt the current turn without ending the process (CP-09).
+   *
+   * `hc interrupt` stops what the agent is doing and leaves the terminal live. That distinction
+   * matters: an interrupt is not a cancellation, and reporting it as termination would be the
+   * §G-19/20/21 error.
+   */
+  async interrupt(address: string): Promise<{ live: boolean; termination: TerminationObservation }> {
+    const discovery = await this.requireAvailable();
+    await this.client(discovery).call('terminal.interrupt', { terminal: address });
+    const facts = await this.facts(address);
+    return { live: facts.state === 'live', termination: facts.termination };
+  }
+
+  /** Re-read facts for every terminal carrying our label — discovery without guessing names. */
+  async listOwned(label: Readonly<Record<string, string>>): Promise<
+    Array<{ address: string; name: string | null; state: 'live' | 'finished' }>
+  > {
+    const discovery = await this.requireAvailable();
+    const result = await this.client(discovery).call<{
+      terminals?: Array<{ address: string; name?: string | null; state?: string }>;
+    }>('terminal.list', { labels: label, all: true });
+    return (result.terminals ?? []).map((terminal) => ({
+      address: terminal.address,
+      name: terminal.name ?? null,
+      state: terminal.state === 'finished' ? 'finished' : 'live',
+    }));
+  }
+
   // ── internals ────────────────────────────────────────────────────────────────────────────────
 
   private async discover(): Promise<HerdrDiscovery> {
