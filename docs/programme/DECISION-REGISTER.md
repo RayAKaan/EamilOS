@@ -340,3 +340,23 @@ quote every requirement rather than paraphrase an intention.
 **D-05-02 — The retained Phase 04 allocation is reconciled, never double-counted.**
 Repairing `P04-D-02` releases the 0.18 pp withheld by FD-004. That 0.18 pp is Phase 04's,
 recognised late; it is excluded from Phase 05's own 8 % claim. Reported as two separate figures.
+
+**D-05-03 — The resource authority is composed in exactly one place.**
+`loadResourceAuthority()` is the only production construction site for a router or gate. It refuses to
+build from a registry it cannot validate, from state that failed validation, or from facts it was not
+given. *Consequence:* "no authority" is always accompanied by a reason printed where the user can see
+it, and there is no second composition path to drift from this one.
+
+**D-05-04 — Permission is derived from the registry's authorisation statements, not left empty.**
+`permissionFor` is default-deny, which is right for a user control nobody filled in. It was wrong for
+the registry, which states `authorised: true|false` on every binding. Leaving the control surface empty
+produced a product that refused every resource for `permission` — safe and useless, and a product that
+only refuses teaches users to disable the check. *Consequence:* an unauthorised binding stays refused;
+an authorised one is not refused for lack of a permission nobody ever had a way to grant.
+
+**D-05-05 — Authentication is never assumed, even to make routing work.**
+After D-05-04 every resource was refused for `authentication: not probed`. The repair was an explicit
+`axes` injection point, not a default. EAMILOS may not authenticate (F-02) and §C.4 forbids
+infrastructure granting permission by itself. *Consequence:* a fresh installation routes nothing until a
+probe supplies facts. Read as correct behaviour with a poor message (**P05-D-01**), not as a bug to be
+worked around.

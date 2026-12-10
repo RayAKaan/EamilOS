@@ -37,6 +37,8 @@ import type { MissionEvidence } from '../mission/types.js';
  */
 export class MissionRuntimeDriver implements RuntimeDriver {
   private readonly verifier: AcceptanceVerifier;
+  /** EAM-P05 CP-01 — passed to every dispatch so mission tasks are routed like every other task. */
+  private resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
 
   constructor(
     private readonly missions: MissionEngine,
@@ -51,13 +53,20 @@ export class MissionRuntimeDriver implements RuntimeDriver {
    * Reuses the same dispatcher the mission control path uses — there is one
    * execution boundary, not two.
    */
-  static create(missions: MissionEngine, registry?: HarnessRegistry): MissionRuntimeDriver {
+  static create(
+    missions: MissionEngine,
+    registry?: HarnessRegistry,
+    options: { resourceGate?: import('../execution/ResourceGate.js').ResourceGate } = {},
+  ): MissionRuntimeDriver {
     const dispatcher = new MissionTaskDispatcher(
       missions,
       registry ?? new HarnessRegistry(),
       new CoordinationEngine(missions),
     );
-    return new MissionRuntimeDriver(missions, dispatcher);
+    const driver = new MissionRuntimeDriver(missions, dispatcher);
+    // EAM-P05 CP-01 — stored, not consulted here; `drive` is the only caller that dispatches.
+    driver.resourceGate = options.resourceGate;
+    return driver;
   }
 
   /**
@@ -111,7 +120,10 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     // One task per dispatch so the controller's EXECUTING → VALIDATING step maps to
     // exactly one attempt. Dispatching the whole graph here would let the controller
     // validate one task while others ran unsupervised.
-    const summary = await this.dispatcher.dispatchReadyTasks(missionId, { maxTasks: 1 });
+    const summary = await this.dispatcher.dispatchReadyTasks(missionId, {
+      maxTasks: 1,
+      resourceGate: this.resourceGate,
+    });
     const record = summary.tasks.find((entry) => entry.taskId === taskId) ?? summary.tasks[0];
 
     if (!record || !record.result) {

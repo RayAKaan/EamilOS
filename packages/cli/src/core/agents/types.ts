@@ -111,4 +111,12 @@ export interface SessionConfig {
   timeoutMs?: number;
   registry?: import('./AgentRegistry.js').AgentRegistry;
   signal?: AbortSignal;
+  /**
+   * EAM-P05 CP-01 (P04-D-02) — the resource authority for this session.
+   *
+   * When present, the session may only execute the harness the gate names; `preferredAgent` and
+   * `routeTask`'s ranking become advisory and cannot dispatch anything the gate refused. Absent
+   * means Phase 03 behaviour, preserved deliberately.
+   */
+  resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
 }

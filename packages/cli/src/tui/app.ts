@@ -11,6 +11,7 @@ import { startConsoleCapture, stopConsoleCapture, drainCapturedLogs } from './se
 import { createAgentRegistry, runAgentDetection, assignCallsigns } from './services/agentDetection.js';
 import type { AgentRegistry } from '../core/agents/AgentRegistry.js';
 import { runSession } from './services/sessionBridge.js';
+import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { readGitHubState } from './services/gitHubState.js';
 import { paletteOpen, paletteClose, paletteInput, paletteBackspace, paletteMove } from './palette.js';
 import { commandMatches } from './commands/registry.js';
@@ -229,11 +230,20 @@ export class EamilOSTuiApp {
     if (!prompt) return;
     this.activePrompt = true;
     try {
+      // EAM-P05 CP-01 (P04-D-02, FD-004 items 4 and 5) — every TUI-originated execution carries the
+      // resource authority. If it cannot be built, the reason is logged where the user can see it,
+      // and the session runs ungated *knowingly* rather than appearing gated and not being so.
+      const authority = loadResourceAuthority({ workingDir: process.cwd() });
+      if (!authority.available) {
+        this.onLog(`Resource routing inactive: ${authority.reason}`);
+      }
+
       await runSession(prompt, this.model.strategy, 'auto', {
         registry: this.registry,
         dispatch: (msg) => this.dispatch(msg),
         getModel: () => this.getModel(),
         onLog: (text) => this.onLog(text),
+        ...(authority.available ? { resourceGate: authority.authority.gate } : {}),
       });
     } catch (err) {
       this.dispatch({ type: 'SESSION_ERROR', error: err instanceof Error ? err.message : String(err) });

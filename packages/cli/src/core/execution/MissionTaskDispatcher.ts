@@ -46,6 +46,14 @@ export interface DispatchOptions {
   timeoutMs?: number;
   /** Streamed output callback, passed through unchanged. */
   onOutput?: (harnessId: string, chunk: string) => void;
+  /**
+   * EAM-P05 CP-01 — the resource authority for this dispatch.
+   *
+   * Mission execution is not exempt from FD-004 item 4 ("CLI and mission execution"): a mission task
+   * that could pick a metered harness under Free Only would be the same defect in a different
+   * wrapper. Passing it through to the scheduler is what makes the gate authoritative here.
+   */
+  resourceGate?: import('./ResourceGate.js').ResourceGate;
 }
 
 export interface TaskDispatchRecord {
@@ -123,6 +131,7 @@ export class MissionTaskDispatcher {
           workingDir: options.workingDir,
           timeoutMs: options.timeoutMs,
           onOutput: options.onOutput,
+          resourceGate: options.resourceGate,
         });
 
         anyAttempted = true;

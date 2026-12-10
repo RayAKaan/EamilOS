@@ -21,6 +21,8 @@ import { SessionStore, getSessionStore } from './SessionStore.js';
 import { planTask, suggestExecutionStrategy } from '../planning/TaskPlanner.js';
 import { routeTask } from '../routing/AgentRouter.js';
 import { getPermissionService } from '../permissions.js';
+import type { ResourceGate } from '../execution/ResourceGate.js';
+import type { HarnessDescriptor } from '../execution/types.js';
 import type { EamilOSAgent } from '../agents/EamilOSAgent.js';
 import type { AgentRequest, AgentResponse, ProposedFileChange, ExecutionStrategy, AgentMode, SessionConfig } from '../agents/types.js';
 import type { ExecutionPolicy } from '../policy/ExecutionPolicy.js';
@@ -52,6 +54,38 @@ Respond with valid JSON:
 }
 `.trim();
 
+/**
+ * EAM-P05 CP-01 — adapt a discovered agent record to the router's `HarnessDescriptor` shape.
+ *
+ * The registry and the router describe the same thing differently: the registry's `RegisteredAgent`
+ * is flat and optional-heavy, the router's descriptor is strict. Rather than change either (both
+ * have consumers), the adapter is explicit and total — every field the descriptor requires is
+ * derived from something the registry actually said. `provider` falls back to the agent id, which is
+ * what `keyForDescriptor` assumes for an unbound harness, so the two stay consistent.
+ */
+function toHarnessDescriptor(agent: unknown): HarnessDescriptor {
+  const record = (agent ?? {}) as Record<string, unknown>;
+  const id = typeof record.id === 'string' && record.id.length > 0 ? record.id : 'unknown';
+  const capabilities = (record.capabilities ?? {}) as Record<string, boolean>;
+  return {
+    id,
+    name: typeof record.name === 'string' && record.name.length > 0 ? record.name : id,
+    kind: 'cli',
+    provider: typeof record.provider === 'string' && record.provider.length > 0 ? record.provider : id,
+    args: [],
+    capabilities: {
+      supportsStreaming: Boolean(capabilities.supportsStreaming),
+      supportsFiles: Boolean(capabilities.supportsFiles ?? capabilities.code),
+      supportsImages: Boolean(capabilities.supportsImages),
+      supportsTools: Boolean(capabilities.supportsTools ?? capabilities.code),
+      supportsCancellation: Boolean(capabilities.supportsCancellation),
+    },
+    supportedModes: ['execution'],
+    status: 'available',
+    availability: { available: true },
+  } as unknown as HarnessDescriptor;
+}
+
 export class SessionOrchestrator extends EventEmitter {
   private registry: AgentRegistry;
   private config: SessionConfig;
@@ -70,6 +104,15 @@ export class SessionOrchestrator extends EventEmitter {
   private readonly agentScope = new AgentScope();
   /** Canonical mission-level history; EventSourcedSession remains the compatibility projection. */
   private missionEventStore: MissionEventStore;
+  /**
+   * EAM-P05 CP-01 (P04-D-02, FD-004 item 4) — the resource authority, when one is supplied.
+   *
+   * When present, this session may only execute a harness the gate named. It is not a preference
+   * and not a hint: `routeTask`'s ranking is discarded, and a `null` harness means nothing runs.
+   * When absent, behaviour is exactly Phase 03's — preserved deliberately, so the inherited suite
+   * keeps proving something true.
+   */
+  private readonly resourceGate: ResourceGate | null;
 
   constructor(config: SessionConfig) {
     super();
@@ -86,6 +129,7 @@ export class SessionOrchestrator extends EventEmitter {
     this.permissionService = getPermissionService();
     this.eventSession = new EventSourcedSession('uninitialized', { status: 'created', goal: config.goal });
     this.missionEventStore = new MissionEventStore();
+    this.resourceGate = config.resourceGate ?? null;
     this.permissionService.on('permission:requested', (request) => {
       this.emit('permission.requested', {
         agentId: request.agentId,
@@ -178,8 +222,21 @@ export class SessionOrchestrator extends EventEmitter {
       }
       this.throwIfAborted();
 
+      // EAM-P05 CP-01 — the resource authority is consulted BEFORE planning and routing, and its
+      // answer replaces both. Deciding after `routeTask` would be deciding with the old ranking
+      // already done, which is how a refusal turns into a fallthrough.
+      const discovered = this.registry.getAvailableAgents(this.config.mode);
+      const routed = this.routeThroughResourceAuthority(discovered);
+      if (routed.refusal !== null) {
+        await this.commitEvent('session.refused', { reason: routed.refusal });
+        return this.refusedResult(routed.refusal);
+      }
+      const available = routed.permitted as ReturnType<typeof this.registry.getAvailableAgents>;
+      if (available.length === 0) {
+        return this.refusedResult('no harness is available to execute this session');
+      }
+
       // Plan: decompose goal into subtasks
-      const available = this.registry.getAvailableAgents(this.config.mode);
       const plan = planTask(this.config.goal, available.length > 0 ? available : undefined);
 
        // Determine effective strategy
@@ -247,14 +304,104 @@ export class SessionOrchestrator extends EventEmitter {
     }
   }
 
+  /**
+   * EAM-P05 CP-01 (P04-D-02, FD-004 items 4 and 5) — the single point where the resource authority
+   * constrains this session.
+   *
+   * ## Why this is one function and not a check in each executor
+   *
+   * `SessionOrchestrator` has several ways to reach an adapter: single, fallback, swarm, and the
+   * registry's own "best" shortcut. A guard written into each of them is a guard that will be
+   * forgotten in the fifth one — which is exactly how P04-D-02 happened in the first place. So the
+   * gate is consulted once, here, and every executor receives a list that is already restricted.
+   *
+   * ## What the gate is asked
+   *
+   * The task shape is derived from the goal, not invented: no capabilities are claimed on the
+   * user's behalf, so the router sees an unconstrained task and its policy decision — not a
+   * capability guess — is what governs. `harnesses` is what discovery actually saw, because the
+   * router must choose among things that exist.
+   *
+   * ## What happens when it refuses
+   *
+   * `SessionResult` with `success: false` and the gate's own reason. Not an empty success, not a
+   * silent fallthrough to the old ranking. A refusal that reads like a success is how a bypass gets
+   * reported as a pass.
+   */
+  private routeThroughResourceAuthority(available: unknown[]): {
+    permitted: unknown[];
+    refusal: string | null;
+  } {
+    if (this.resourceGate === null || !this.resourceGate.active) {
+      return { permitted: available, refusal: null };
+    }
+
+    const descriptors = available.map((agent) => toHarnessDescriptor(agent));
+
+    const outcome = this.resourceGate.decide({
+      task: {
+        // A synthetic task carrying only what is known. `requiredCapabilities` is empty because the
+        // TUI prompt has not been analysed into capabilities, and asserting some would be a guess
+        // dressed as a requirement.
+        id: 'session-task',
+        requiredCapabilities: [],
+      } as never,
+      harnesses: descriptors,
+      retrySameHarness: false,
+    });
+
+    if (outcome.harnessId === null) {
+      return { permitted: [], refusal: outcome.reason };
+    }
+
+    const chosen = available.filter((agent) => (agent as { id?: string }).id === outcome.harnessId);
+    if (chosen.length === 0) {
+      // The gate named something discovery did not offer. Refusing is the only safe reading: a
+      // harness nobody listed cannot have been checked for eligibility.
+      return {
+        permitted: [],
+        refusal: `resource authority selected '${outcome.harnessId}', which discovery did not report as available`,
+      };
+    }
+
+    this.emit('resource.routed', {
+      harnessId: outcome.harnessId,
+      reason: outcome.reason,
+      preferenceOverridden: outcome.preferenceOverridden,
+    } as never);
+
+    return { permitted: chosen, refusal: null };
+  }
+
+  private refusedResult(reason: string): SessionResult {
+    return {
+      success: false,
+      goal: this.config.goal,
+      strategy: this.config.strategy,
+      mode: this.config.mode,
+      fileChanges: [],
+      appliedChanges: [],
+      errors: [`Resource policy refused to execute: ${reason}`],
+      duration: Date.now() - this.startTime,
+    };
+  }
+
   private async executeSingle(routing: import('../routing/AgentRouter.js').RoutingDecision): Promise<SessionResult> {
     const agentId = routing.selectedAgents[0] || this.config.preferredAgent;
+    // When the resource authority is in force there is no "best adapter" escape hatch: asking the
+    // registry for whatever it likes would re-open the bypass through the back door.
     const agent = agentId
       ? AgentFactory.createAdapter(agentId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs })
-      : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
+      : this.resourceGate !== null && this.resourceGate.active
+        ? null
+        : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
 
     if (!agent) {
-      return this.noAgentResult('No available agent found');
+      return this.noAgentResult(
+        this.resourceGate !== null && this.resourceGate.active
+          ? 'The resource authority permitted no harness for this session'
+          : 'No available agent found',
+      );
     }
 
     this.agents.set(agent.id, agent);
@@ -276,19 +423,31 @@ export class SessionOrchestrator extends EventEmitter {
 
   private async executeFallback(routing: import('../routing/AgentRouter.js').RoutingDecision): Promise<SessionResult> {
     const primaryId = routing.selectedAgents[0] || this.config.preferredAgent;
+    const routed = this.resourceGate !== null && this.resourceGate.active;
     const preferred = primaryId
       ? AgentFactory.createAdapter(primaryId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs })
-      : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
+      : routed
+        ? null
+        : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
 
     if (!preferred) {
-      return this.noAgentResult('No available agent found');
+      return this.noAgentResult(
+        routed
+          ? 'The resource authority permitted no harness for this session'
+          : 'No available agent found',
+      );
     }
 
     const allAvailable = this.registry.getAvailableAgents(this.config.mode);
-    const remainingAvailable = allAvailable
-      .filter(a => a.id !== preferred.id && !routing.fallbackChain.includes(a.id))
-      .sort((a, b) => a.priority - b.priority)
-      .map(a => a.id);
+    // Routed sessions do not expand the candidate list beyond what the authority permitted:
+    // "everything else that happens to be available" is precisely the unauthorized fallback FD-004
+    // item 5 requires us to prevent.
+    const remainingAvailable = routed
+      ? []
+      : allAvailable
+          .filter(a => a.id !== preferred.id && !routing.fallbackChain.includes(a.id))
+          .sort((a, b) => a.priority - b.priority)
+          .map(a => a.id);
 
     const candidateIds = [
       preferred.id,
@@ -350,9 +509,14 @@ export class SessionOrchestrator extends EventEmitter {
   }
 
   private async executeSwarm(routing: import('../routing/AgentRouter.js').RoutingDecision): Promise<SessionResult> {
+    // Routed sessions never widen a swarm beyond the resources the authority admitted. An unrouted
+    // session keeps the Phase 03 behaviour of fanning out to the first three available agents.
+    const routed = this.resourceGate !== null && this.resourceGate.active;
     const agentIds = routing.selectedAgents.length > 0
       ? routing.selectedAgents
-      : this.registry.getAvailableAgents(this.config.mode).slice(0, 3).map(a => a.id);
+      : routed
+        ? []
+        : this.registry.getAvailableAgents(this.config.mode).slice(0, 3).map(a => a.id);
 
     if (agentIds.length === 0) {
       return this.noAgentResult('No available agents for swarm');

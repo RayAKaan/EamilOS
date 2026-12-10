@@ -1,6 +1,7 @@
 import { EamilOS } from '../core/index.js';
 import { header, success, info, kv, divider, error as printError } from '../ui.js';
 import { createSessionOrchestrator } from '../core/session/SessionOrchestrator.js';
+import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
 import type { AgentMode } from '../core/agents/types.js';
 import { classifyMissionOutcome, exitCodeFor } from '../core/cli/ExitCodes.js';
@@ -120,6 +121,14 @@ export async function run(
   info(`Strategy: ${strategy} | Mode: ${mode}`);
   divider();
 
+  // EAM-P05 CP-01 — CLI execution is routed through the same authority as the TUI. The reason is
+  // printed rather than swallowed when it cannot be built: an ungated run that stays quiet about it
+  // is the behaviour this checkpoint exists to remove.
+  const authority = loadResourceAuthority({ workingDir: process.cwd() });
+  if (!authority.available) {
+    info(`Resource routing inactive: ${authority.reason}`);
+  }
+
   const session = createSessionOrchestrator({
     goal,
     projectId: project.id,
@@ -130,6 +139,7 @@ export async function run(
     preferredAgent: options.agent,
     preferredProvider: options.provider,
     preferredModel: options.model,
+    ...(authority.available ? { resourceGate: authority.authority.gate } : {}),
   });
 
   if (options.debug) {

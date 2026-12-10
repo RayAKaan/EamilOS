@@ -18,7 +18,8 @@
 | Phase 04 branch | `engineering/phase-04-resource-intelligence` (from `b07ae70`); `main` untouched |
 | Phase 05 status | **`AUTHORIZED`** by MD-005 and Founder Decision 004 |
 | Phase 05 branch | `engineering/phase-05-cross-harness-continuity` (from the Phase 04 final candidate) |
-| **Inherited P1 defect** | **P04-D-02** — TUI execution bypasses the resource authority. **Mandatory first checkpoint of Phase 05.** |
+| **Inherited P1 defect** | **P04-D-02 — REPAIRED in CP-01** (2026-12-10). Diagnosis: the bypass was product-wide, not TUI-only. Evidence: `phase-05/CP-01-BASELINE-AND-INHERITED-CORRECTION.md`. |
+| Phase 05 progress | **CP-01 complete** — 6.0 of 7 weighted points self-assessed; `P05-AC-013`/`-014` PARTIAL pending founder recertification. CP-02 not begun. |
 | Phase 01 branch | `engineering/phase-01-functional-foundation` (from `0f1519a`) |
 | Phase 01 checkpoints | CP-01 ✅ · CP-02 ✅ · CP-03 ✅ · CP-04 ✅ · CP-05 ✅ · CP-06 ✅ · **CP-07 `DEFERRED`** · CP-08 → CP-12 pending |
 | Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) — `main` untouched by Phase 01 |
