@@ -119,4 +119,15 @@ export interface SessionConfig {
    * means Phase 03 behaviour, preserved deliberately.
    */
   resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
+  /**
+   * EAM-P05 CP-11 (§R) — the continuity layer for this session.
+   *
+   * When present, the orchestrator captures engineering state and a checkpoint before execution and
+   * records the outcome as durable memory afterwards, so a replacement harness can reconstruct the
+   * mission from authoritative state instead of a summary of a summary (§X.30).
+   *
+   * Absent means Phase 03 behaviour, preserved deliberately: the inherited suite must keep proving
+   * something true, not be rewritten to accommodate the new path.
+   */
+  continuity?: import('../continuity/SessionContinuity.js').SessionContinuity;
 }

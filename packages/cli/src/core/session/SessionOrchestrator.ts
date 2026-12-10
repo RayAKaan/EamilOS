@@ -40,6 +40,14 @@ export interface SessionResult {
   appliedChanges: string[];
   errors: string[];
   duration: number;
+  /**
+   * EAM-P05 CP-11 — the task partition this run produced, when it produced one.
+   *
+   * Optional and absent by default: the orchestrator does not fabricate task states to fill a
+   * checkpoint. A run that produced no task partition leaves the checkpoint to record only what was
+   * actually observed.
+   */
+  taskStates?: Array<{ id: string; title: string; state: string }>;
 }
 
 const SYSTEM_PROMPT = `
@@ -114,6 +122,16 @@ export class SessionOrchestrator extends EventEmitter {
    */
   private readonly resourceGate: ResourceGate | null;
 
+  /**
+   * EAM-P05 CP-11 — the continuity layer, when one is supplied.
+   *
+   * This is the caller the continuity components did not have. Before it existed, `EngineeringMemoryStore`,
+   * `CheckpointStore`, workspace capture and context reconstruction were built and tested but invoked by
+   * nothing; `PRODUCTION-INTEGRATION-MATRIX.md` recorded six `NOT_WIRED` rows because a green unit suite
+   * proves a component works, not that the product uses it.
+   */
+  private readonly continuity: import('../continuity/SessionContinuity.js').SessionContinuity | null;
+
   constructor(config: SessionConfig) {
     super();
     this.config = {
@@ -130,6 +148,7 @@ export class SessionOrchestrator extends EventEmitter {
     this.eventSession = new EventSourcedSession('uninitialized', { status: 'created', goal: config.goal });
     this.missionEventStore = new MissionEventStore();
     this.resourceGate = config.resourceGate ?? null;
+    this.continuity = config.continuity ?? null;
     this.permissionService.on('permission:requested', (request) => {
       this.emit('permission.requested', {
         agentId: request.agentId,
@@ -218,6 +237,13 @@ export class SessionOrchestrator extends EventEmitter {
      * a backstop for a killed process, not the normal path.
      */
     let reservation: import('../resources/Reservations.js').Reservation | null = null;
+    /**
+     * CP-11 — continuity bookkeeping. Declared outside the try so `finally` can close the run even when
+     * it is cancelled or throws.
+     */
+    let continuityStart: import('../continuity/SessionContinuity.js').ContinuityOutcome | null = null;
+    const continuityLayer = this.continuity;
+    let continuityTasks: Array<{ id: string; title: string; state: string }> = [];
 
     try {
       this.throwIfAborted();
@@ -241,6 +267,24 @@ export class SessionOrchestrator extends EventEmitter {
       const available = routed.permitted as ReturnType<typeof this.registry.getAvailableAgents>;
       if (available.length === 0) {
         return this.refusedResult('no harness is available to execute this session');
+      }
+
+      // EAM-P05 CP-11 — capture before execution. This runs *after* the resource gate: a session the
+      // gate refused must not leave a checkpoint behind, because a checkpoint is a statement that work
+      // was about to happen.
+      if (continuityLayer !== null) {
+        try {
+          continuityStart = continuityLayer.beginRun(this.config.goal, continuityTasks);
+          this.emit('continuity.captured', {
+            checkpointId: continuityStart.openingCheckpoint?.checkpointId ?? null,
+            resumedFrom: continuityStart.resumed?.fromCheckpointId ?? null,
+            gaps: continuityStart.gaps,
+          });
+        } catch (error) {
+          // Continuity failure never blocks execution: it is evidence *about* the run, not a
+          // precondition for it. The gap is emitted so it cannot vanish.
+          this.emit('continuity.failed', { stage: 'begin', error: error instanceof Error ? error.message : String(error) });
+        }
       }
 
       // Plan: decompose goal into subtasks
@@ -279,6 +323,9 @@ export class SessionOrchestrator extends EventEmitter {
       }
 
       finalResult = result;
+      // Task states are reported by the execution path when it has them. Absent means the run did not
+      // produce a task partition, and the checkpoint records that honestly instead of inventing states.
+      continuityTasks = result.taskStates ?? continuityTasks;
       result.duration = Date.now() - this.startTime;
       await this.commitEvent('session.completed', { success: result.success, duration: result.duration });
       return result;
@@ -304,6 +351,32 @@ export class SessionOrchestrator extends EventEmitter {
       // the number a later decision depends on.
       if (reservation !== null && this.resourceGate?.routing != null) {
         this.resourceGate.routing.release(reservation);
+      }
+
+      // CP-11 — record the outcome as durable memory and close with a checkpoint. Runs for success,
+      // failure and cancellation alike: an interrupted run is exactly the case a replacement harness
+      // most needs evidence about.
+      if (continuityLayer !== null && continuityStart !== null) {
+        try {
+          const ended = continuityLayer.endRun(
+            {
+              success: finalResult?.success ?? false,
+              tasks: continuityTasks,
+              summary: finalResult?.agentUsed !== undefined
+                ? `${this.config.goal} — executed by ${finalResult.agentUsed}`
+                : this.config.goal,
+              ...(errors.length > 0 ? { error: errors.join('; ') } : {}),
+            },
+            continuityStart.resumed,
+          );
+          this.emit('continuity.recorded', {
+            checkpointId: ended.closingCheckpoint?.checkpointId ?? null,
+            memoryWrites: ended.memoryWrites,
+            gaps: ended.gaps,
+          });
+        } catch (error) {
+          this.emit('continuity.failed', { stage: 'end', error: error instanceof Error ? error.message : String(error) });
+        }
       }
       await this.invariants.verify();
       this.sessionStore.recordResult(
