@@ -18,7 +18,7 @@ correctness · **P2** significant reliability/maintainability · **P3** improvem
 | EAM-P02-DEF-202 | **P0** | Mission execution runs 10 iterations with `executions: 0` — no harness is ever invoked | **REPAIRED (execution path) — completion/verification still open** |
 | EAM-P02-DEF-203 | P1 | `MissionControlPlane` projection can diverge from the engine, serving a cancelled mission as active | **REPAIRED — regression test fails without the fix** |
 | EAM-P02-DEF-204 | P1 | `stopSession()`/`cancel()` return no observed termination outcome | **REPAIRED — regression test fails without the fix** |
-| EAM-P02-DEF-205 | P2 | `run --mission` failure surfaces no error detail | **PARTIALLY REPAIRED — exit status truthful; bare-error path open** |
+| EAM-P02-DEF-205 | P2 | Commands reported success (exit 0) for blocked, idle and failed-verification runs | **REPAIRED — exit status truthful across all mission commands** |
 
 Both P0s were **found by running the product**, not by reading it. Neither was known before Phase 02,
 and DEF-202 in particular contradicts what the Phase 01 handoff implied about mission execution.
@@ -260,12 +260,58 @@ previously reported `ESCALATED` with `executions: 0` and exited 0.
 - **Goal→tasks decomposition.** A goal alone still creates no tasks. That is now reported honestly
   rather than hidden, but planned decomposition is not implemented in Phase 02.
 
-### EAM-P02-DEF-205 — partially repaired
+### EAM-P02-DEF-205 — repaired
 
-`run --mission` and `mission run` now set a non-zero exit code for blocked and idle outcomes, so a
-caller can no longer mistake "did nothing" for success. The bare-`Error` humanisation path
-(`ErrorHumanizer` collapsing an unexpected exception to "Something went wrong") is **unchanged**;
-`--debug` already prints the underlying error. Diagnosing DEF-202 required bypassing the humaniser.
+**Two distinct problems, both fixed.**
+
+**1. Exit status was not an engineering statement.** Each command decided its own code. Verified
+through the installed package before the repair:
+
+```
+eamilos run --mission "<goal>"      -> exit 0  (nothing executed)
+eamilos mission run "<goal>"        -> exit 0  (created and started, could never execute)
+eamilos mission start <blocked id>  -> exit 0  (printed BLOCKED_RESOURCES as JSON)
+```
+
+**Repair: `core/cli/ExitCodes.ts` is now the single authority.** One exhaustive map from outcome class
+to exit code, so a caller can distinguish every case:
+
+| Outcome | Code |
+|---|---|
+| VERIFIED_SUCCESS | 0 |
+| BLOCKED (missing resource) | 2 |
+| IDLE (no executable work) | 3 |
+| EXECUTION_FAILED | 4 |
+| VALIDATION_FAILED | 5 |
+| CANCELLED | 6 |
+| TIMED_OUT | 7 |
+| INCOMPLETE (work remains) | 8 |
+| INVALID_USAGE | 64 |
+| RUNTIME_FAILURE | 70 |
+| ACCEPTED_ASYNC | 75 |
+
+**Only `VERIFIED_SUCCESS` may be 0.** A test asserts that every class maps to a distinct non-zero code
+and that cancelled outranks `completed: true`, so a mission cancelled mid-flight can never exit 0.
+
+**2. `mission` subcommands bypassed the authoritative runtime configuration.** Every subcommand did
+`new MissionControl()`, leaving `executeThroughHarnesses` at its `false` default. The kernel enables the
+execution lifecycle, so `mission run` created missions that could never execute while `run --mission`
+could — same runtime, different behaviour depending on which command was typed. Found only by running
+the installed package, not by reading. All 18 constructions now go through one `missionControl()` factory
+configured identically to the kernel.
+
+**Verified through the installed package after the repair:**
+
+```
+eamilos run --mission "<goal>"              -> exit 3, readiness AWAITING_PLANNING
+eamilos mission run "<goal>"                -> exit 3, readiness AWAITING_PLANNING
+eamilos mission start <mission with task>   -> exit 2, readiness BLOCKED_RESOURCES
+```
+
+**Still open (separate from DEF-205, tracked under CP-09):** `ErrorHumanizer` still collapses an
+unexpected exception to "Something went wrong" unless `--debug` is passed. That is a legibility gap in
+error presentation, not an exit-status gap, and it is recorded rather than quietly widened into this
+defect's scope.
 
 ### DEF-203 — corrected diagnosis and repaired
 

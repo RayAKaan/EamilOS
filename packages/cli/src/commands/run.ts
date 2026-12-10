@@ -3,6 +3,7 @@ import { header, success, info, kv, divider, error as printError } from '../ui.j
 import { createSessionOrchestrator } from '../core/session/SessionOrchestrator.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
 import type { AgentMode } from '../core/agents/types.js';
+import { classifyMissionOutcome, exitCodeFor } from '../core/cli/ExitCodes.js';
 import chalk from 'chalk';
 
 interface RunOptions {
@@ -53,12 +54,18 @@ export async function run(
     const result = await control.start(mission.id);
     console.log(JSON.stringify({ mission, ...result }, null, 2));
     runtimeHost.shutdown();
-    // EAM-P02-DEF-205: `run --mission` printed a truthful result and exited 0 even
-    // when nothing ran. A caller cannot tell success from "did nothing" that way.
-    // Blocked and idle both mean the requested work did not happen.
-    if (result.result?.blocked || result.result?.idle) {
-      process.exitCode = 2;
-    }
+    // EAM-P02-DEF-205 (CP-08): one authority decides the exit status. `run --mission`
+    // used to exit 0 whenever nothing ran, so a caller could not distinguish verified
+    // success from "did nothing" for "verification failed".
+    const outcome = classifyMissionOutcome({
+      completed: result.result?.completed,
+      verificationFailed: result.result?.verificationFailed,
+      blocked: result.result?.blocked,
+      idle: result.result?.idle,
+      status: result.result?.status,
+      lifecycleOutcomes: result.result?.lifecycle?.map((entry) => entry.outcome),
+    });
+    process.exitCode = exitCodeFor(outcome);
     return;
   }
 

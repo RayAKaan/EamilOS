@@ -1,6 +1,23 @@
 import type { Command } from 'commander';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
 import { MissionControl } from '../core/mission-interface/MissionControl.js';
+import { applyMissionExitCode, classifyMissionOutcome, describeExitCode, exitCodeFor } from '../core/cli/ExitCodes.js';
+
+/**
+ * EAM-P02-CP-08: commands must use the authoritative runtime configuration.
+ *
+ * Every subcommand previously did `missionControl()`, which leaves
+ * `executeThroughHarnesses` at its default of false. The kernel enables the execution
+ * lifecycle, so `mission run` (the agentless path) created missions that could never
+ * execute while `run --mission` could — two behaviours for the same runtime, decided
+ * by which command you happened to type.
+ */
+function missionControl(): MissionControl {
+  return new MissionControl(
+    undefined, undefined, undefined, undefined,
+    { executeThroughHarnesses: process.env.EAMILOS_MISSION_DISPATCH !== 'off' },
+  );
+}
 
 function output(value: unknown, json?: boolean): void {
   if (json) {
@@ -52,7 +69,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--approve <actions...>', 'Actions requiring human approval')
     .option('--json', 'Output JSON')
     .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean }) => {
-      const value = await new MissionControl().create({
+      const value = await missionControl().create({
         goal, workingDir: options.dir,
         autonomy: options.autonomy.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS',
         requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,
@@ -85,7 +102,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--approve <actions...>', 'Actions requiring human approval')
     .option('--json', 'Output JSON')
     .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean }) => {
-      const control = new MissionControl();
+      const control = missionControl();
       const mission = await control.create({
         goal, workingDir: options.dir,
         autonomy: options.autonomy.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS',
@@ -102,14 +119,30 @@ export function registerMissionCommand(program: Command): void {
       console.log(`Mission finished with status: ${result.result?.status}`);
       if (result.result?.blocked) {
         console.log(`Blocked: ${result.result.blockedReason}`);
-        // EAM-P02-DEF-205: a mission that could not run must not exit 0. Silent
-        // success on a blocked mission is exactly the failure mode this phase
-        // exists to remove.
-        process.exitCode = 2;
       } else if (result.result?.idle) {
         console.log(`Nothing to run: ${result.result.blockedReason}`);
-        // Idle is not success either: the operator asked for work and none happened.
-        process.exitCode = 2;
+      }
+      if (result.result?.lifecycle?.length) {
+        for (const entry of result.result.lifecycle) {
+          console.log(`  [${entry.step}] ${entry.outcome}${entry.detail ? ` — ${entry.detail}` : ''}`);
+        }
+      }
+      if (result.result?.readiness) {
+        console.log(`Readiness: ${result.result.readiness}`);
+      }
+      // EAM-P02-DEF-205 (CP-08): one authority decides the exit status, so blocked,
+      // idle, failed verification and success cannot be confused.
+      const outcome = classifyMissionOutcome({
+        completed: result.result?.completed,
+        verificationFailed: result.result?.verificationFailed,
+        blocked: result.result?.blocked,
+        idle: result.result?.idle,
+        status: result.result?.status,
+        lifecycleOutcomes: result.result?.lifecycle?.map((entry) => entry.outcome),
+      });
+      process.exitCode = exitCodeFor(outcome);
+      if (process.exitCode !== 0) {
+        console.log(`Outcome: ${outcome} (exit ${process.exitCode} — ${describeExitCode(process.exitCode as never)})`);
       }
       // EAM-P02-DEF-202: report what actually executed, not just loop counters.
       const dispatch = result.result?.dispatch ?? [];
@@ -128,20 +161,28 @@ export function registerMissionCommand(program: Command): void {
     .description('Start or resume a mission')
     .option('--json', 'Output JSON')
     .action(async (missionId: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().start(missionId);
+      const value = await missionControl().start(missionId);
       if (!options.json && !value.started) {
         console.log(`Approval required: ${value.approval?.id} (${value.approval?.action})`);
         console.log(`Run: eamilos mission approve ${missionId} ${value.approval?.id}`);
+        // Awaiting approval is not success: nothing ran.
+        process.exitCode = exitCodeFor('AWAITING_APPROVAL');
         return;
       }
       output(value, options.json);
+      // CP-08: the exit status reflects the outcome even in JSON mode, so a scripted
+      // caller cannot mistake a blocked mission for a successful one.
+      const outcome = applyMissionExitCode(value.result);
+      if (!options.json && outcome !== 'VERIFIED_SUCCESS') {
+        console.log(`Outcome: ${outcome} (exit ${process.exitCode})`);
+      }
     });
 
   mission.command('status <missionId>')
     .description('Show mission status, progress, graph health, loop state, and approvals')
     .option('--json', 'Output JSON')
     .action(async (missionId: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().status(missionId);
+      const value = await missionControl().status(missionId);
       if (options.json) return output(value, true);
       printStatus(value);
     });
@@ -150,7 +191,7 @@ export function registerMissionCommand(program: Command): void {
     .description('Pause a mission')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().pause(id);
+      const value = await missionControl().pause(id);
       output(value, options.json);
     });
 
@@ -158,7 +199,7 @@ export function registerMissionCommand(program: Command): void {
     .description('Resume a paused mission')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().resume(id);
+      const value = await missionControl().resume(id);
       if (!options.json && !value.started) {
         console.log(`Approval required: ${value.approval?.id} (${value.approval?.action})`);
         console.log(`Run: eamilos mission approve ${id} ${value.approval?.id}`);
@@ -170,13 +211,13 @@ export function registerMissionCommand(program: Command): void {
   mission.command('cancel <missionId>')
     .description('Cancel a mission')
     .option('--json', 'Output JSON')
-    .action(async (id: string, options: { json?: boolean }) => output(await new MissionControl().cancel(id), options.json));
+    .action(async (id: string, options: { json?: boolean }) => output(await missionControl().cancel(id), options.json));
 
   mission.command('replan <missionId>')
     .description('Ask the autonomous runtime to replan')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().replan(id);
+      const value = await missionControl().replan(id);
       if (!options.json && !value.started) {
         console.log(`Approval required: ${value.approval?.id} (${value.approval?.action})`);
         console.log(`Run: eamilos mission approve ${id} ${value.approval?.id}`);
@@ -191,7 +232,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--approve <actions...>', 'Actions requiring approval')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { autonomy?: string; approve?: string[]; json?: boolean }) => {
-      const control = new MissionControl();
+      const control = missionControl();
       const value = await control.setPolicy(id, {
         autonomy: options.autonomy?.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS' | undefined,
         requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,
@@ -203,7 +244,7 @@ export function registerMissionCommand(program: Command): void {
     .description('List approval requests')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().approvals.list(id);
+      const value = await missionControl().approvals.list(id);
       output(value, options.json);
     });
 
@@ -211,21 +252,21 @@ export function registerMissionCommand(program: Command): void {
     .description('Approve a pending mission action')
     .option('--json', 'Output JSON')
     .action(async (missionId: string, approvalId: string, options: { json?: boolean }) => {
-      output(await new MissionControl().approve(missionId, approvalId), options.json);
+      output(await missionControl().approve(missionId, approvalId), options.json);
     });
 
   mission.command('deny <missionId> <approvalId>')
     .description('Deny a pending mission action')
     .option('--json', 'Output JSON')
     .action(async (missionId: string, approvalId: string, options: { json?: boolean }) => {
-      output(await new MissionControl().deny(missionId, approvalId), options.json);
+      output(await missionControl().deny(missionId, approvalId), options.json);
     });
 
   mission.command('report <missionId>')
     .description('Show the final/ current mission report')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().report(id);
+      const value = await missionControl().report(id);
       if (options.json) return output(value, true);
       printReport(value);
     });
@@ -235,7 +276,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--json', 'Output JSON')
     .option('--limit <n>', 'Maximum entries', '50')
     .action(async (id: string, options: { json?: boolean; limit: string }) => {
-      const value = await new MissionControl().history(id);
+      const value = await missionControl().history(id);
       const limited = value.slice(-Math.max(1, Number(options.limit)));
       if (options.json) return output(limited, true);
       for (const event of limited) {
@@ -248,7 +289,7 @@ export function registerMissionCommand(program: Command): void {
     .description('Explain why a task is blocked/running/failed')
     .option('--json', 'Output JSON')
     .action(async (missionId: string, taskId: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().why(missionId, taskId);
+      const value = await missionControl().why(missionId, taskId);
       if (options.json) return output(value, true);
       console.log(`Task: ${taskId}`);
       console.log(`Dependencies: ${value.dependencies.map((item: any) => item.id).join(', ') || 'none'}`);
@@ -262,7 +303,7 @@ export function registerMissionCommand(program: Command): void {
     .description('Verify graph and loop integrity')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { json?: boolean }) => {
-      const value = await new MissionControl().verify(id);
+      const value = await missionControl().verify(id);
       if (options.json) return output(value, true);
       console.log(`Graph: ${value.graph.consistent ? 'PASS' : 'FAIL'} | Loop event chain: ${value.loopIntegrity ? 'PASS' : 'FAIL'}`);
       if (!value.graph.consistent || !value.loopIntegrity) process.exitCode = 1;
@@ -271,7 +312,7 @@ export function registerMissionCommand(program: Command): void {
   mission.command('ask <missionId> <request...>')
     .description('Use bounded natural-language mission control')
     .action(async (missionId: string, request: string[]) => {
-      const value = await new MissionControl().ask(missionId, request.join(' '));
+      const value = await missionControl().ask(missionId, request.join(' '));
       console.log(value.message);
       console.log(JSON.stringify(value.data ?? {}, null, 2));
     });
