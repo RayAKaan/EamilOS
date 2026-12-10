@@ -14,11 +14,48 @@
  * did, there would be two authorities.
  */
 
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { reconcileStartup, registerAttemptOwnership, composeHandoff } from './ProductionContinuity.js';
 import { RecoveryRegistry } from './RestartRecovery.js';
-import type { HandoffEnvironment, HandoffRequest } from './HandoffCoordinator.js';
+import type { HandoffDependencies, HandoffEnvironment, HandoffRequest } from './HandoffCoordinator.js';
+import { EngineeringMemoryStore } from './EngineeringMemory.js';
+
+/**
+ * Real dependencies, not `{} as never`.
+ *
+ * The first version of `composeHandoff` supplied `{} as never` for these, which type-checked and
+ * never ran: the admissible-path test asserted admissibility and returned before
+ * `coordinateHandoff` touched `deps.memory`. A cast that silences the compiler is not a dependency.
+ */
+let deps: HandoffDependencies;
+let dir = '';
+let memory: EngineeringMemoryStore;
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'eam-cp12-deps-'));
+  memory = new EngineeringMemoryStore(join(dir, 'memory.sqlite'));
+  deps = {
+    memory,
+    checkpoints: {
+      verify: () => ({
+        integrityVerified: true,
+        checkpointId: 'ck-001',
+        sequence: 4,
+        lifecycle: 'complete',
+        problems: [],
+      }),
+    } as never,
+  };
+});
+
+afterAll(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
 
 describe('startup reconciliation — observed, unknown, and absent are three different things', () => {
   it('plans recovery from real evidence', () => {
@@ -131,6 +168,7 @@ describe('handoff — admissibility comes from the existing coordinator, not fro
           termination: { kind: 'unknown', why: 'connection lost' } as never,
         },
       },
+      deps,
       () => null,
     );
     expect(result.admissibility.admissible).toBe(false);
@@ -143,6 +181,7 @@ describe('handoff — admissibility comes from the existing coordinator, not fro
   it('refuses a handoff with no suitable checkpoint rather than transferring nothing', () => {
     const result = composeHandoff(
       { request, environment: { ...baseEnvironment, checkpoint: null } },
+      deps,
       () => null,
     );
     expect(result.admissibility.admissible).toBe(false);
@@ -154,13 +193,17 @@ describe('handoff — admissibility comes from the existing coordinator, not fro
         request,
         environment: { ...baseEnvironment, workspace: { reconciled: false, blockingReasons: ['dirty merge'] } },
       },
+      deps,
       () => null,
     );
     expect(result.admissibility.admissible).toBe(false);
   });
 
   it('admits a handoff that satisfies every precondition', () => {
-    const result = composeHandoff({ request, environment: baseEnvironment }, () => null);
+    const result = composeHandoff({ request, environment: baseEnvironment }, deps, () => null);
     expect(result.admissibility.admissible).toBe(true);
+    // The point of the fix: the coordinator must actually RUN, not just be told yes.
+    expect(result.outcome).not.toBeNull();
+    expect(result.outcome?.record.state).toBeDefined();
   });
 });
