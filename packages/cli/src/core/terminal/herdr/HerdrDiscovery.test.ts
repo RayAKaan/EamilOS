@@ -24,8 +24,14 @@ describe('socket resolution — follows the documented layout, never guesses', (
   });
 
   it('honours HC_SESSION for test isolation, as the manual requires', () => {
+    // The socket file inside the session directory is named after the SESSION, not `default`.
+    // This expectation used to read `test-123/default.sock`, which was the bug written down: it made
+    // `HC_SESSION` produce a path that can never exist, so a named session reported
+    // `core_unreachable` against a running core. Verified against herdr-core 0.1.23 on disk:
+    //   <state>/herdr-core/cp16-manual/cp16-manual.sock
+    //   <state>/herdr-core/default/default.sock
     expect(resolveSocketPath({ XDG_STATE_HOME: '/state', HC_SESSION: 'test-123' })).toBe(
-      '/state/herdr-core/test-123/default.sock',
+      '/state/herdr-core/test-123/test-123.sock',
     );
   });
 

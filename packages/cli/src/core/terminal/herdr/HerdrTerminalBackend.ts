@@ -314,6 +314,72 @@ export class HerdrTerminalBackend implements TerminalBackend {
     }));
   }
 
+  /**
+   * The core's own liveness, identity and restart count.
+   *
+   * ## Why this is not `capabilities()`
+   *
+   * `capabilities()` answers "can I start a terminal". CP-16 needs a different question: *"is the
+   * core I am talking to the same one I was talking to before?"* Without that, a core restart is
+   * invisible — addresses keep working, and every read succeeds, so nothing looks wrong. But if the
+   * core restarted, in-memory facts (native status reports, turn counters) may have been reset, and a
+   * stale read that looks fresh is worse than an admitted gap (P06-D-19).
+   *
+   * `pid` and `uptime_ms` are the discriminator: a restarted core has a new pid and near-zero uptime
+   * even though its terminal addresses are unchanged.
+   */
+  async coreStatus(): Promise<{
+    readonly reachable: boolean;
+    readonly pid: number | null;
+    readonly uptimeMs: number | null;
+    readonly version: string | null;
+    readonly liveTerminals: number | null;
+    readonly finishedTerminals: number | null;
+    readonly reason?: string;
+  }> {
+    const discovery = await this.discover();
+    if (!discovery.available) {
+      return {
+        reachable: false,
+        pid: null,
+        uptimeMs: null,
+        version: null,
+        liveTerminals: null,
+        finishedTerminals: null,
+        reason: discovery.reason,
+      };
+    }
+    try {
+      const status = await this.client(discovery).call<{
+        pid?: number;
+        uptime_ms?: number;
+        version?: string;
+        live?: number;
+        finished?: number;
+      }>('server.status');
+      return {
+        reachable: true,
+        pid: status.pid ?? null,
+        uptimeMs: status.uptime_ms ?? null,
+        version: status.version ?? null,
+        liveTerminals: status.live ?? null,
+        finishedTerminals: status.finished ?? null,
+      };
+    } catch (error) {
+      // Unreachable is reported, never thrown as absence: a core we cannot ask is not a core that
+      // said "gone", and the two demand different recovery (§G-23/24).
+      return {
+        reachable: false,
+        pid: null,
+        uptimeMs: null,
+        version: null,
+        liveTerminals: null,
+        finishedTerminals: null,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
   // ── internals ────────────────────────────────────────────────────────────────────────────────
 
   private async discover(): Promise<HerdrDiscovery> {

@@ -61,7 +61,28 @@ export type HerdrDiscovery =
       readonly socketPath?: string;
     };
 
-/** Resolve the socket path without touching the filesystem. Exported for tests. */
+/**
+ * Resolve the socket path without touching the filesystem. Exported for tests.
+ *
+ * ## The name inside the directory is the session name
+ *
+ * Observed on herdr-core 0.1.23: the layout is `<stateRoot>/herdr-core/<session>/<session>.sock`.
+ * For the default session that is `.../default/default.sock`, and for a named session `cp16-manual`
+ * it is `.../cp16-manual/cp16-manual.sock`.
+ *
+ * The first version of this function hard-coded `default.sock` inside the session directory. That
+ * happened to be correct for the default session — which is the one every test and every manual
+ * invocation used — and wrong for **every named session**. `HC_SESSION=foo` produced a path that
+ * could never exist, so discovery reported `core_unreachable` for a core that was running perfectly
+ * well.
+ *
+ * Found by CP-16 trying to use a dedicated session, as the manual requires for anything that restarts
+ * a core: `never restart the user's core; tests need their own HC_SESSION`. The bug made the safe
+ * practice look broken, which is the worst possible shape for it.
+ *
+ * `HC_SOCKET` still overrides everything, because an operator pointing at an explicit socket is
+ * stating a fact we should not second-guess.
+ */
 export function resolveSocketPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env.HC_SOCKET && env.HC_SOCKET.trim().length > 0) return env.HC_SOCKET;
 
@@ -72,9 +93,9 @@ export function resolveSocketPath(env: NodeJS.ProcessEnv = process.env): string 
 
   if (!stateRoot) {
     // Caller decides how to present this; we return a path that cannot accidentally be the real one.
-    return join('/nonexistent-no-home', 'herdr-core', session, 'default.sock');
+    return join('/nonexistent-no-home', 'herdr-core', session, `${session}.sock`);
   }
-  return resolve(join(stateRoot, 'herdr-core', session, 'default.sock'));
+  return resolve(join(stateRoot, 'herdr-core', session, `${session}.sock`));
 }
 
 /** Locate the `hc` binary without running anything. */
