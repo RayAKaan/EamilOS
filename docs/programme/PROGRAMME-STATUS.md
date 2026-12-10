@@ -27,10 +27,10 @@
 | Phase 00 checkpoint commit | `c549478607cdeae0ad661768e0e42408bb5f0d4e` (documentation only) |
 | Repository state at baseline | clean working tree, no tags, no releases, 0 open PRs |
 | Repository last modified upstream | 2026-10-04 |
-| Phase 05 allocation | **8.00 pp released** on completion; cumulative accepted ≈ **43.00 pp** of the 43 pp planned through Phase 05 |
+| Phase 05 allocation | **NOT RELEASED — awaiting founder acceptance.** Planned 43.00 pp · **earned 43.00 pp (engineering assessment)** · **founder-accepted 35.00 pp**. Corrected in `phase-06/PHASE-05-RECONCILIATION.md`; the earlier wording ("8.00 pp released"; "cumulative accepted ≈ 43.00 pp") was engineering self-assessment, which §D.5 forbids. |
 | Phase 05 verification | tsc **0** · build **0** · **168 files / 1251 tests** · P04 79/79 · P03 37/37 · P02 33/33 · CP-01 24/24 · CP-14 13/13 · CP-17 23/23 · audit 0 |
 | Phase 05 honest limits | **0 real-harness verified** · 0 real-provider · independent validation **none** · remote integration **none** · release readiness **0/7** · Phase 03's unearned ≈1.17 pp preserved |
-| Production integration | 8 subsystems **INTEGRATED** · 2 **NOT_WIRED** (handoff coordinator, recovery) · 1 **PARTIAL** (TUI continuity panel) — see `phase-05/PRODUCTION-INTEGRATION-MATRIX.md` |
+| Production integration | 8 subsystems **INTEGRATED** · **3 NOT_WIRED** (handoff coordinator, **native resume**, recovery) · 1 **PARTIAL** (TUI continuity panel) — see `phase-05/PRODUCTION-INTEGRATION-MATRIX.md`. Corrected from "2 NOT_WIRED", which omitted native resume: the subsystem Phase 06 exists to exercise. |
 | Programme progress (M1) | **0 %** (no phase founder-accepted; Phase 00 carries no weight) |
 | Accepted development allocation | **26 %** (Phases 00–03) + **9.00 pp** (Phase 04, fully released: 8.82 at FD-004 + 0.18 at FD-005) = **35.00 pp** |
 | Retained allocation | **1.17 pp** from Phase 03 (87/100) only. Phase 04 holds nothing. |
