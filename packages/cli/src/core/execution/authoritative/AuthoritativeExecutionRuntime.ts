@@ -93,6 +93,14 @@ const SIGNAL_NUMBERS: Readonly<Record<string, number>> = {
 
 const executions = new Map<string, AuthoritativeExecutionResult>();
 const reserved = new Set<string>();
+/**
+ * Attempt ids that have an OPEN interactive session.
+ *
+ * Found by CP-13's duplicate-launch test failing honestly: `openSession()` reserved an id but did
+ * not record it anywhere `execute()` consulted, so `execute()` on the same id launched a **second
+ * process**. Reservation alone is not a guard — the guard must cover both entry points.
+ */
+const openSessions = new Map<string, string>();
 
 /**
  * The single composition point for an authorised attempt.
@@ -139,6 +147,14 @@ export class AuthoritativeExecutionRuntime {
    * guard must not depend on a caller remembering to reserve.
    */
   async execute(request: AuthoritativeExecutionRequest): Promise<AuthoritativeExecutionResult> {
+    const open = openSessions.get(request.attemptId);
+    if (open) {
+      throw new Error(
+        `Attempt '${request.attemptId}' already has an open interactive session on terminal '${open}'. ` +
+          'Starting a second process for the same attempt is the duplicate launch this runtime prevents.',
+      );
+    }
+
     const already = executions.get(request.attemptId);
     if (already) {
       throw new Error(
@@ -172,6 +188,70 @@ export class AuthoritativeExecutionRuntime {
     const known = executions.get(attemptId);
     const address = known?.address ?? resolveAddress(attemptId);
     return { attemptId, known: known !== undefined, ...(address ? { address } : {}) };
+  }
+
+  /**
+   * Open a session **without waiting for it to end**.
+   *
+   * `execute()` settles before returning, which is right for a one-shot attempt and wrong for an
+   * interactive one: CP-13 needs two sessions alive at once, and CP-09 needs to steer a session that
+   * is still running. Found when a multi-session test blocked for the process's whole lifetime.
+   *
+   * The returned handle uses the same `address` identity, so cancellation, observation and
+   * reattachment share one key. The attempt id is reserved here too, so concurrency cannot smuggle a
+   * duplicate launch past the guard.
+   */
+  async openSession(
+    request: AuthoritativeExecutionRequest,
+  ): Promise<{ readonly attemptId: string; readonly address: string; readonly pid?: number }> {
+    if (executions.has(request.attemptId)) {
+      throw new Error(
+        `Attempt '${request.attemptId}' has already executed. Starting a second process for it is the duplicate launch this runtime prevents.`,
+      );
+    }
+    const existing = openSessions.get(request.attemptId);
+    if (existing) {
+      throw new Error(
+        `Attempt '${request.attemptId}' already has an open session on terminal '${existing}'.`,
+      );
+    }
+    const reservation = this.reserve(request.attemptId);
+    if (!reservation.ok) throw new Error(reservation.why);
+
+    const backend = this.backend;
+    if (!backend) {
+      throw new Error(
+        'No terminal backend is composed, so an interactive session cannot be opened. ' +
+          'The inherited local path only supports settled one-shot execution.',
+      );
+    }
+
+    const capabilities = await backend.capabilities();
+    if (!capabilities.available) {
+      throw new Error(`Herdr terminals are unavailable: ${capabilities.reason ?? 'no reason given'}`);
+    }
+
+    const handle = await backend.start({
+      argv: request.argv,
+      cwd: request.cwd,
+      ...(request.env ? { env: request.env } : {}),
+      ...(request.label ? { name: request.label } : {}),
+      ...(request.keep ? { keep: true } : {}),
+      ...(request.correlation ? { correlation: request.correlation } : {}),
+    });
+
+    const facts = await handle.facts();
+    openSessions.set(request.attemptId, handle.address);
+    return {
+      attemptId: request.attemptId,
+      address: handle.address,
+      ...(facts.pid !== null ? { pid: facts.pid } : {}),
+    };
+  }
+
+  /** Close out an interactive session record once its terminal has ended. */
+  closeSession(attemptId: string): boolean {
+    return openSessions.delete(attemptId);
   }
 
   /** Test/diagnostic view of what this runtime has executed. */
