@@ -104,6 +104,8 @@ export class MissionControl {
     plannerAvailable?: boolean;
     /** Whether any harness is currently eligible to run work. */
     harnessAvailable?: boolean;
+    /** Verifiable acceptance criteria for the direct task (§P.3). */
+    acceptanceCriteria?: string[];
   }) {
     if (!input.goal.trim()) throw new Error('Mission goal cannot be empty.');
     const policy = this.resolvePolicy({ autonomy: input.autonomy, requireApprovalFor: input.requireApprovalFor });
@@ -132,7 +134,7 @@ export class MissionControl {
       harnessAvailable: input.harnessAvailable ?? true,
     });
     if (decision.create) {
-      const task = directTaskInput(input.goal);
+      const task = directTaskInput(input.goal, input.acceptanceCriteria ?? []);
       this.missions.addTask(mission.id, {
         title: task.title,
         description: task.description,

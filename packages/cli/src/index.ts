@@ -32,6 +32,11 @@ import { readFile } from 'fs/promises';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
+/** Accumulates repeatable CLI options (--accept a --accept b). */
+function collect(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkgPath = resolve(__dirname, '../package.json');
 const pkg = JSON.parse(await readFile(pkgPath, 'utf-8'));
@@ -202,6 +207,7 @@ program
   .option('--ephemeral', 'Run without writing config to disk')
   .option('--mission', 'Run through the Phase 12 mission/control-plane runtime')
   .option('--plan', 'Require planning before execution (needs an intelligence provider); without it the objective runs as a single task')
+  .option('--accept <criterion>', 'Verifiable acceptance criterion, repeatable (e.g. file_exists:out.txt)', collect, [])
   .action(async (goal: string, options) => {
     try {
       const runOptions = {

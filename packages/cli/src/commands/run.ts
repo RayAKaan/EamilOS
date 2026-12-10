@@ -22,6 +22,8 @@ interface RunOptions {
   mission?: boolean;
   /** Explicit opt-in to planning; without it the objective runs as a single task. */
   plan?: boolean;
+  /** Verifiable acceptance criteria, e.g. file_exists:out.txt (repeatable). */
+  accept?: string[];
 }
 
 function normalizeStrategy(raw?: string): ExecutionStrategy {
@@ -50,6 +52,7 @@ export async function run(
       workingDir: process.cwd(),
       planningIntent: options.plan ? 'explicit' : 'direct',
       plannerAvailable: Boolean(options.plan),
+      acceptanceCriteria: options.accept ?? [],
       metadata: {
         legacyRunOptions: {
           strategy: options.strategy,

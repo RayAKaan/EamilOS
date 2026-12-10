@@ -65,18 +65,21 @@ describe('EAM-P03 CP-11: direct execution decision', () => {
 });
 
 describe('EAM-P03 CP-11: direct task shape', () => {
-  it('carries acceptance criteria so verification still has something to check', () => {
-    const task = directTaskInput('fix the failing test');
-    expect(task.acceptanceCriteria.length).toBeGreaterThan(0);
-    expect(task.acceptanceCriteria).toContain('workspace_modified');
-    expect(task.acceptanceCriteria).toContain('process_exit_success');
+  it('carries the acceptance criteria the caller supplied', () => {
+    const task = directTaskInput('fix the failing test', ['file_exists:out.txt']);
+    expect(task.acceptanceCriteria).toEqual(['file_exists:out.txt']);
   });
 
-  it('does not accept a bare exit code as evidence of completion', () => {
-    const criteria = acceptanceCriteriaForDirectTask('do the thing');
-    // process_exit_success alone would let a harness that did nothing succeed.
-    expect(criteria).toContain('workspace_modified');
-    expect(criteria.length).toBeGreaterThan(1);
+  it('criteria are passed through as the verifier understands them', () => {
+    const criteria = acceptanceCriteriaForDirectTask(['file_exists:out.txt', 'command_succeeds:true']);
+    expect(criteria).toEqual(['file_exists:out.txt', 'command_succeeds:true']);
+  });
+
+  it('never invents an unevaluable criterion such as the old process_exit_success', () => {
+    // The first implementation emitted process_exit_success / workspace_modified, which the
+    // verifier reports as inconclusive, making the task permanently uncompletable.
+    expect(acceptanceCriteriaForDirectTask([])).toEqual([]);
+    expect(acceptanceCriteriaForDirectTask(['  ', ''])).toEqual([]);
   });
 
   it('requires a non-interactive capability so a TUI-only harness is not chosen', () => {

@@ -122,21 +122,24 @@ export function decideDirectExecution(input: DirectExecutionInput): DirectExecut
 /**
  * The acceptance criteria for a directly-created task.
  *
- * A direct task is satisfied when the workspace changed and the process succeeded — that is
- * the strongest thing EamilOS can verify without knowing the objective's semantics. It is
- * deliberately not "exit code 0": a harness can exit 0 having done nothing (§J.1 of MD-002,
- * the distinction that DEF-202 got wrong).
+ * A first attempt at this returned `process_exit_success`, `workspace_modified` and a
+ * free-text objective marker. The Phase 03 demonstration proved that was useless: the
+ * verification authority understands `<check>:<argument>` (file_exists, file_contains,
+ * command_succeeds, …) and returned `inconclusive` for all three. A direct task would then
+ * have been permanently unverifiable — created, executed, and never completable.
+ *
+ * The honest resolution: EamilOS cannot invent acceptance criteria for an arbitrary goal
+ * without pretending to understand its semantics. So the caller supplies them with
+ * `--accept`, and when none are supplied the task runs but its validation is inconclusive,
+ * which MD-002 defines as a non-success outcome. That is a truthful dead end with an
+ * obvious exit, rather than a silent one.
  */
-export function acceptanceCriteriaForDirectTask(goal: string): string[] {
-  return [
-    'process_exit_success',
-    'workspace_modified',
-    `objective:${goal.trim().slice(0, 200)}`,
-  ];
+export function acceptanceCriteriaForDirectTask(supplied: readonly string[] = []): string[] {
+  return supplied.map((criterion) => criterion.trim()).filter(Boolean);
 }
 
 /** Build the single task for a direct execution (§P.3 steps 3–5). */
-export function directTaskInput(goal: string): {
+export function directTaskInput(goal: string, suppliedCriteria: readonly string[] = []): {
   title: string;
   description: string;
   acceptanceCriteria: string[];
@@ -147,10 +150,20 @@ export function directTaskInput(goal: string): {
   return {
     title,
     description: trimmed,
-    acceptanceCriteria: acceptanceCriteriaForDirectTask(trimmed),
+    acceptanceCriteria: acceptanceCriteriaForDirectTask(suppliedCriteria),
     requiredCapabilities: ['nonInteractiveExecution'],
   };
 }
+
+/**
+ * Guidance returned when a direct task was created without acceptance criteria.
+ * §U.133 — a missing eligible harness produces an actionable status; so does a missing
+ * verification criterion.
+ */
+export const NO_CRITERIA_GUIDANCE =
+  'This objective has no acceptance criteria, so its result cannot be independently verified and ' +
+  'will be reported as inconclusive rather than complete. Supply criteria with --accept, for example ' +
+  '--accept file_exists:out.txt or --accept "command_succeeds:npm test".';
 
 /** Convenience for callers that only need the task count check. */
 export function shouldCreateDirectTask(
