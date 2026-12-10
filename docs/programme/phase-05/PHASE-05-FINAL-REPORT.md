@@ -94,6 +94,19 @@ mattered most:
   A harness could record `verified_work` through the documented API. This is exactly `P05-AC-204`'s
   failure mode, and it was found only by a test that used the API a harness would use.
 
+## Archive and restoration
+
+| Item | Value |
+|---|---|
+| Final candidate commit | **`3776431`** — `docs(05): CP-18 — acceptance matrix (263 rows), defect register, registers, handoff` |
+| Commits at close | **1269** |
+| Bundle | `eamilos-archive/eamilos-phase05-20261210-1841.bundle` (3.1 MiB, `--all`) |
+| `git bundle verify` | *"The bundle records a complete history."* |
+| Restoration test | cloned into a clean directory: **1269 commits**, HEAD `3776431`, all **six branches** present, 1030 tracked files, 13 continuity modules, 22 governance documents |
+
+`P05-AC-256`…`-258` are satisfied by the figures above rather than by a claim. Phase 04's bundle and
+every earlier one remain untouched; this is a new file, never an overwrite.
+
 ## Honest limits
 
 | Limit | State |
