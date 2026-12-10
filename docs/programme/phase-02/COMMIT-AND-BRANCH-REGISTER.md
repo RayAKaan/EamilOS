@@ -77,6 +77,16 @@ The GitHub API returned `401` unauthenticated, so branch protection could not be
 | `e326d08` | fix(p02): repair DEF-201 cancellation targeting and DEF-202 mission dispatch |
 | `7a8af96` | docs(02): record DEF-201/DEF-202 repairs and the new recovery bundle |
 | `4312e4d` | docs(02): write EXECUTION-PLAN.md, recording the §Y.7 deviation |
+| `6a906a8` | docs(02): update the commit register to 4312e4d and its verified bundle |
+| `eb7e688` | docs(02): record CP-03 strategy prospectively before implementation |
+| `c376152` | feat(p02): CP-03 verified execution lifecycle — missions can now complete |
+| `744ea83` | fix(p02): DEF-203 — mission control projection no longer diverges from engine |
+| `6571cc8` | fix(p02): DEF-204 — stop/cancel report observed termination, not intent |
+| `c92e5d9` | fix(p02): DEF-205 / CP-08 — honest exit status across every mission command |
+| `b8a9c71` | fix(p02): DEF-206 EPIPE crash; CP-12 integrated demonstration (33/33) |
+| `d4389db` | chore(p02): CP-11 security remediation — major upgrades, gate left RED |
+| `55adc1c` | test(p02): CP-10 recovery, duplicate suppression and stale-result rejection |
+| `(docs)` | CP-13 deliverables: acceptance matrix, architecture, handoff, final report |
 | *(appended as Phase 02 proceeds — see `git log` for the live list)* | |
 
 ## 4. Recovery bundle — procedure and verification
