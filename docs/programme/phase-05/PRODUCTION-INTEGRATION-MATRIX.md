@@ -28,8 +28,8 @@ resource authority was wired into three entry points; the same standard applies 
 | **Recovery** | — | — | **NOT_WIRED** | 13 tests; `planRecovery` pure and idempotent, no runtime startup caller yet |
 | **Workspace continuity** | `SessionContinuity.buildState` | `captureWorkspaceState` | **INTEGRATED** | captured at both run boundaries |
 | **Verification authority** | `SessionOrchestrator` validation stage | `ChangeValidationPipeline` | **INTEGRATED** (inherited) | Phase 02/03 gates |
-| **CLI continuity surface** | — | — | **N/A** | CP-14 |
-| **TUI continuity surface** | — | — | **N/A** | CP-14 |
+| **CLI continuity surface** | `eamilos continuity …` | `commands/continuity.ts` registered in `index.ts` | **INTEGRATED** | CP-14 demo 13/13 through `dist/` |
+| **TUI continuity surface** | `continuity.*` session events | emitted by `SessionOrchestrator` | **PARTIAL** | events exist and are typed; no TUI panel renders them yet |
 
 ## The honest reading of this table
 
