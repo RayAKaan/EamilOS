@@ -432,7 +432,16 @@ export * from './acp/index.js';
 export * from './differentiation/index.js';
 export { PhaseFDifferentiationRuntime } from './differentiation/PhaseFDifferentiationRuntime.js';
 
-export * from './mission-control/index.js';
+// EAM-P02-DEF-203: `mission-control` and `mission-interface` both exported a symbol
+// called MissionControl, and this file's export order silently decided which one a
+// consumer received — while the CLI imported the other directly. Both are real and
+// serve different layers, so both are kept and named unambiguously:
+//   MissionControl      (./mission-interface) — the operator control plane
+//   MissionControlPlane (./mission-control)   — the multi-mission coordination plane
+// No competing authorities remain and no symbols are hidden.
+export { MissionControlPlane } from './mission-control/MissionControl.js';
+export type { MissionControlOptions, MissionControlSummary } from './mission-control/MissionControl.js';
+export * from './mission-control/MissionControlStore.js';
 export * from './pty/index.js';
 
 export * as Approvals from './approvals/index.js';

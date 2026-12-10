@@ -16,7 +16,7 @@ correctness · **P2** significant reliability/maintainability · **P3** improvem
 |---|---|---|---|
 | EAM-P02-DEF-201 | **P0** | `UniversalHarnessAdapter.cancel()` terminates unrelated running executions | **REPAIRED — regression test fails without the fix** |
 | EAM-P02-DEF-202 | **P0** | Mission execution runs 10 iterations with `executions: 0` — no harness is ever invoked | **REPAIRED (execution path) — completion/verification still open** |
-| EAM-P02-DEF-203 | P1 | Two `MissionControl` implementations with incompatible APIs | **OPEN — confirmed** |
+| EAM-P02-DEF-203 | P1 | `MissionControlPlane` projection can diverge from the engine, serving a cancelled mission as active | **REPAIRED — regression test fails without the fix** |
 | EAM-P02-DEF-204 | P1 | `cancel()` reports success while the process may still be alive | **OPEN — confirmed by reading** |
 | EAM-P02-DEF-205 | P2 | `run --mission` failure surfaces no error detail | **PARTIALLY REPAIRED — exit status truthful; bare-error path open** |
 
@@ -267,7 +267,49 @@ caller can no longer mistake "did nothing" for success. The bare-`Error` humanis
 (`ErrorHumanizer` collapsing an unexpected exception to "Something went wrong") is **unchanged**;
 `--debug` already prints the underlying error. Diagnosing DEF-202 required bypassing the humaniser.
 
-### DEF-203 / DEF-204 — unchanged
+### DEF-203 — corrected diagnosis and repaired
 
-No work attempted in this cycle. DEF-203 (two competing `MissionControl` APIs) is CP-05 work and is
-the remaining subject of §A.4's "competing truths must not exist".
+**Correction to an earlier claim.** This register previously described DEF-203 as "two `MissionControl`
+implementations with incompatible APIs". That was wrong, and the code disproved it: `mission-control/`
+exports `MissionControlPlane`, not `MissionControl`. There is exactly **one** class called
+`MissionControl` (in `mission-interface/`). The barrel file `core/index.ts` never had a name collision —
+`MissionControl` resolved to the interface class whether or not `mission-control` was star-exported.
+
+The wrong claim was caught by writing a regression test and observing that it **passed against the
+defective configuration**. A gate that cannot fail is not proof (§P.4), and here it exposed the premise
+as false. The test was then rewritten around the real defect.
+
+**The actual defect (reproduced).** `MissionControlPlane` keeps a durable projection of mission records
+in `MissionControlStore` so it can list and query across missions. That projection is legitimate.
+What was not: `list()` filtered `store.list(query)` **by the query first**, so a record's *stored*
+status decided whether it was returned. A mission cancelled through the operator surface
+(`MissionControl`, which shares the same `MissionEngine`) was written to the engine but the plane's
+stored record still said `active`, so:
+
+```
+mission cancelled via MissionControl
+plane.list({status:'active'})  -> the cancelled mission was still returned
+```
+
+That is a competing truth: two surfaces answering differently about the same mission.
+
+**Repair.** `list()` now treats the engine as the authority and the store as a projection: it iterates
+stored records, re-reads each from the engine, filters on the **engine's current status**, honours
+`status: []`, `projectId` and `limit`, and **drops** records the engine no longer knows about instead of
+serving ghosts.
+
+**Regression test.** `src/__tests__/MissionControlProjection.test.ts` (4 tests) drives both surfaces
+over one engine and asserts the projection follows the authority: cancel, start/pause, completion
+reached outside the plane, and disappearance of unknown missions.
+**Verified to fail:** before the repair, "does not report a cancelled mission as active" failed with
+the cancelled mission still listed.
+
+**What was deliberately *not* done.** The two surfaces were not merged. They serve different layers —
+per-mission operator control (`MissionControl`) versus cross-mission coordination with durable
+aggregate queries (`MissionControlPlane`) — and merging them would either bloat the operator surface or
+lose the durable aggregate. Authority is now single (the `MissionEngine`) while the two interfaces
+remain; that is the §A.4 requirement, satisfied without a forced merge.
+
+### DEF-204 — open
+
+No work attempted yet. CP-06.

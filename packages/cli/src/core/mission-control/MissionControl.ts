@@ -15,7 +15,30 @@ export class MissionControlPlane {
   create(input:Parameters<MissionEngine['createMission']>[0]):Mission{const mission=this.engine.createMission(input);this.store.create(this.recordFromSnapshot(this.engine.snapshot(mission.id)));this.emit('mission.control.created',mission.id,{status:mission.status});return mission;}
   register(missionId:string):MissionControlRecord{const snapshot=this.engine.snapshot(missionId);const existing=this.store.get(missionId);if(existing){this.store.update(missionId,this.recordFromSnapshot(snapshot),existing.revision);return this.store.get(missionId)!;}return this.store.create(this.recordFromSnapshot(snapshot));}
   get(missionId:string):MissionControlSummary|undefined{const record=this.store.get(missionId);return record?this.summary(record,this.engine.snapshot(missionId)):undefined;}
-  list(query?:Parameters<MissionControlStore['list']>[0]):MissionControlSummary[]{return this.store.list(query).map(record=>this.summary(record,this.engine.snapshot(record.missionId)));}
+  /**
+   * EAM-P02-DEF-203: the durable store is a PROJECTION, not the authority.
+   *
+   * Previously this filtered `store.list(query)` by the query, so a record's stored
+   * status decided whether it was returned — and a mission cancelled through the
+   * operator surface kept appearing in `list({status:'active'})`. The engine is the
+   * authority, so filtering happens against the engine's current status and records
+   * the engine no longer knows about are dropped rather than served as ghosts.
+   */
+  list(query?:Parameters<MissionControlStore['list']>[0]):MissionControlSummary[]{
+    const out:MissionControlSummary[]=[];
+    for(const stored of this.store.list()){
+      let snapshot:MissionSnapshot;
+      try{snapshot=this.engine.snapshot(stored.missionId);}catch{continue;}
+      const summary=this.summary(stored,snapshot);
+      if(query?.status!==undefined){
+        const wanted=Array.isArray(query.status)?query.status:[query.status];
+        if(!wanted.includes(summary.status))continue;
+      }
+      if(query?.projectId!==undefined&&summary.projectId!==query.projectId)continue;
+      out.push(summary);
+    }
+    return query?.limit!==undefined?out.slice(0,query.limit):out;
+  }
   readyTasks(missionId:string):TaskNode[]{this.assertRegistered(missionId);return this.engine.readyTasks(missionId).map(task=>({...task,dependencies:[...task.dependencies],requiredCapabilities:[...task.requiredCapabilities] }));}
   snapshot(missionId:string):MissionSnapshot{return this.engine.snapshot(missionId);}
   start(missionId:string){return this.transition(missionId,'active',()=>this.engine.start(missionId));}
