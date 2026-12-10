@@ -37,7 +37,7 @@ export const EvidenceSchema = z.object({
   reference: z.string().min(1),
   passed: z.boolean(),
   createdAt: z.string().datetime(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type MissionEvidence = z.infer<typeof EvidenceSchema>;
 
@@ -53,7 +53,7 @@ export const CheckpointSchema = z.object({
   previousOwner: z.string().optional(),
   failure: z.string().optional(),
   createdAt: z.string().datetime(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type TaskCheckpoint = z.infer<typeof CheckpointSchema>;
 
@@ -68,8 +68,8 @@ export const TaskNodeSchema = z.object({
   dependencies: z.array(z.string()).default([]),
   requiredCapabilities: z.array(z.string()).default([]),
   acceptanceCriteria: z.array(z.string()).default([]),
-  inputs: z.record(z.unknown()).default({}),
-  outputs: z.record(z.unknown()).default({}),
+  inputs: z.record(z.string(), z.unknown()).default({}),
+  outputs: z.record(z.string(), z.unknown()).default({}),
   artifacts: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
   owner: z.string().optional(),
@@ -126,7 +126,7 @@ export const MissionSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   completedAt: z.string().datetime().optional(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type Mission = z.infer<typeof MissionSchema>;
 

@@ -78,10 +78,10 @@
     "execa": "^9.5.0",
     "nanoid": "^5.1.0",
     "ora": "^8.2.0",
-    "simple-git": "^3.27.0",
-    "ws": "^8.21.0",
+    "simple-git": "^4.3.0",
+    "ws": "^8.23.2",
     "yaml": "^2.7.0",
-    "zod": "^3.24.0",
+    "zod": "^4.6.7",
     "node-pty": "1.1.0"
   },
   "optionalDependencies": {

@@ -18,7 +18,7 @@ export const AgentSchema = z.object({
     commandExecute: z.boolean().default(false),
     networkRead: z.boolean().default(false),
     networkWrite: z.boolean().default(false),
-  }).default({}),
+  }).prefault({}),
   timeoutSeconds: z.number().int().min(1).default(300),
   maxRetries: z.number().int().min(0).default(3),
 });

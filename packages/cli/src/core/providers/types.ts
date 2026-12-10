@@ -3,13 +3,13 @@ import { z } from "zod";
 export const ToolCallSchema = z.object({
   id: z.string(),
   name: z.string(),
-  arguments: z.record(z.unknown()),
+  arguments: z.record(z.string(), z.unknown()),
 });
 
 export const ToolDefinitionSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
-  inputSchema: z.record(z.unknown()),
+  inputSchema: z.record(z.string(), z.unknown()),
 });
 
 export type ToolCall = z.infer<typeof ToolCallSchema>;

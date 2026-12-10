@@ -137,7 +137,7 @@ export const ExecutionCheckpointSchema = z.object({
   artifacts: z.array(ArtifactReferenceSchema).default([]),
   workspaceSnapshot: z.string().optional(),
   resumeContext: z.string().optional(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type ExecutionCheckpoint = z.infer<typeof ExecutionCheckpointSchema>;
 
@@ -163,8 +163,8 @@ export const ExecutionRequestSchema = z.object({
     writeSet: z.array(ResourceRefSchema),
   }),
   timeoutMs: z.number().int().positive(),
-  environment: z.record(z.string()).default({}),
-  policy: z.record(z.unknown()).default({}),
+  environment: z.record(z.string(), z.string()).default({}),
+  policy: z.record(z.string(), z.unknown()).default({}),
 });
 export type HarnessExecutionRequest = z.infer<typeof ExecutionRequestSchema>;
 

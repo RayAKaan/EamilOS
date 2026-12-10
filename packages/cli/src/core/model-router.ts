@@ -12,8 +12,11 @@ export class ModelRouter {
   selectModel(taskType: string, preferredTier?: string): { provider: string; model: string } {
     const config = getConfig();
 
-    const tier = config.routing.task_routing[taskType] ?? 
-      preferredTier ?? 
+    // zod 4 infers task_routing as a closed Record<'cheap'|'strong', ...>; an arbitrary
+    // taskType string is not an index of it. Narrow rather than widen the schema.
+    const routing = config.routing.task_routing as Record<string, unknown>;
+    const tier = (routing[taskType] as typeof config.routing.default_tier | undefined) ??
+      (preferredTier as typeof config.routing.default_tier | undefined) ??
       config.routing.default_tier;
 
     const provider = config.routing.fallback_order[0];

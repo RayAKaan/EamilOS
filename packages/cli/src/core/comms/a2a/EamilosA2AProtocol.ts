@@ -18,7 +18,7 @@ export const CapabilityAdvertisementSchema = z.object({
   capabilities: z.array(z.string().min(1)),
   maxConcurrency: z.number().int().positive(),
   activeExecutions: z.number().int().nonnegative(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
   advertisedAt: z.string().datetime(),
 }).strict();
 export type CapabilityAdvertisement = z.infer<typeof CapabilityAdvertisementSchema>;
@@ -37,7 +37,7 @@ export const AgentCardSchema = z.object({
   streaming: z.boolean(),
   checkpointResume: z.boolean(),
   authentication: z.array(z.string()).default([]),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
   advertisedAt: z.string().datetime(),
 }).strict();
 export type AgentCard = z.infer<typeof AgentCardSchema>;
@@ -55,12 +55,12 @@ export const TaskRequestSchema = z.object({
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
   capabilities: z.array(z.string().min(1)),
   resources: ResourceSetSchema,
-  constraints: z.record(z.unknown()).default({}),
+  constraints: z.record(z.string(), z.unknown()).default({}),
   deadline: z.string().datetime().optional(),
   timeoutMs: z.number().int().positive(),
-  checkpoint: z.record(z.unknown()).optional(),
+  checkpoint: z.record(z.string(), z.unknown()).optional(),
   acceptanceCriteria: z.array(z.string().min(1)).default([]),
-  input: z.record(z.unknown()).default({}),
+  input: z.record(z.string(), z.unknown()).default({}),
 }).strict();
 export type TaskRequest = z.infer<typeof TaskRequestSchema>;
 
@@ -98,7 +98,7 @@ export const TaskProgressSchema = CorrelatedSchema.extend({
   workerId: z.string().min(1),
   progress: z.number().min(0).max(1).optional(),
   message: z.string().optional(),
-  checkpoint: z.record(z.unknown()).optional(),
+  checkpoint: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 export type TaskProgress = z.infer<typeof TaskProgressSchema>;
 
@@ -107,7 +107,7 @@ export const TaskCompletedSchema = CorrelatedSchema.extend({
   workerId: z.string().min(1),
   evidenceIds: z.array(z.string()).default([]),
   artifactIds: z.array(z.string()).default([]),
-  output: z.record(z.unknown()).default({}),
+  output: z.record(z.string(), z.unknown()).default({}),
 }).strict();
 export type TaskCompleted = z.infer<typeof TaskCompletedSchema>;
 
@@ -116,7 +116,7 @@ export const TaskFailedSchema = CorrelatedSchema.extend({
   workerId: z.string().min(1),
   error: z.string().min(1),
   retryable: z.boolean(),
-  checkpoint: z.record(z.unknown()).optional(),
+  checkpoint: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 export type TaskFailed = z.infer<typeof TaskFailedSchema>;
 
