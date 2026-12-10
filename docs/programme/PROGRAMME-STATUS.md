@@ -1,7 +1,7 @@
 # PROGRAMME STATUS
 
 **Live status document — the first thing a new agent reads after `AGENTS.md`.**
-**Last updated:** 2026-12-10 (Phase 00 closure)
+**Last updated:** 2026-12-10 (Phase 04 closure)
 
 ---
 
@@ -9,9 +9,14 @@
 
 | Field | Value |
 |---|---|
-| **Current phase** | **01 — System recovery, functional foundation, verified execution** |
+| **Current phase** | **04 — Free-tier intelligence, resource management and intelligent harness routing** (candidate prepared; acceptance not granted) |
 | Phase 00 status | **`FOUNDER_ACCEPTED`** (2026-12-10 — see note below) |
-| Phase 01 status | **`IN_PROGRESS`** — CP-01…CP-06 complete; CP-07 deferred by founder |
+| Phase 01 status | `QUALIFIED_ACCEPTANCE` (2026-12-09) |
+| Phase 02 status | `QUALIFIED_ACCEPTANCE` (2026-12-10) |
+| Phase 03 status | `QUALIFIED_ACCEPTANCE` (2026-12-10) — **87 / 100**, CP-07 and CP-08 partial |
+| Phase 04 status | **`SUBMITTED_FOR_ACCEPTANCE`** — assessed **98 / 100**, 209 PASS / 2 FAIL / 1 DEFERRED of 212; **not self-accepted** |
+| Phase 04 branch | `engineering/phase-04-resource-intelligence` (from `b07ae70`); `main` untouched |
+| Phase 05 status | **NOT AUTHORIZED, NOT BEGUN** |
 | Phase 01 branch | `engineering/phase-01-functional-foundation` (from `0f1519a`) |
 | Phase 01 checkpoints | CP-01 ✅ · CP-02 ✅ · CP-03 ✅ · CP-04 ✅ · CP-05 ✅ · CP-06 ✅ · **CP-07 `DEFERRED`** · CP-08 → CP-12 pending |
 | Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) — `main` untouched by Phase 01 |
@@ -19,6 +24,8 @@
 | Repository state at baseline | clean working tree, no tags, no releases, 0 open PRs |
 | Repository last modified upstream | 2026-10-04 |
 | Programme progress (M1) | **0 %** (no phase founder-accepted; Phase 00 carries no weight) |
+| Accepted development allocation | **26 %** (through Phase 03); 35 % on Phase 04 acceptance |
+| Outstanding allocation | **1.17 pp** from Phase 03 (87/100), not recovered |
 | Mandatory scenarios passing (M4) | **0 / 30** |
 | Release gates satisfied (M6) | **0 / 8** |
 

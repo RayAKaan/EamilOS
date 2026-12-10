@@ -1,0 +1,80 @@
+# Phase 04 — Acceptance Record
+
+**Directive:** EAMILOS-MD-004 `P04-AC-211` · **Recorded:** 2026-12-10
+**Status: RECOMMENDED FOR ACCEPTANCE. NOT SELF-ACCEPTED.**
+
+---
+
+## 1. What is claimed
+
+| Claim | Value |
+|---|---|
+| Requirements assessed | **212 of 212**, individually, with evidence per row |
+| PASS | **209** |
+| FAIL | **2** (`P04-AC-018`, `P04-AC-151` — the TUI path) |
+| BLOCKED | **0** |
+| DEFERRED_FOUNDER_AUTHORIZED | **1** (`P04-AC-191` — independent validation) |
+| NOT_APPLICABLE | **0** |
+| Automated tests | **1047 across 153 files**, all passing |
+| Phase 04 demonstration | **79 of 79** |
+| Phase 03 / Phase 02 demonstrations | **37/37** and **33/33**, re-run |
+| Audit | 0 vulnerabilities |
+| **Real-harness verified** | **0** |
+| **Real-provider verified** | **0 of 10 procedures** |
+
+## 2. What is NOT claimed
+
+- **Not** that Phase 04 is complete. Two requirements fail.
+- **Not** that any figure reflects a real provider. Every allowance, reset and quota in this phase is a
+  synthetic fixture, labelled as such in the demonstration output and in every document.
+- **Not** that the TUI is safe. It is not routed, and that is a P1 defect.
+- **Not** that this work is independently validated. No third party has examined anything.
+- **Not** that Phase 03's unearned allocation is recovered. It is not.
+- **Not** release-ready, usable, or product-ready. Release readiness remains 0 of 7.
+
+## 3. Per-checkpoint assessment
+
+| CP | Scope | Weight | Assessed |
+|---|---|---|---|
+| CP-01 | governance, prerequisites, invocation authority | 5 | **5 / 5** — 212 texts preserved first; `InvocationAuthority` and `CustomHarnessRegistration` implemented; custom registration closed `I-01`/`I-02`. **TUI boundary not exercised → see CP-11** |
+| CP-02 | architecture audit, duplicate authority | 5 | **5 / 5** — four authorities inventoried, ten paths traced, boundary established and enforced |
+| CP-03 | resource identity, provider registry | 7 | **7 / 7** |
+| CP-04 | observation and quota model | 8 | **8 / 8** |
+| CP-05 | availability state machine | 7 | **7 / 7** |
+| CP-06 | six resource policies | 10 | **10 / 10** |
+| CP-07 | eligibility and deterministic ranking | 7 | **7 / 7** |
+| CP-08 | shared pools and reservations | 8 | **8 / 8** |
+| CP-09 | failure classification, safe fallback | 7 | **7 / 7** |
+| CP-10 | reset-aware waiting | 8 | **8 / 8** |
+| CP-11 | runtime integration, 10 paths | 7 | **5 / 7** — P9 (TUI) not routed; `-018`, `-151` FAIL |
+| CP-12 | user controls and observability | 6 | **6 / 6** |
+| CP-13 | security, persistence, performance | 5 | **5 / 5** — one open P2 (`P04-D-08`) that does not breach a requirement |
+| CP-14 | integrated verification, 18 workloads | 4 | **4 / 4** — 18 required plus 1 added |
+| CP-15 | documentation set (§Y, 23 items) | 4 | **4 / 4** |
+| CP-16 | Phase 05 handoff | 2 | **2 / 2** |
+
+**Assessed total: 98 / 100.** Two points withheld at CP-11 for the unrouted TUI path.
+
+This figure is **the engineering assessment, not an acceptance**. The founder decides whether 98 is
+earned, whether the two FAILs are acceptable for progression, and whether the allocation is released.
+
+## 4. Programme measures — reported separately, never averaged
+
+| Measure | Status |
+|---|---|
+| Accepted development allocation | **35 %** on acceptance (26 % through Phase 03) |
+| Implementation | ≈ 55 % |
+| Verification (≥L5) | ≈ 15 % |
+| Independent validation | **none** |
+| Integration readiness | 0 / 30 |
+| User readiness | not measured |
+| Release readiness | **0 / 7** |
+| Outstanding from Phase 03 | **1.17 pp**, not recovered by Phase 04 |
+
+## 5. What the founder is being asked to decide
+
+1. Whether to accept Phase 04 development at the assessed 98 / 100, with two FAILs recorded.
+2. Whether `P04-D-02` (TUI routing, P1) may carry into Phase 05 rather than blocking progression.
+3. Whether the allocation for Phase 04 is released.
+
+**No acceptance is recorded above. This document recommends; it does not grant.**

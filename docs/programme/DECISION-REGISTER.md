@@ -282,3 +282,36 @@ evidence, readiness measure, or defect status.
   and that state is reported as *incomplete on Q.6*, not as complete.
 - **Recorded in:** `docs/programme/phase-01/ACCEPTANCE-MATRIX.md` §Q.6,
   `docs/programme/PROGRAMME-STATUS.md`, and the Phase 01 final validation backlog.
+
+---
+
+## Phase 04 decisions (2026-12-10)
+
+**D-04-01 — Free Only rejects subscription-included resources.**
+A subscription is not free: it is a cost already paid, and drawing on it consumes an allowance the
+founder bought. A user wanting the subscription selects Subscription Included, and the rejection says
+so by name. *Consequence:* a founder with only a subscription and Free Only sees refusals, with an
+instruction naming the correct policy.
+
+**D-04-02 — Subscription Included permits an unobserved allowance; no other policy does.**
+Two of the three providers examined document no remaining-quota header
+(`PROVIDER-RESOURCE-EVIDENCE.md` §3.4). Requiring an observation would refuse every subscription
+resource in practice. The cost falls on the founder's own subscription, so proceeding is proportionate,
+and the assumption is recorded in the decision.
+
+**D-04-03 — `ResourceGate` is inert when no router is configured.**
+Deleting `CandidateSelector` would break eight paths; leaving it authoritative would leave two
+authorities. The gate makes the router authoritative *when present* and preserves Phase 03 exactly
+when absent. *Consequence:* the 837 inherited tests remain evidence about the product.
+
+**D-04-04 — A replenishment is not a contradiction.**
+Allowance going up is normal for a token-bucket provider. Only a DECREASE beyond tolerance is a
+contradiction. Found by fixture, fixed in `92641dc`; both directions tested.
+
+**D-04-05 — The TUI path is recorded FAIL, not deferred.**
+`P04-AC-018` and `-151` are implementation requirements with an owner. §Z.3 forbids reclassifying them
+as founder-deferred verification. *Consequence:* Phase 04 is assessed at 98, not 100.
+
+**D-04-06 — No acceptance granted by engineering.**
+The assessment (98/100) is a recommendation. The founder decides whether the two FAILs may carry into
+Phase 05.
