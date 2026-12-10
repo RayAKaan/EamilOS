@@ -20,6 +20,8 @@ interface RunOptions {
   debug?: boolean;
   forceInit?: boolean;
   mission?: boolean;
+  /** Explicit opt-in to planning; without it the objective runs as a single task. */
+  plan?: boolean;
 }
 
 function normalizeStrategy(raw?: string): ExecutionStrategy {
@@ -39,9 +41,15 @@ export async function run(
   if (options.mission) {
     const runtimeHost = eamilos ?? await (await import('../core/index.js')).initEamilOS();
     const control = runtimeHost.runtime.missionControl;
+    // EAM-P03 CP-11 §P.3: a bare objective must reach execution without an intelligence
+    // provider. `--plan` is the explicit opt-in to planning; without it the objective
+    // becomes a single deterministic task. No harness detection runs here — the task is
+    // created either way and a missing harness surfaces as an actionable resource reason.
     const mission = await control.create({
       goal,
       workingDir: process.cwd(),
+      planningIntent: options.plan ? 'explicit' : 'direct',
+      plannerAvailable: Boolean(options.plan),
       metadata: {
         legacyRunOptions: {
           strategy: options.strategy,

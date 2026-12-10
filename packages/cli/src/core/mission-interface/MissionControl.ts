@@ -14,6 +14,7 @@ import type { IntelligenceConfig } from '../intelligence/types.js';
 import { ApprovalStore } from './ApprovalStore.js';
 import { MissionPolicyStore } from './MissionPolicyStore.js';
 import { buildMissionReport, type MissionReport } from './MissionReport.js';
+import { decideDirectExecution, directTaskInput } from './DirectExecution.js';
 import {
   MissionPolicySchema,
   type ApprovalRequest,
@@ -92,6 +93,17 @@ export class MissionControl {
     constraints?: Parameters<MissionEngine['createMission']>[0]['constraints'];
     requirements?: Parameters<MissionEngine['createMission']>[0]['requirements'];
     metadata?: Record<string, unknown>;
+    /**
+     * EAM-P03 CP-11 §P.3: direct execution intent.
+     *  - 'direct'       create a single task now, no planner needed
+     *  - 'explicit'     planning was asked for; never fall back to one task
+     *  - 'unspecified'  create a direct task only when no planner is configured
+     */
+    planningIntent?: 'direct' | 'explicit' | 'unspecified';
+    /** Whether an intelligence provider/planner is available to this host. */
+    plannerAvailable?: boolean;
+    /** Whether any harness is currently eligible to run work. */
+    harnessAvailable?: boolean;
   }) {
     if (!input.goal.trim()) throw new Error('Mission goal cannot be empty.');
     const policy = this.resolvePolicy({ autonomy: input.autonomy, requireApprovalFor: input.requireApprovalFor });
@@ -106,7 +118,32 @@ export class MissionControl {
       },
     });
     await this.policies.save(mission.id, policy);
-    return mission;
+
+    // EAM-P03 CP-11 §P.3: a goal with no intelligence provider used to sit at
+    // AWAITING_PLANNING forever and execute nothing. When the caller did not ask for
+    // planning, create the single deterministic task so the Phase 02 execution and
+    // verification pipeline can actually run. This is not a planner: the decision is a
+    // pure function of intent, existing tasks and provider availability.
+    const decision = decideDirectExecution({
+      goal: input.goal,
+      existingTaskCount: this.missions.snapshot(mission.id).tasks.length,
+      planningIntent: input.planningIntent ?? 'unspecified',
+      plannerAvailable: input.plannerAvailable ?? false,
+      harnessAvailable: input.harnessAvailable ?? true,
+    });
+    if (decision.create) {
+      const task = directTaskInput(input.goal);
+      this.missions.addTask(mission.id, {
+        title: task.title,
+        description: task.description,
+        acceptanceCriteria: task.acceptanceCriteria,
+        requiredCapabilities: task.requiredCapabilities,
+        idempotencyKey: `direct:${mission.id}`,
+      });
+    }
+    return Object.assign(mission, {
+      directExecution: { created: decision.create, reason: decision.reason, message: decision.message },
+    });
   }
 
   async getPolicy(missionId: string): Promise<MissionPolicy> {
