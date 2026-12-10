@@ -44,6 +44,50 @@ export function terminalMessageToAgentResponse(
   let failureReason: string | undefined;
   let errorType: AgentErrorType | undefined;
 
+  /**
+   * EAM-P06 CP-08 (P06-D-08) — a launch that never produced a process is not a success.
+   *
+   * Found by composing the Herdr backend: when herdr-core refused a launch (argv[0] was not an
+   * executable), the runtime correctly returned `refusal`, and this mapper — which only inspected
+   * `exitCode` — reported `success: true` because no exit code existed to be non-zero.
+   *
+   * "I could not start" and "I started and succeeded" must never map to the same value. §AL lists
+   * false completion among the things that do not count, and §G-35 forbids a successful no-op.
+   */
+  const refusal = message.metadata?.refusal as string | undefined;
+  const termination = message.metadata?.termination as { kind?: string; why?: string } | undefined;
+
+  if (refusal) {
+    return {
+      agentId,
+      success: false,
+      content: '',
+      fileChanges: [],
+      rawOutput,
+      error: content || `The attempt could not be started (${refusal}).`,
+      errorType: refusal === 'backend_unavailable' ? 'not_installed' : 'crash',
+      durationMs: Date.now() - start,
+    };
+  }
+
+  // A termination the backend could not establish is not a completed run, whatever the output says.
+  if (termination && termination.kind !== 'ended') {
+    return {
+      agentId,
+      success: false,
+      content: '',
+      fileChanges: [],
+      rawOutput,
+      // State the reason *and* keep any output: the operator needs to know why it is not a
+      // completed run, not merely what the program happened to print.
+      error:
+        `Termination was not established (${termination.kind}${termination.why ? `: ${termination.why}` : ''}).` +
+        (content ? ` Output before then: ${content}` : ''),
+      errorType: 'timeout',
+      durationMs: Date.now() - start,
+    };
+  }
+
   if (exitCode !== undefined && exitCode !== 0) {
     failureReason = content || `${agentId} exited with code ${exitCode}`;
     errorType = classifyAgentError(failureReason, rawOutput ?? '');
@@ -146,7 +190,18 @@ const AGENT_KINDS: Record<string, AgentKind> = {
 };
 
 export class AgentFactory {
-  static createAdapter(agentId: string, config?: { workingDir?: string; timeoutMs?: number }): EamilOSAgent | null {
+  static createAdapter(
+    agentId: string,
+    config?: {
+      workingDir?: string;
+      timeoutMs?: number;
+      /**
+       * EAM-P06 CP-08 — threaded to the adapter so a one-shot harness run is created by the
+       * authoritative runtime (on a Herdr terminal) rather than by a private spawn.
+       */
+      executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+    },
+  ): EamilOSAgent | null {
     switch (agentId) {
       case 'opencode':
         return new OpenCodeAgentAdapter(config);
@@ -189,10 +244,16 @@ class OpenCodeAgentAdapter implements EamilOSAgent {
   capabilities: AgentCapabilities = BASE_CAPABILITIES.opencode;
   private inner: OpenCodeAgent;
 
-  constructor(config?: { workingDir?: string; timeoutMs?: number }) {
+  constructor(config?: {
+    workingDir?: string;
+    timeoutMs?: number;
+    /** EAM-P06 CP-08 — see AgentFactory.createAdapter. */
+    executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+  }) {
     this.inner = new OpenCodeAgent({
       workingDir: config?.workingDir,
       timeoutMs: config?.timeoutMs ?? 180000,
+    ...(config?.executionRuntime ? { executionRuntime: config.executionRuntime } : {}),
     });
   }
 
@@ -235,10 +296,16 @@ class ClaudeCodeAgentAdapter implements EamilOSAgent {
   capabilities: AgentCapabilities = BASE_CAPABILITIES['claude-code'];
   private inner: ClaudeCodeAgent;
 
-  constructor(config?: { workingDir?: string; timeoutMs?: number }) {
+  constructor(config?: {
+    workingDir?: string;
+    timeoutMs?: number;
+    /** EAM-P06 CP-08 — see AgentFactory.createAdapter. */
+    executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+  }) {
     this.inner = new ClaudeCodeAgent({
       workingDir: config?.workingDir,
       timeoutMs: config?.timeoutMs ?? 180000,
+    ...(config?.executionRuntime ? { executionRuntime: config.executionRuntime } : {}),
     });
   }
 
@@ -281,10 +348,16 @@ class GeminiCliAgentAdapter implements EamilOSAgent {
   capabilities: AgentCapabilities = BASE_CAPABILITIES['gemini-cli'];
   private inner: GeminiCliAgent;
 
-  constructor(config?: { workingDir?: string; timeoutMs?: number }) {
+  constructor(config?: {
+    workingDir?: string;
+    timeoutMs?: number;
+    /** EAM-P06 CP-08 — see AgentFactory.createAdapter. */
+    executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+  }) {
     this.inner = new GeminiCliAgent({
       workingDir: config?.workingDir,
       timeoutMs: config?.timeoutMs ?? 120000,
+    ...(config?.executionRuntime ? { executionRuntime: config.executionRuntime } : {}),
     });
   }
 
@@ -327,10 +400,16 @@ class AiderAgentAdapter implements EamilOSAgent {
   capabilities: AgentCapabilities = BASE_CAPABILITIES.aider;
   private inner: AiderAgent;
 
-  constructor(config?: { workingDir?: string; timeoutMs?: number }) {
+  constructor(config?: {
+    workingDir?: string;
+    timeoutMs?: number;
+    /** EAM-P06 CP-08 — see AgentFactory.createAdapter. */
+    executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+  }) {
     this.inner = new AiderAgent({
       workingDir: config?.workingDir,
       timeoutMs: config?.timeoutMs ?? 180000,
+    ...(config?.executionRuntime ? { executionRuntime: config.executionRuntime } : {}),
     });
   }
 
@@ -373,10 +452,16 @@ class CodexCliAgentAdapter implements EamilOSAgent {
   capabilities: AgentCapabilities = BASE_CAPABILITIES['codex-cli'];
   private inner: CodexCliAgent;
 
-  constructor(config?: { workingDir?: string; timeoutMs?: number }) {
+  constructor(config?: {
+    workingDir?: string;
+    timeoutMs?: number;
+    /** EAM-P06 CP-08 — see AgentFactory.createAdapter. */
+    executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+  }) {
     this.inner = new CodexCliAgent({
       workingDir: config?.workingDir,
       timeoutMs: config?.timeoutMs ?? 180000,
+    ...(config?.executionRuntime ? { executionRuntime: config.executionRuntime } : {}),
     });
   }
 
@@ -419,10 +504,16 @@ class GooseAgentAdapter implements EamilOSAgent {
   capabilities: AgentCapabilities = BASE_CAPABILITIES.goose;
   private inner: GooseAgent;
 
-  constructor(config?: { workingDir?: string; timeoutMs?: number }) {
+  constructor(config?: {
+    workingDir?: string;
+    timeoutMs?: number;
+    /** EAM-P06 CP-08 — see AgentFactory.createAdapter. */
+    executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+  }) {
     this.inner = new GooseAgent({
       workingDir: config?.workingDir,
       timeoutMs: config?.timeoutMs ?? 120000,
+    ...(config?.executionRuntime ? { executionRuntime: config.executionRuntime } : {}),
     });
   }
 
@@ -465,7 +556,12 @@ class DeepSeekHarnessAgentAdapter implements EamilOSAgent {
   capabilities: AgentCapabilities = BASE_CAPABILITIES['deepseek-harness'];
   private inner: DeepSeekHarnessAgent;
 
-  constructor(config?: { workingDir?: string; timeoutMs?: number }) {
+  constructor(config?: {
+    workingDir?: string;
+    timeoutMs?: number;
+    /** EAM-P06 CP-08 — see AgentFactory.createAdapter. */
+    executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
+  }) {
     this.inner = new DeepSeekHarnessAgent({
       workingDir: config?.workingDir,
       timeoutMs: config?.timeoutMs ?? 240000,

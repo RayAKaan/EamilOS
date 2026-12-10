@@ -143,4 +143,12 @@ export interface SessionConfig {
    * former, and a backend wired only to the latter would leave the shipped command unchanged.
    */
   terminalBackend?: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend;
+  /**
+   * EAM-P06 CP-08 — the authoritative execution runtime composed for this session.
+   *
+   * This is the single place an authorised attempt becomes a real operating-system process. It is
+   * passed down to harness adapters so that **one** launch path exists for the attempt, whichever
+   * backend produced it. Absent means the inherited spawn path, preserved deliberately.
+   */
+  executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
 }

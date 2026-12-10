@@ -62,6 +62,14 @@ export interface TerminalStartRequest {
   /** Program and arguments. Empty means the machine's own shell (hc semantics). */
   readonly argv: readonly string[];
   readonly cwd: string;
+  /**
+   * Explicit environment overrides.
+   *
+   * CP-08 finding: the core supplies the **terminal's** environment, not the caller's, so a PATH
+   * change made by a caller does not reach the program. Passing env explicitly is the only way an
+   * attempt inherits the environment the session actually composed.
+   */
+  readonly env?: Readonly<Record<string, string>>;
   /** Human label only. Never identity — CP-01 hazard 6.2 showed names collide. */
   readonly name?: string;
   readonly labels?: Readonly<Record<string, string>>;

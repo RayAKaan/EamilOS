@@ -30,6 +30,17 @@ export interface AgentConfig {
   model?: string;
   mode?: AgentMode;
   stagingEnabled?: boolean;
+  /**
+   * EAM-P06 CP-08 — the authoritative execution runtime, when one was composed for this session.
+   *
+   * When present, a one-shot harness run is created by this runtime (on a Herdr terminal) instead of
+   * a private `crossSpawn`. That makes the attempt addressable, observable, attachable and
+   * cancellable, and removes the second process-launch path CP-02 F-06-02 recorded.
+   *
+   * Absent means the inherited spawn path, preserved deliberately: headless, CI and Herdr-less
+   * environments must keep working, and the inherited suite must keep proving something true.
+   */
+  executionRuntime?: import('../../core/execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
 }
 
 export interface TerminalMessage {
@@ -235,6 +246,62 @@ export abstract class BaseAgent extends EventEmitter {
       uptime: this.startTime ? Date.now() - this.startTime : 0,
       messageCount: this.messageCount,
     };
+  }
+
+  /**
+   * Run one turn through the authoritative execution runtime, when one is composed.
+   *
+   * Returns `null` when no runtime was supplied, so the caller falls through to its inherited path.
+   * A refusal is returned as a message rather than thrown: a refused launch is an outcome the
+   * session must record, not an exception that erases the attempt record.
+   */
+  protected async runViaAuthoritativeRuntime(
+    argvFor: (prompt: string) => readonly string[],
+    prompt: string,
+  ): Promise<TerminalMessage | null> {
+    const runtime = this.config.executionRuntime;
+    if (!runtime) return null;
+
+    const id = this.generateId();
+    const result = await runtime.execute({
+      attemptId: `${this.name}:${id}`,
+      argv: argvFor(prompt),
+      cwd: this.config.workingDir ?? process.cwd(),
+      // The core supplies the terminal's environment, not ours, so the composed environment
+      // (including PATH) must be passed explicitly or the attempt runs in the wrong one.
+      env: { ...(process.env as Record<string, string>), ...(this.config.env ?? {}) },
+      label: `${this.name}-${id.slice(0, 8)}`,
+      timeoutMs: this.config.timeoutMs ?? 180_000,
+    });
+
+    if (result.refusal) {
+      return this.createMessage(
+        id,
+        `${this.name} could not start: ${result.refusal.why}`,
+        result.refusal.why,
+        [],
+        { backend: result.backend, refusal: result.refusal.kind },
+      );
+    }
+
+    if (result.output) this.emitChunk(this.name, result.output);
+
+    // A finished process with a non-zero exit is not a success, and an unknown termination is not
+    // a success either. The message states which happened rather than assuming.
+    const succeeded = result.termination.kind === 'ended' && result.termination.exitCode === 0;
+    return this.createMessage(
+      id,
+      succeeded ? result.output : `${this.name} failed: ${result.output || 'no output'}`,
+      result.output,
+      [],
+      {
+        backend: result.backend,
+        ...(result.address ? { terminalAddress: result.address } : {}),
+        duration: result.durationMs,
+        termination: result.termination,
+        exitCode: result.exitCode,
+      },
+    );
   }
 
   protected generateId(): string {

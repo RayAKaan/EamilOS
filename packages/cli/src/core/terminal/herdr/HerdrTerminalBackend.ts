@@ -126,6 +126,7 @@ export class HerdrTerminalBackend implements TerminalBackend {
       rows: request.rows ?? 40,
       labels,
     };
+    if (request.env) params.env = { ...request.env };
     if (request.name) params.name = request.name;
     if (request.keep) params.keep = true;
 

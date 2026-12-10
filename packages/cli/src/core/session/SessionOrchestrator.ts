@@ -140,6 +140,8 @@ export class SessionOrchestrator extends EventEmitter {
    * would be the "adapter exists" completion §AL explicitly rejects.
    */
   private readonly terminalBackend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
+  /** EAM-P06 CP-08 — the authoritative runtime that owns process creation. */
+  private readonly executionRuntime: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime | null;
 
   constructor(config: SessionConfig) {
     super();
@@ -159,6 +161,7 @@ export class SessionOrchestrator extends EventEmitter {
     this.resourceGate = config.resourceGate ?? null;
     this.continuity = config.continuity ?? null;
     this.terminalBackend = config.terminalBackend ?? null;
+    this.executionRuntime = config.executionRuntime ?? null;
     this.permissionService.on('permission:requested', (request) => {
       this.emit('permission.requested', {
         agentId: request.agentId,
@@ -539,7 +542,7 @@ export class SessionOrchestrator extends EventEmitter {
     // When the resource authority is in force there is no "best adapter" escape hatch: asking the
     // registry for whatever it likes would re-open the bypass through the back door.
     const agent = agentId
-      ? AgentFactory.createAdapter(agentId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs })
+      ? AgentFactory.createAdapter(agentId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs, ...(this.executionRuntime ? { executionRuntime: this.executionRuntime } : {}) })
       : this.resourceGate !== null && this.resourceGate.active
         ? null
         : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
@@ -573,7 +576,7 @@ export class SessionOrchestrator extends EventEmitter {
     const primaryId = routing.selectedAgents[0] || this.config.preferredAgent;
     const routed = this.resourceGate !== null && this.resourceGate.active;
     const preferred = primaryId
-      ? AgentFactory.createAdapter(primaryId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs })
+      ? AgentFactory.createAdapter(primaryId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs, ...(this.executionRuntime ? { executionRuntime: this.executionRuntime } : {}) })
       : routed
         ? null
         : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
@@ -610,6 +613,7 @@ export class SessionOrchestrator extends EventEmitter {
       const agentId = candidateIds[i];
       const adapter = AgentFactory.createAdapter(agentId, {
         workingDir: this.config.workingDir,
+        ...(this.executionRuntime ? { executionRuntime: this.executionRuntime } : {}),
         timeoutMs: this.config.timeoutMs,
       });
       if (!adapter) continue;

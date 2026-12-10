@@ -3,6 +3,7 @@ import { header, success, info, kv, divider, error as printError } from '../ui.j
 import { createSessionOrchestrator } from '../core/session/SessionOrchestrator.js';
 import { discoverHerdr } from '../core/terminal/herdr/HerdrDiscovery.js';
 import { HerdrTerminalBackend } from '../core/terminal/herdr/HerdrTerminalBackend.js';
+import { AuthoritativeExecutionRuntime } from '../core/execution/authoritative/AuthoritativeExecutionRuntime.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
@@ -138,6 +139,7 @@ export async function run(
   if (!herdr.available) {
     info(`Herdr terminals unavailable: ${herdr.reason}`);
   }
+  const herdrBackend = herdr.available ? new HerdrTerminalBackend({ discovery: herdr }) : null;
 
   const session = createSessionOrchestrator({
     goal,
@@ -153,7 +155,14 @@ export async function run(
     // EAM-P06 CP-06 — supply the Herdr backend when a core is reachable. Discovery is honest about
     // absence (§G-35): a missing core prints why and the session keeps the inherited spawn path
     // instead of pretending a terminal exists.
-    ...(herdr.available ? { terminalBackend: new HerdrTerminalBackend({ discovery: herdr }) } : {}),
+    // CP-08: the runtime is the ONE place an attempt becomes a process. Composing it here is what
+    // makes `eamilos run` actually use Herdr rather than merely know about it.
+    ...(herdrBackend !== null
+      ? {
+          terminalBackend: herdrBackend,
+          executionRuntime: new AuthoritativeExecutionRuntime(herdrBackend),
+        }
+      : {}),
   });
 
   if (options.debug) {

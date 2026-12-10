@@ -60,6 +60,16 @@ export class ClaudeCodeAgent extends BaseAgent {
   }
 
   async send(message: string): Promise<TerminalMessage> {
+    // EAM-P06 CP-08 — when an authoritative execution runtime is composed, the attempt is created
+    // by it (on a Herdr terminal) and this class no longer owns a private launch path.
+    const viaRuntime = await this.runViaAuthoritativeRuntime(
+      // argv[0] is the executable: the inherited path called crossSpawn(this.command, [...]), so the
+      // runtime must be given the same full argv. Omitting it launched `--yes` as the program.
+      (prompt) => [this.command, '--yes', '@anthropic-ai/claude-code', '--print', prompt],
+      message,
+    );
+    if (viaRuntime) return viaRuntime;
+
     const id = this.generateId();
     const startTime = Date.now();
     return await this.sendOneShot(message, id, startTime);
