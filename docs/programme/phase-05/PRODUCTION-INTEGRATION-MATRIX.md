@@ -21,12 +21,12 @@ resource authority was wired into three entry points; the same standard applies 
 | **Engineering state** | — | — | **NOT_WIRED** | 27 tests; assembler exists, no runtime caller yet |
 | **Engineering memory** | — | — | **NOT_WIRED** | 23 tests on real SQLite files |
 | **Checkpoints** | — | — | **NOT_WIRED** | 18 tests on real files |
-| **Context builder** | — | — | **N/A** | CP-07/CP-08 |
-| **Context compaction** | — | — | **N/A** | CP-08 |
+| **Context builder** | — | — | **NOT_WIRED** | 22 tests; reconstruction + budget complete, no production caller yet |
+| **Context compaction** | — | — | **NOT_WIRED** | same module: dedupe, supersession, bounding, summarisation under policy |
 | **Handoff coordinator** | — | — | **N/A** | CP-11 |
 | **Native resume** | — | — | **N/A** | CP-09 |
 | **Recovery** | — | — | **N/A** | CP-11/CP-12 |
-| **Workspace continuity** | — | — | **N/A** | CP-06 |
+| **Workspace continuity** | — | — | **NOT_WIRED** | 15 tests against real git repositories |
 | **Verification authority** | `SessionOrchestrator` validation stage | `ChangeValidationPipeline` | **INTEGRATED** (inherited) | Phase 02/03 gates |
 | **CLI continuity surface** | — | — | **N/A** | CP-14 |
 | **TUI continuity surface** | — | — | **N/A** | CP-14 |

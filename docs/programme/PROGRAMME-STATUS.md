@@ -20,7 +20,7 @@
 | Phase 05 branch | `engineering/phase-05-cross-harness-continuity` (from the Phase 04 final candidate) |
 | **Inherited P1 defect** | **P04-D-02 — REPAIRED and CLOSED in CP-01** (FD-005 item 4). Diagnosis: the bypass was product-wide, not TUI-only. `P04-AC-018`/`-151` reconciled to PASS on evidence; **0.18 pp released**. |
 | **Open P2 — mandatory** | **P05-D-01** — production observation/readiness not wired (FD-005). Fail-closed preserved; **must not** be deferred as real-provider verification. Owner: CP-02. |
-| Phase 05 progress | **CP-01 7/7 · CP-02 5/5 · CP-03 7/7 · CP-04 7/7 · CP-05 8/8** — **34 of 100**. CP-06 next. |
+| Phase 05 progress | **CP-01 … CP-08 complete** — **55 of 100**. CP-09 next. |
 | Phase 01 branch | `engineering/phase-01-functional-foundation` (from `0f1519a`) |
 | Phase 01 checkpoints | CP-01 ✅ · CP-02 ✅ · CP-03 ✅ · CP-04 ✅ · CP-05 ✅ · CP-06 ✅ · **CP-07 `DEFERRED`** · CP-08 → CP-12 pending |
 | Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) — `main` untouched by Phase 01 |
