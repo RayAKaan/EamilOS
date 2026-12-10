@@ -153,7 +153,28 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
   }
 
   async cancel(executionId: string): Promise<void> {
-    if (!this.runtime) return;
+    await this.cancelObserved(executionId);
+  }
+
+  /**
+   * Cancel and report what was observed (EAM-P02-DEF-204).
+   *
+   * `cancel()` is retained for the existing `HarnessAdapter` contract, but callers
+   * that need to know whether the process actually died must use this. A void return
+   * cannot distinguish "stopped" from "asked to stop".
+   */
+  async cancelObserved(executionId: string): Promise<{
+    terminated: boolean;
+    alreadyExited: boolean;
+    escalatedTo: string;
+    uncertainty?: string;
+  }> {
+    if (!this.runtime) {
+      return {
+        terminated: false, alreadyExited: false, escalatedTo: 'none',
+        uncertainty: 'Adapter has no runtime; no execution was started by it.',
+      };
+    }
 
     // EAM-P02-DEF-201: cancellation must target the requested execution and
     // nothing else. The previous implementation matched
@@ -163,21 +184,35 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     const sessions = this.runtime.getSessions();
     const targeted = sessions.find((item) => item.id === executionId);
     if (targeted) {
-      await this.runtime.stop(targeted.id);
-      return;
+      const result = await this.runtime.stop(targeted.id);
+      return {
+        terminated: result.terminated,
+        alreadyExited: result.alreadyExited,
+        escalatedTo: String(result.escalatedTo),
+        uncertainty: result.uncertainty,
+      };
     }
 
     const record = this.store.get(executionId);
     if (record?.sessionId) {
       const viaRecord = sessions.find((item) => item.id === record.sessionId);
       if (viaRecord) {
-        await this.runtime.stop(viaRecord.id);
-        return;
+        const result = await this.runtime.stop(viaRecord.id);
+        return {
+          terminated: result.terminated,
+          alreadyExited: result.alreadyExited,
+          escalatedTo: String(result.escalatedTo),
+          uncertainty: result.uncertainty,
+        };
       }
     }
 
     // Nothing to stop for this execution. Report that honestly by doing nothing:
     // stopping an unrelated session would be a wrong kill, not a best effort.
+    return {
+      terminated: false, alreadyExited: false, escalatedTo: 'none',
+      uncertainty: `No session or record matches execution '${executionId}'; nothing was stopped.`,
+    };
   }
 
   async checkpoint(executionId: string): Promise<ExecutionCheckpoint> {

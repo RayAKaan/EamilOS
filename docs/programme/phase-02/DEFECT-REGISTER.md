@@ -17,7 +17,7 @@ correctness · **P2** significant reliability/maintainability · **P3** improvem
 | EAM-P02-DEF-201 | **P0** | `UniversalHarnessAdapter.cancel()` terminates unrelated running executions | **REPAIRED — regression test fails without the fix** |
 | EAM-P02-DEF-202 | **P0** | Mission execution runs 10 iterations with `executions: 0` — no harness is ever invoked | **REPAIRED (execution path) — completion/verification still open** |
 | EAM-P02-DEF-203 | P1 | `MissionControlPlane` projection can diverge from the engine, serving a cancelled mission as active | **REPAIRED — regression test fails without the fix** |
-| EAM-P02-DEF-204 | P1 | `cancel()` reports success while the process may still be alive | **OPEN — confirmed by reading** |
+| EAM-P02-DEF-204 | P1 | `stopSession()`/`cancel()` return no observed termination outcome | **REPAIRED — regression test fails without the fix** |
 | EAM-P02-DEF-205 | P2 | `run --mission` failure surfaces no error detail | **PARTIALLY REPAIRED — exit status truthful; bare-error path open** |
 
 Both P0s were **found by running the product**, not by reading it. Neither was known before Phase 02,
@@ -310,6 +310,45 @@ aggregate queries (`MissionControlPlane`) — and merging them would either bloa
 lose the durable aggregate. Authority is now single (the `MissionEngine`) while the two interfaces
 remain; that is the §A.4 requirement, satisfied without a forced merge.
 
-### DEF-204 — open
+### DEF-204 — repaired
 
-No work attempted yet. CP-06.
+**Defect.** `TerminalSessionManager.stopSession()` returned `void` and
+`UniversalHarnessAdapter.cancel()` returned `void`. Both performed the right *actions* — escalating
+SIGINT → SIGTERM → SIGKILL across the process group — but neither **observed** the result. A caller
+therefore could not distinguish:
+
+- the process is confirmed gone
+- the process was asked to stop and may still be alive
+- the id was unknown and nothing was attempted
+
+Reporting an execution CANCELLED on that evidence is cosmetic cancellation.
+
+**Repair.**
+- `StopResult` now carries `terminated`, `alreadyExited`, `escalatedTo` and an explicit `uncertainty`.
+- `stopSession()` verifies liveness with `process.kill(pid, 0)` after the escalation ladder and
+  reports `terminated: false` with an explanation if the process survived SIGKILL.
+- `AgentRuntime.stop()` only marks a session `stopped` when termination is confirmed; otherwise the
+  session records `failed`, so state cannot claim a dead process.
+- `UniversalHarnessAdapter.cancelObserved()` returns the same observation. `cancel()` keeps its `void`
+  signature for the existing `HarnessAdapter` contract and delegates to it.
+- `stopAll()` returns one observed result per session.
+
+**A bug introduced and caught during this repair.** The first version treated "no process handle
+found" as `alreadyExited: true, terminated: true`. A probe showed an unknown session id reporting
+success. That is the same false success the defect is about, moved one level up. Corrected: an unknown
+id is `terminated: false` with `uncertainty`; a known-but-handleless session that was never observed to
+exit is explicitly **unknown**, not dead.
+
+**Regression test.** `src/__tests__/ProcessTermination.test.ts` (7 tests), every liveness assertion made
+at OS level with `process.kill(pid, 0)`:
+- normal termination confirms the process is gone;
+- a child that traps and ignores SIGINT/SIGTERM is escalated to **SIGKILL** and dies (real escalation,
+  ~3s);
+- a grandchild is terminated too, not just the leader;
+- a naturally-exited process reports `alreadyExited` and `escalatedTo: 'none'`;
+- repeated cancellation is safe and idempotent;
+- an unknown session id signals nothing and reports uncertainty while a bystander stays alive;
+- `stopAll` terminates every session with one observed result each.
+
+**Not claimed.** `/bin/sh` fixtures verify process supervision only. No AI harness was cancelled
+because none could be authenticated in this environment (founder-deferred, §B.2).

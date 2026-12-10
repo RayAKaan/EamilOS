@@ -17,6 +17,25 @@ export interface TerminalSession {
   pid?: number;
 }
 
+/**
+ * EAM-P02-DEF-204 — the observed outcome of a stop request.
+ *
+ * `stopSession()` used to return void, so a caller could not distinguish "the
+ * process is gone" from "the process is still alive and we asked it to stop".
+ * A cancellation that cannot tell those apart is cosmetic.
+ */
+export interface StopResult {
+  sessionId: string;
+  /** True only when the managed process and its group are observed to be gone. */
+  terminated: boolean;
+  /** Signal that produced the exit, when known. */
+  escalatedTo: NodeJS.Signals | 'none';
+  /** True when the process was already not running when the stop was requested. */
+  alreadyExited: boolean;
+  /** Set when termination could not be confirmed; states what is unknown. */
+  uncertainty?: string;
+}
+
 export interface TerminalEventMap {
   'session:started': { sessionId: string; agentId: string };
   'session:output': { sessionId: string; agentId: string; data: string };
@@ -97,26 +116,79 @@ export class TerminalSessionManager extends EventEmitter {
    * Safe shutdown is a Phase 01 requirement: a stop that leaks processes is
    * not a shutdown.
    */
-  async stopSession(id: string): Promise<void> {
+  async stopSession(id: string): Promise<StopResult> {
     const proc = this.processes.get(id);
-    if (!proc) return;
+    if (!proc) {
+      const session = this.sessions.get(id);
+
+      // Unknown session: nothing was ever managed here, so nothing is confirmed
+      // terminated. Reporting `terminated: true` here would be the same false success
+      // this defect is about.
+      if (!session) {
+        return {
+          sessionId: id,
+          terminated: false,
+          escalatedTo: 'none',
+          alreadyExited: false,
+          uncertainty: 'No session with this id is known; no process was confirmed terminated.',
+        };
+      }
+
+      // Known session with no live handle. It is only "already exited" if we ever
+      // observed an exit. A session that is still marked running but has lost its
+      // handle is UNKNOWN, not dead — the classic "can't tell" case, which must be
+      // represented explicitly rather than guessed.
+      if (session.status === 'exited' || session.status === 'failed') {
+        return { sessionId: id, terminated: true, escalatedTo: 'none', alreadyExited: true };
+      }
+
+      return {
+        sessionId: id,
+        terminated: false,
+        escalatedTo: 'none',
+        alreadyExited: false,
+        uncertainty: `Session '${id}' is recorded as '${session.status}' but no process handle is available; liveness cannot be determined.`,
+      };
+    }
 
     const session = this.sessions.get(id);
+    const pid = proc.pid;
     const exited = this.waitForExit(proc);
 
     // 1. Ask politely — Ctrl-C on stdin, then SIGINT to the group.
     try { proc.stdin?.write('\x03'); } catch { /* already closed */ }
     this.signalTree(proc, 'SIGINT');
-    if (await this.raceWithTimeout(exited, 1500)) return this.finaliseStop(id, session, proc);
+    if (await this.raceWithTimeout(exited, 1500)) {
+      return this.finaliseStop(id, session, proc, 'SIGINT', pid);
+    }
 
     // 2. Escalate to SIGTERM.
     this.signalTree(proc, 'SIGTERM');
-    if (await this.raceWithTimeout(exited, 1500)) return this.finaliseStop(id, session, proc);
+    if (await this.raceWithTimeout(exited, 1500)) {
+      return this.finaliseStop(id, session, proc, 'SIGTERM', pid);
+    }
 
     // 3. Last resort.
     this.signalTree(proc, 'SIGKILL');
     await this.raceWithTimeout(exited, 1000);
-    this.finaliseStop(id, session, proc);
+    return this.finaliseStop(id, session, proc, 'SIGKILL', pid);
+  }
+
+  /**
+   * True when a pid belongs to a live process.
+   *
+   * Signal 0 performs the permission and existence checks without delivering a
+   * signal, so it answers "does this process still exist" without side effects.
+   * EPERM means the process exists but belongs to someone else — still alive.
+   */
+  private isAlive(pid: number | undefined): boolean {
+    if (!pid) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'EPERM';
+    }
   }
 
   /** Resolve when the process exits; never rejects. */
@@ -155,7 +227,13 @@ export class TerminalSessionManager extends EventEmitter {
     try { proc.kill(signal); } catch { /* already gone */ }
   }
 
-  private finaliseStop(id: string, session: TerminalSession | undefined, proc: ChildProcess): void {
+  private finaliseStop(
+    id: string,
+    session: TerminalSession | undefined,
+    proc: ChildProcess,
+    escalatedTo: NodeJS.Signals,
+    pid: number | undefined,
+  ): StopResult {
     // A leader that exits on the first signal can still leave group members
     // alive (a harness that daemonises a helper, a backgrounded pipeline). The
     // group id remains valid while any member lives, so sweep it once more and
@@ -178,10 +256,38 @@ export class TerminalSessionManager extends EventEmitter {
       session.status = 'exited';
       this.emit('session:exited', { sessionId: id, agentId: session.agentId, exitCode: session.exitCode ?? -1 });
     }
+
+    // DEF-204: report what was OBSERVED, not what was requested. A process that
+    // survived SIGKILL (uninterruptible sleep, or a pid we no longer own) must not
+    // be reported as terminated.
+    const stillAlive = this.isAlive(pid);
+    if (stillAlive) {
+      return {
+        sessionId: id,
+        terminated: false,
+        escalatedTo,
+        alreadyExited: false,
+        uncertainty: `Process ${pid} is still alive after ${escalatedTo}; termination could not be confirmed.`,
+      };
+    }
+    return { sessionId: id, terminated: true, escalatedTo, alreadyExited: false };
   }
 
-  async stopAll(): Promise<void> {
-    await Promise.allSettled(Array.from(this.processes.keys()).map((id) => this.stopSession(id)));
+  async stopAll(): Promise<StopResult[]> {
+    const results = await Promise.allSettled(
+      Array.from(this.processes.keys()).map((id) => this.stopSession(id)),
+    );
+    return results.map((result, index) =>
+      result.status === 'fulfilled'
+        ? result.value
+        : {
+            sessionId: Array.from(this.processes.keys())[index] ?? 'unknown',
+            terminated: false,
+            escalatedTo: 'none' as const,
+            alreadyExited: false,
+            uncertainty: `Stop failed: ${String(result.reason)}`,
+          },
+    );
   }
 }
 
