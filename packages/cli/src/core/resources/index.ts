@@ -13,3 +13,4 @@ export * from './Reservations.js';
 export * from './Fallback.js';
 export * from './Waiting.js';
 export * from './ResourceRouter.js';
+export * from './ResourceStore.js';
