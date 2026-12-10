@@ -18,8 +18,9 @@
 | Phase 04 branch | `engineering/phase-04-resource-intelligence` (from `b07ae70`); `main` untouched |
 | Phase 05 status | **`AUTHORIZED`** by MD-005 and Founder Decision 004 |
 | Phase 05 branch | `engineering/phase-05-cross-harness-continuity` (from the Phase 04 final candidate) |
-| **Inherited P1 defect** | **P04-D-02 — REPAIRED in CP-01** (2026-12-10). Diagnosis: the bypass was product-wide, not TUI-only. Evidence: `phase-05/CP-01-BASELINE-AND-INHERITED-CORRECTION.md`. |
-| Phase 05 progress | **CP-01 complete** — 6.0 of 7 weighted points self-assessed; `P05-AC-013`/`-014` PARTIAL pending founder recertification. CP-02 not begun. |
+| **Inherited P1 defect** | **P04-D-02 — REPAIRED and CLOSED in CP-01** (FD-005 item 4). Diagnosis: the bypass was product-wide, not TUI-only. `P04-AC-018`/`-151` reconciled to PASS on evidence; **0.18 pp released**. |
+| **Open P2 — mandatory** | **P05-D-01** — production observation/readiness not wired (FD-005). Fail-closed preserved; **must not** be deferred as real-provider verification. Owner: CP-02. |
+| Phase 05 progress | **CP-01 complete — 7.0 of 7** (FD-005 item 6). CP-02 in progress. |
 | Phase 01 branch | `engineering/phase-01-functional-foundation` (from `0f1519a`) |
 | Phase 01 checkpoints | CP-01 ✅ · CP-02 ✅ · CP-03 ✅ · CP-04 ✅ · CP-05 ✅ · CP-06 ✅ · **CP-07 `DEFERRED`** · CP-08 → CP-12 pending |
 | Baseline commit | `8abf4da9ff8189189223042e937564fc66f7ae62` (`main`) — `main` untouched by Phase 01 |
@@ -27,8 +28,8 @@
 | Repository state at baseline | clean working tree, no tags, no releases, 0 open PRs |
 | Repository last modified upstream | 2026-10-04 |
 | Programme progress (M1) | **0 %** (no phase founder-accepted; Phase 00 carries no weight) |
-| Accepted development allocation | **26 %** (Phases 00–03) + **8.82 pp** released of Phase 04's 9 pp = **34.82 pp** |
-| Retained allocation | **0.18 pp** of Phase 04 (held against P04-D-02) + **1.17 pp** from Phase 03 (87/100) = **1.35 pp** outstanding |
+| Accepted development allocation | **26 %** (Phases 00–03) + **9.00 pp** (Phase 04, fully released: 8.82 at FD-004 + 0.18 at FD-005) = **35.00 pp** |
+| Retained allocation | **1.17 pp** from Phase 03 (87/100) only. Phase 04 holds nothing. |
 | Mandatory scenarios passing (M4) | **0 / 30** |
 | Release gates satisfied (M6) | **0 / 8** |
 

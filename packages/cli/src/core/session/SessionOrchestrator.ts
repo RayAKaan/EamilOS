@@ -212,6 +212,12 @@ export class SessionOrchestrator extends EventEmitter {
     this.sessionStore.createSession(this.config.goal, this.config.mode, this.config.strategy, this.sessionId);
 
     let finalResult: SessionResult | null = null;
+    /**
+     * EAM-P05 CP-01 — the reservation taken for this session, released in `finally` whether the run
+     * succeeds, fails, or is cancelled. V.11: a reservation is always released or expired; the TTL is
+     * a backstop for a killed process, not the normal path.
+     */
+    let reservation: import('../resources/Reservations.js').Reservation | null = null;
 
     try {
       this.throwIfAborted();
@@ -227,6 +233,7 @@ export class SessionOrchestrator extends EventEmitter {
       // already done, which is how a refusal turns into a fallthrough.
       const discovered = this.registry.getAvailableAgents(this.config.mode);
       const routed = this.routeThroughResourceAuthority(discovered);
+      reservation = routed.reservation;
       if (routed.refusal !== null) {
         await this.commitEvent('session.refused', { reason: routed.refusal });
         return this.refusedResult(routed.refusal);
@@ -292,6 +299,12 @@ export class SessionOrchestrator extends EventEmitter {
         duration: Date.now() - this.startTime,
       };
     } finally {
+      // Consumption is not known here, so the reservation is released without an actual figure
+      // rather than with a guessed one. A guess would corrupt the ledger's consumed total, which is
+      // the number a later decision depends on.
+      if (reservation !== null && this.resourceGate?.routing != null) {
+        this.resourceGate.routing.release(reservation);
+      }
       await this.invariants.verify();
       this.sessionStore.recordResult(
         finalResult?.success ?? (!errors.length),
@@ -331,9 +344,10 @@ export class SessionOrchestrator extends EventEmitter {
   private routeThroughResourceAuthority(available: unknown[]): {
     permitted: unknown[];
     refusal: string | null;
+    reservation: import('../resources/Reservations.js').Reservation | null;
   } {
     if (this.resourceGate === null || !this.resourceGate.active) {
-      return { permitted: available, refusal: null };
+      return { permitted: available, refusal: null, reservation: null };
     }
 
     const descriptors = available.map((agent) => toHarnessDescriptor(agent));
@@ -351,7 +365,7 @@ export class SessionOrchestrator extends EventEmitter {
     });
 
     if (outcome.harnessId === null) {
-      return { permitted: [], refusal: outcome.reason };
+      return { permitted: [], refusal: outcome.reason, reservation: null };
     }
 
     const chosen = available.filter((agent) => (agent as { id?: string }).id === outcome.harnessId);
@@ -361,7 +375,16 @@ export class SessionOrchestrator extends EventEmitter {
       return {
         permitted: [],
         refusal: `resource authority selected '${outcome.harnessId}', which discovery did not report as available`,
+        reservation: null,
       };
+    }
+
+    // FD-004 item 4 names the *reservation* boundary alongside policy, eligibility, ranking and
+    // dispatch. Reserving here — before the adapter exists — is what stops two concurrent sessions
+    // both being told the last unallocated unit is theirs.
+    const reservation = this.reserveFor(outcome.decision, outcome.harnessId);
+    if (reservation.ok === false) {
+      return { permitted: [], refusal: reservation.reason, reservation: null };
     }
 
     this.emit('resource.routed', {
@@ -370,7 +393,49 @@ export class SessionOrchestrator extends EventEmitter {
       preferenceOverridden: outcome.preferenceOverridden,
     } as never);
 
-    return { permitted: chosen, refusal: null };
+    return { permitted: chosen, refusal: null, reservation: reservation.reservation };
+  }
+
+  /**
+   * Reserve capacity for this session's single execution.
+   *
+   * A session runs one goal, so the reservation is one unit against the routed resource and its TTL
+   * is the session timeout. A resource with **no declared capacity** is not reservable — the ledger
+   * refuses to reserve blind (`no capacity is declared`), and refusing is correct: inventing a
+   * capacity would let the reservation layer claim to protect an allowance it never read. In that
+   * case a reservation is skipped rather than failing the session, and the skip is emitted so it is
+   * visible rather than assumed away.
+   */
+  private reserveFor(
+    decision: import('../resources/ResourceRouter.js').RoutingDecision | null,
+    harnessId: string,
+  ): { ok: boolean; reason: string; reservation: import('../resources/Reservations.js').Reservation | null } {
+    if (decision === null || this.resourceGate === null) {
+      return { ok: true, reason: 'no routing decision to reserve against', reservation: null };
+    }
+    const gateRouter = this.resourceGate.routing;
+    if (gateRouter === null) {
+      return { ok: true, reason: 'resource gate holds no router', reservation: null };
+    }
+
+    const outcome = gateRouter.reserve(decision, {
+      amount: 1,
+      holder: `session:${this.sessionId || 'unnamed'}:${harnessId}`,
+      ttlMs: this.config.timeoutMs ?? 240000,
+    });
+
+    if (outcome.ok) {
+      this.emit('resource.reserved', { reservationId: outcome.reservation.reservationId, harnessId } as never);
+      return { ok: true, reason: 'reserved', reservation: outcome.reservation };
+    }
+
+    // No declared capacity is an absence of information, not a refusal by policy.
+    if (/no capacity is declared/.test(outcome.reason)) {
+      this.emit('resource.unreserved', { harnessId, reason: outcome.reason } as never);
+      return { ok: true, reason: outcome.reason, reservation: null };
+    }
+
+    return { ok: false, reason: `resource reservation refused: ${outcome.reason}`, reservation: null };
   }
 
   private refusedResult(reason: string): SessionResult {

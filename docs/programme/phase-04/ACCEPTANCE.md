@@ -86,11 +86,24 @@ earned, whether the two FAILs are acceptable for progression, and whether the al
 
 Full record: `FOUNDER-DECISION-004.md`.
 
-## 6. Status of the two FAILs after acceptance
+## 6. Status of the two FAILs — three stages, all recorded
 
-**They remain FAIL.** Acceptance does not convert them. `P04-AC-018` and `P04-AC-151` stay `FAIL` in
-`ACCEPTANCE-MATRIX.md`; the repair in Phase 05 will add new verification evidence alongside the
-preserved historical failure (§F.10, §B.4).
+| Stage | `P04-AC-018` | `P04-AC-151` | Authority |
+|---|---|---|---|
+| Phase 04 closure | FAIL | FAIL | Engineering assessment |
+| FD-004 acceptance | FAIL (preserved) | FAIL (preserved) | Qualified acceptance at 98/100; 0.18 pp retained |
+| **FD-005 reconciliation (2026-12-10)** | **PASS on evidence** | **PASS on evidence** | Repaired in Phase 05 CP-01 `56692b8`; **0.18 pp released** |
+
+**The historical FAIL is not erased.** `ACCEPTANCE-MATRIX.md` records the failure, its cause, and the
+commit that fixed it in the same row (§F.10, §B.4).
+
+### The finding this preserves
+
+Phase 04 verified a resource router that **no production execution path constructed**. Its 79 checks,
+12 counterfactual tests and 98/100 were true of the router as a component, and the component was not
+wired to anything a user runs. That is recorded here, in the matrix, in the Phase 04 final report
+addendum, in the risk register (R-C06) and in the Phase 05 CP-01 report. FD-005 item 7 requires it be
+preserved; it is preserved in five places because it is the most important thing Phase 04 got wrong.
 
 ## 7. What qualified acceptance is not
 

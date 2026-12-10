@@ -212,14 +212,17 @@ In all three cases the fix was to the fixture. **None was fixed by weakening an 
 | **010** TUI resource-routing bypass repaired | **PASS** — §5, §6, §8 |
 | **011** TUI Free Only enforcement verified | **PASS** — demo B1–B4 |
 | **012** TUI unauthorized fallback prevented | **PASS** — demo E1–E3, counterfactual CF-2 |
-| **013** P04-AC-018 reverified | **PARTIAL** — repaired and verified here; the Phase 04 row remains FAIL by FD-004 item 1 and cannot be rewritten. Recertification is the founder's act (FD-004 item 3), not engineering's |
-| **014** P04-AC-151 reverified | **PARTIAL** — as 013 |
+| **013** P04-AC-018 reverified | **PASS** (FD-005 items 2–3) — Phase 04 row reconciled to PASS on evidence; historical FAIL preserved in the row |
+| **014** P04-AC-151 reverified | **PASS** (FD-005 items 2–3) — as 013 |
 | 015 Inherited allocation reconciliation recorded | PASS — 0.18 pp reconciled, excluded from Phase 05's 8 % (D-05-02) |
 
-**CP-01 weighted self-assessment: 6.0 of 7.** The 1.0 withheld is P05-AC-013/014: the behaviour is
-repaired and demonstrated, but the requirement as written asks for *reverification* of a Phase 04
-acceptance row that only the founder can change. Claiming PASS would be engineering granting itself
-the founder's authority.
+**CP-01 weighted self-assessment: 7.0 of 7** (FD-005 item 6, recorded 2026-12-10).
+
+The 6.0 recorded before FD-005 withheld 1.0 for `P05-AC-013`/`-014`: the behaviour was repaired and
+demonstrated, but the requirement asks for *reverification* of a Phase 04 row that only the founder
+could change, and claiming PASS would have been engineering granting itself the founder's authority.
+FD-005 supplied that authority and required the evidence to satisfy the complete original texts before
+any status changed. It did — after one further gap was found and closed; see §14.
 
 ## 12. Defects
 
@@ -228,6 +231,33 @@ the founder's authority.
 | **P04-D-02** | P1 | TUI execution bypassed the resource authority | **REPAIRED** — verified by failing tests, repair, counterfactuals, installed-package demo. Allocation release is the founder's to make |
 | **P05-D-01** | P3 | On a fresh installation every resource is refused until a probe supplies authentication; correct, but the first-run message does not explain the fix | **OPEN** — carried to CP-14 (interface) |
 | P05-D-02 | P3 | `P05-AC-013`/`-014` are worded as reverification of another phase's rows, which engineering cannot perform | **OPEN** — for founder resolution in the acceptance record |
+
+## 14. A fifth boundary, found by re-reading the decision against the code
+
+FD-004 item 4 names five boundaries: **policy, eligibility, ranking, reservation and execution**. The
+first version of CP-01 applied four. Comparing the decision text to the code — rather than to my own
+summary of the code — showed the session path never called `router.reserve()` at all.
+
+Reservation is not decoration. Without it, two sessions routed to the same resource within the same
+instant are both told the last unallocated unit is theirs, and the allowance is oversubscribed by
+exactly the number of concurrent starts. Fixed by reserving **before** the adapter is constructed, and
+released in `finally` whether the run succeeds, fails or is cancelled (V.11).
+
+Three behaviours, each tested:
+
+| Case | Behaviour | Why |
+|---|---|---|
+| Capacity declared, available | Reserve, then dispatch | The boundary FD-004 item 4 names |
+| Capacity declared, insufficient | Refuse before any adapter exists | Oversubscription prevented at the only point it can be |
+| **No capacity declared** | Run **unreserved**, emit `resource.unreserved` | "We do not know the capacity" is not "no capacity". Inventing one would let the ledger claim to protect an allowance it never read |
+
+### What this says about the review that missed it
+
+The gap survived because I checked my implementation against my own plan instead of against the
+founder's decision text. The decision listed five nouns; my plan listed four; the four agreed with each
+other and neither was checked against the fifth. `P05-AC-018` and `P05-AC-019` (inventory existing
+recovery paths) are the same failure mode waiting to happen in CP-02, and CP-02 will enumerate against
+the requirement text rather than against a plan.
 
 ## 13. What CP-01 did not do
 

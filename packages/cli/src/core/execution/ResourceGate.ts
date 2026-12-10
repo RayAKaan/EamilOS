@@ -87,6 +87,17 @@ export class ResourceGate {
     return this.router !== null;
   }
 
+  /**
+   * The router this gate decides with, for callers that need reservation (`P04-AC §W.10`).
+   *
+   * Exposed rather than duplicated: a caller that built its own router to take a reservation would
+   * be reserving against different facts than it decided on, which is the two-authorities problem
+   * this gate exists to remove.
+   */
+  get routing(): ResourceRouter | null {
+    return this.router;
+  }
+
   decide(context: ResourceGateContext): GateOutcome {
     if (this.router === null) {
       return this.classicDecide(context);

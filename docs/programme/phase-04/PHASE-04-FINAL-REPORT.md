@@ -1,7 +1,32 @@
 # Phase 04 — Final Report
 
 **Directive:** EAMILOS-MD-004 · **Branch:** `engineering/phase-04-resource-intelligence`
-**Submitted:** 2026-12-10 · **Status:** `SUBMITTED_FOR_ACCEPTANCE` — **not self-accepted**
+**Submitted:** 2026-12-10 · **Status:** `FOUNDER_QUALIFIED_ACCEPTANCE` at **98 / 100** (FD-004)
+
+---
+
+## Addendum — 2026-12-10, FD-005 reconciliation
+
+Two things changed after this report was written, and neither changes the assessment it reports.
+
+**1. The two FAILs are repaired.** `P04-AC-018` and `P04-AC-151` passed on evidence in Phase 05 CP-01
+(commit `56692b8`), and the **0.18 pp retained against them was released**. Phase 04's allocation is
+now fully released: **9.00 pp**.
+
+**2. The assessment stays 98 / 100.** The weighted score is not retroactively raised to 100. It was
+assessed at the time against the evidence available then, and two points were withheld. Releasing
+withheld allocation later is a **reconciliation**, not a re-scoring — raising the number would erase
+the interval in which the phase was genuinely incomplete.
+
+**3. The most important correction to this report.** §1 says Phase 04 "built the free-tier resource
+engine". That is true of the **engine** and was **not** true of the **product**: as established in
+CP-01, **no shipped execution path in Phase 04 constructed a resource router at all**. The 79-check
+demonstration, the 12 counterfactual tests and the integration test exercised a router that was never
+connected to a user-facing execution. The two FAILs were the symptom; this was the cause.
+
+This does not make the phase's verification dishonest — the router's properties were real and are
+still real — but it does mean that "verified through the built package" and "wired into the product"
+are different claims, and Phase 04's report made the first while implying the second.
 
 ---
 

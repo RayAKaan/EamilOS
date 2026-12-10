@@ -360,3 +360,18 @@ After D-05-04 every resource was refused for `authentication: not probed`. The r
 infrastructure granting permission by itself. *Consequence:* a fresh installation routes nothing until a
 probe supplies facts. Read as correct behaviour with a poor message (**P05-D-01**), not as a bug to be
 worked around.
+
+**FD-005 — CP-01 accepted; `-018`/`-151` reconciliation authorised (2026-12-10).**
+CP-01 engineering corrections accepted at `56692b8`. `P04-AC-018`, `P04-AC-151`, `P05-AC-013` and
+`P05-AC-014` may be marked PASS **only where evidence satisfies the complete original texts**;
+`P04-D-02` and `P05-D-02` closed where evidence establishes resolution; **0.18 pp released**; CP-01
+recorded at **7/7**. The historical finding — that Phase 04's resource router was never connected to
+production execution — is **preserved, not erased**. Full record: `phase-05/FOUNDER-DECISION-005.md`.
+
+**D-05-06 — P05-D-01 is an operational gap: severity raised P3 → P2, owner CP-02.**
+A product that cannot route anything on a fresh installation has not integrated with production; the
+message was the smaller half of the problem. The fail-closed behaviour is preserved, and nothing is
+fabricated to make routing succeed. What changes is that the wiring must actually exist: discovery must
+supply the facts the authority needs, and readiness must be derived from what was observed rather than
+defaulting to "unknown forever". *Consequence:* CP-02 is no longer only architecture recovery; it
+carries a repair.

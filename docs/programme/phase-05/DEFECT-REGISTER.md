@@ -11,8 +11,9 @@ execution where execution is feasible.
 
 | ID | Sev | Defect | Requirements | Owner | State |
 |---|---|---|---|---|---|
-| **P05-D-01** | P3 | On a fresh installation, every resource is refused until a probe has established authentication. The refusal is correct (`authentication: not probed`); the first-run message does not tell the user that supplying probe facts is the remedy. | `P05-AC-198` | CP-14 | OPEN |
-| **P05-D-02** | P3 | `P05-AC-013` and `-014` are worded as *reverification* of Phase 04 acceptance rows `-018`/`-151`. Engineering cannot reverify a row in a closed acceptance matrix; the repair evidence lives in CP-01 and the rows remain FAIL until the founder acts under FD-004 item 3. | `P05-AC-013`, `-014` | Founder | OPEN — for resolution in the acceptance record |
+| **P05-D-01** | **P2** (raised from P3 by FD-005) | **Production observation and readiness is not wired.** On a fresh installation every resource is refused until a probe has established authentication — correct, but the underlying gap is that discovery does not feed the authority the facts it needs, so readiness can never be established by the product itself. **An operational implementation gap, not a messaging problem.** | `P05-AC-198`, `P05-AC-024` | **CP-02** | **OPEN — mandatory in CP-02** |
+| P05-D-02 | P3 | `P05-AC-013`/`-014` asked for reverification of Phase 04 rows, which engineering could not perform | `P05-AC-013`, `-014` | Founder | **CLOSED** — FD-005 items 2–3 authorized the reconciliation |
+| P05-D-03 | P3 | FD-004 item 4 names **five** boundaries; CP-01's first cut applied four. The session path never reserved. Two concurrent sessions could both be told the last unit was theirs. | `P04-AC-151` | CP-01 | **CLOSED** — reservation added before dispatch, released in `finally`; 3 tests |
 
 ## Carried from Phase 04
 
@@ -48,3 +49,35 @@ weaken the check:
 | 4 | Fixture claimed `free` with non-authoritative evidence | Correct refusal misread as a routing bug | Use a real evidence strength |
 | 5 | Fixture account declared no quota | No bucket to observe, so no observation findable | Declare the quota the router reads |
 | 6 | Fixture hardcoded `enabledHarnesses`, bypassing its own `authorised` flags | Check D2 tested the fixture, not the product | Derive them as the composition root does |
+
+## P05-D-01 — implementation plan (FD-005 standing instruction)
+
+**Problem.** `loadResourceAuthority` builds the router from the registry and the observation store. On a
+fresh installation the store is empty and nothing has probed authentication, so `billing`,
+`authentication` and `allowance` are all unknown and the availability gate refuses every resource. The
+fail-closed behaviour is correct and stays. What is missing is the **production wiring that would
+establish those facts**: discovery already knows which harnesses exist and reports their status; none
+of that reaches the authority.
+
+**What must not happen.** Fabricating `authenticated`, `eligible` or `ample` to make routing succeed.
+That would convert a visible gap into an invisible one, which is strictly worse than refusing.
+
+**Plan (CP-02):**
+1. Inventory what discovery actually establishes today — `AgentRegistry.detect()`, per-agent status,
+   version, error, and the harness catalogue's declared capabilities.
+2. Map each to the axis it can honestly support. Installation is already derivable. Authentication is
+   derivable **only** to the extent discovery reports it (`status: 'available'` vs `'unavailable'` with
+   an auth error is a real signal; a bare `available` is not).
+3. Add a `readiness` projection the authority consumes at construction, replacing the injected `axes`
+   callback for the facts discovery genuinely knows.
+4. Where a fact cannot be established, keep it unknown and keep the refusal — with a message that names
+   the fact and the way to supply it.
+
+**Closure criteria:**
+- A fresh installation with one discovered, authenticated harness routes to it **without any injected
+  fixture facts**.
+- A harness whose discovery status reports an authentication failure is refused, and the refusal says
+  authentication.
+- No axis is `authenticated`, `eligible` or `ample` in the absence of evidence saying so — proved by a
+  counterfactual that removes the discovery signal and requires the route to disappear.
+- Fail-closed is demonstrated, not asserted.

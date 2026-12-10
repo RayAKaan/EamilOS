@@ -24,6 +24,17 @@ FAIL rows below **remain FAIL** — acceptance did not convert them. Both were a
 Phase 05 as mandatory inherited P1 work (`P04-D-02`), with 0.18 pp of allocation retained against them.
 See `FOUNDER-DECISION-004.md`.
 
+**Founder Decision FD-005 (2026-12-10): reconciliation.** Both rows are now **PASS on evidence**, per
+FD-005 items 2–6; 0.18 pp released. **The historical FAIL is preserved in the same row** rather than
+replaced, because the discovery behind it — that Phase 04's router was never wired to production
+execution — is a finding about Phase 04's verification, not an administrative detail. Read each
+reconciled row as: *this requirement failed, for this reason, and here is the commit that fixed it.*
+
+**Phase 04 totals after reconciliation:** 212 requirements → **211 PASS · 0 FAIL · 1 DEFERRED**
+(of which 2 PASS are historical FAILs reconciled under FD-005). Phase 04 assessment remains
+**98 / 100 as accepted** — the weighted score is not retroactively raised, because the two points were
+withheld at the time and released later; see `PHASE-04-FINAL-REPORT.md` addendum.
+
 ---
 
 
@@ -53,7 +64,7 @@ See `FOUNDER-DECISION-004.md`.
 | P04-AC-015 | Authoritative routing boundary established. | **PASS** | Boundary: core/resources/ResourceRouter.route is the only decision authority (V.1) |
 | P04-AC-016 | Competing invocation sources reconciled or safely isolated. | **PASS** | Two invocation sources reconciled: InvocationAuthority makes the registry authoritative; legacy table retained as non-authoritative — CP-01 commit d90e5e0 |
 | P04-AC-017 | Safe custom harness registration implemented or genuine blocker recorded. | **PASS** | CustomHarnessRegistration implemented: namespaced id, restricted argv, billing starts unknown and cannot be self-set — commit d90e5e0 |
-| P04-AC-018 | Applicable TUI execution boundaries exercised. | **FAIL** | TUI execution path NOT routed through the resource authority and NOT exercised. Open defect P04-D-02. Implementation gap with an owner, NOT an external deferral (§Z.3). **FD-004: carried into Phase 05 as mandatory inherited P1; 0.18 pp retained; status unchanged** |
+| P04-AC-018 | Applicable TUI execution boundaries exercised. | **PASS** (reconciled 2026-12-10, FD-005) | **Historical status: FAIL.** At Phase 04 closure the TUI execution path was NOT routed through the resource authority and was NOT exercised; P04-D-02 was raised P1. The failure is preserved here rather than overwritten, because it is also the finding that Phase 04's resource router had **never been connected to production execution at all** — no shipped path constructed one. Repaired in Phase 05 CP-01 (`56692b8`) and reverified: the TUI path now routes, ranks, reserves and dispatches through the authority. Evidence: `phase-05/CP-01-BASELINE-AND-INHERITED-CORRECTION.md` §3–§8; `TuiResourceRouting.test.ts` (failed before repair, passes after); `TuiResourceRouting.counterfactual.test.ts`; `scripts/phase05-cp01-demonstration.mjs` 24/24 through `dist/` |
 | P04-AC-019 | Existing execution authority preserved. | **PASS** | Existing execution authority preserved: scheduler, supervisor, leases, coordination untouched — RoutedScheduler.integration.test.ts |
 | P04-AC-020 | Remaining catalog implementation backlog preserved. | **PASS** | 23 catalog-only entries preserved as backlog; catalog size never presented as integration count — BASELINE §3 I-03 |
 
@@ -236,7 +247,7 @@ See `FOUNDER-DECISION-004.md`.
 |---|---|---|---|
 | P04-AC-149 | Resource routing reachable through direct execution. | **PASS** | Direct execution -> scheduler -> ResourceGate |
 | P04-AC-150 | Resource routing reachable through mission execution. | **PASS** | Mission execution -> scheduler -> ResourceGate; RoutedScheduler.integration.test.ts drives the real scheduler |
-| P04-AC-151 | Applicable TUI execution uses resource authority. | **FAIL** | TUI execution does not use the resource authority. P04-D-02. Implementation gap, not a deferral. **FD-004: carried into Phase 05 as mandatory inherited P1; 0.18 pp retained; status unchanged** |
+| P04-AC-151 | Applicable TUI execution uses resource authority. | **PASS** (reconciled 2026-12-10, FD-005) | **Historical status: FAIL.** TUI execution did not use the resource authority. Repaired and reverified in CP-01; the assertion is mechanical — which adapter was constructed — not a mocked router call. A gate that permits no resource constructs **no adapter and starts no process** (`TuiResourceRouting.test.ts` D-02a/D-02d; demo G1/G2 with a real child pid). Evidence: `phase-05/CP-01-BASELINE-AND-INHERITED-CORRECTION.md` §5–§8. **0.18 pp of Phase 04 allocation released under FD-005 item 5.** |
 | P04-AC-152 | Existing graph execution boundaries preserved. | **PASS** | Graph execution boundaries preserved; no change to TaskGraph or its callers |
 | P04-AC-153 | Existing loop execution boundaries preserved. | **PASS** | Loop execution boundaries preserved; no change |
 | P04-AC-154 | Attempt provenance includes routing decision. | **PASS** | GateOutcome carries the routing decision into dispatch |

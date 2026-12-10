@@ -7,6 +7,8 @@ export type SessionEventType =
   | 'agent.output'
   | 'agent.fallback'
   | 'resource.routed'
+  | 'resource.reserved'
+  | 'resource.unreserved'
   | 'agent.completed'
   | 'agent.error'
   | 'agent.cancelled'
@@ -35,6 +37,8 @@ export interface SessionEventMap {
   'agent.fallback': { from: string; to: string; reason: string };
   /** EAM-P05 CP-01 — which harness the resource authority permitted, and why. */
   'resource.routed': { harnessId: string; reason: string; preferenceOverridden: boolean };
+  'resource.reserved': { reservationId: string; harnessId: string };
+  'resource.unreserved': { harnessId: string; reason: string };
   'agent.completed': { agentId: string; result: AgentResponse };
   'agent.error': { agentId: string; error: string; errorType?: string };
   'agent.cancelled': { agentId: string; reason?: string };
