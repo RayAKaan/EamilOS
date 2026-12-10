@@ -237,6 +237,18 @@ export class AgentFactoryHarnessAdapter implements HarnessAdapter {
   }
 }
 
+/**
+ * EAM-P04 CP-01 (I-02) — legacy construction path.
+ *
+ * This factory builds a descriptor from `CLI_AGENT_DEFINITIONS`, which since Phase 04 carries
+ * **install/probe metadata only and no argv** (`definitions.ts` header explains why). Launch
+ * argv now comes from exactly one place, the documentation-verified universal catalog, via
+ * `createLaunchContract()` / `requireAuthority()`.
+ *
+ * The `args` recorded here are therefore the install-time `baseArgs` — what the package manager
+ * needs — and must never be concatenated with a prompt. A caller that wants to launch must go
+ * through `UniversalAgentAdapter`, which resolves argv from the registry.
+ */
 export function createCliHarnessAdapter(
   harnessId: string,
   workingDir?: string,
@@ -253,6 +265,7 @@ export function createCliHarnessAdapter(
     kind: 'cli',
     provider: harnessId,
     command: definition.command,
+    // Install-time package-manager args only. NOT launch argv — see the note on this factory.
     args: definition.baseArgs,
     capabilities: capabilitiesFor(undefined, harnessId),
     supportedModes: ['communication', 'execution'],

@@ -1,9 +1,19 @@
+/**
+ * Legacy CLI install/probe metadata.
+ *
+ * NOTE (Phase 04, CP-01 / inherited I-02): this table no longer carries argv.
+ *
+ * Argv is defined in exactly one place — `UNIVERSAL_AGENT_CATALOG` → `createLaunchContract()`,
+ * verified against upstream documentation. This table previously carried its own `runArgs`,
+ * which had **drifted**: it launched `codex-cli` as `exec --prompt <prompt>` while the audited
+ * catalog correctly uses the positional form. Two argv sources meant the harness the router
+ * evaluated was not necessarily the argv that ran.
+ */
 export interface CliAgentDefinition {
   id: string;
   name: string;
   command: string;
   baseArgs: string[];
-  runArgs: (prompt: string) => string[];
   versionArgs: string[];
   installCheck: string[];
 }
@@ -14,7 +24,6 @@ export const CLI_AGENT_DEFINITIONS: CliAgentDefinition[] = [
     name: 'OpenCode AI',
     command: 'npx',
     baseArgs: ['--no-install', 'opencode-ai'],
-    runArgs: (prompt) => ['run', prompt],
     versionArgs: ['--no-install', 'opencode-ai', '--version'],
     installCheck: ['npx', '--no-install', 'opencode-ai', '--version'],
   },
@@ -23,7 +32,6 @@ export const CLI_AGENT_DEFINITIONS: CliAgentDefinition[] = [
     name: 'Claude Code',
     command: 'npx',
     baseArgs: ['--yes', '@anthropic-ai/claude-code'],
-    runArgs: (prompt) => ['--print', prompt],
     versionArgs: ['--no-install', '@anthropic-ai/claude-code', '--version'],
     installCheck: ['npx', '--no-install', '@anthropic-ai/claude-code', '--version'],
   },
@@ -32,7 +40,6 @@ export const CLI_AGENT_DEFINITIONS: CliAgentDefinition[] = [
     name: 'Gemini CLI',
     command: 'npx',
     baseArgs: ['--yes', '@google/gemini-cli'],
-    runArgs: (prompt) => ['--print', prompt],
     versionArgs: ['--no-install', '@google/gemini-cli', '--version'],
     installCheck: ['npx', '--no-install', '@google/gemini-cli', '--version'],
   },
@@ -41,7 +48,6 @@ export const CLI_AGENT_DEFINITIONS: CliAgentDefinition[] = [
     name: 'Aider',
     command: 'aider',
     baseArgs: [],
-    runArgs: (prompt) => ['--message', prompt],
     versionArgs: ['--version'],
     installCheck: ['aider', '--version'],
   },
@@ -50,7 +56,6 @@ export const CLI_AGENT_DEFINITIONS: CliAgentDefinition[] = [
     name: 'Goose',
     command: 'npx',
     baseArgs: ['--no-install', '@block/goose'],
-    runArgs: (prompt) => ['run', prompt],
     versionArgs: ['--no-install', '@block/goose', '--version'],
     installCheck: ['npx', '--no-install', '@block/goose', '--version'],
   },
@@ -59,7 +64,6 @@ export const CLI_AGENT_DEFINITIONS: CliAgentDefinition[] = [
     name: 'Codex CLI',
     command: 'codex',
     baseArgs: [],
-    runArgs: (prompt) => ['exec', '--prompt', prompt],
     versionArgs: ['--version'],
     installCheck: ['codex', '--version'],
   },

@@ -33,6 +33,14 @@ export class UniversalAgentRegistry {
   }
 
   list(): UniversalAgentDefinition[] { return [...this.definitions.values()]; }
+
+  /**
+   * Add one definition. Callers must validate first — `registerCustomHarness()` in
+   * `CustomHarnessRegistration.ts` is the only intended entry point, and it refuses to
+   * overwrite an existing id. This method deliberately does not enforce that itself, because
+   * construction with a custom definition list (§K.2) needs to seed the registry.
+   */
+  register(definition: UniversalAgentDefinition): void { this.definitions.set(definition.id, definition); }
   get(id: string): UniversalAgentDefinition | undefined { return this.definitions.get(id); }
 
   async detectOne(id: string, timeoutMs = 3000): Promise<AgentDetectionResult> {
