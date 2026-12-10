@@ -17,6 +17,7 @@ import { helloCommand } from './commands/hello.js';
 import { hiCommand } from './commands/hi.js';
 import { registerAgentsCommand } from './commands/agents.js';
 import { registerCostCommand } from './commands/cost.js';
+import { registerResourcesCommand } from './commands/resources.js';
 import { registerDecisionsCommand } from './commands/decisions.js';
 import { registerHistoryCommand } from './commands/history.js';
 import { connectCommand } from './commands/connect.js';
@@ -431,6 +432,7 @@ program.addCommand(createMultiAgentCommands());
 
   registerAgentsCommand(program);
   registerCostCommand(program);
+  registerResourcesCommand(program);
   registerDecisionsCommand(program);
   registerHistoryCommand(program);
   registerMissionCommand(program);
