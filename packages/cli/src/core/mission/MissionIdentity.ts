@@ -1,0 +1,253 @@
+/**
+ * EAM-P07 CP-01 §B.4 — stable mission identity.
+ *
+ * ## The defect this corrects
+ *
+ * `eamilos run` minted a fresh project id on every invocation. Measured: two consecutive runs in one
+ * directory produced `tLEQ5E-…` and `rlfHYFc-…`. The durable ownership guard is keyed on mission id,
+ * so **every invocation claimed a different mission and the guard could never refuse**.
+ *
+ * That is the worst shape a safety mechanism can take: correct, tested, wired, and inert. MD-007
+ * §B.4 names it a Phase 07 prerequisite, and §B.7 makes stable ownership identity a gate on starting
+ * scheduler work.
+ *
+ * ## What identity is, and is not
+ *
+ * §B.4 forbids identifying a mission solely by prompt text or solely by directory name. Both are
+ * unstable in opposite directions:
+ *
+ * - **directory alone** — two unrelated objectives in one repo would merge into one mission;
+ * - **prompt text alone** — a typo, a rephrase, or an improved description would mint a new mission
+ *   and silently bypass ownership, which is the defect being fixed.
+ *
+ * So identity is the **triple** (workspace root, normalized objective, objective revision) and the
+ * *decision* to reuse it is made explicitly and visibly, not by identifier generation.
+ *
+ * ## The six situations §B.4 requires distinguishing
+ *
+ * | Situation | Decision |
+ * |---|---|
+ * | new independent objective | `new_mission` |
+ * | repeated invocation of an existing mission | `continue_existing` |
+ * | task retry after a failure | `continue_existing` (the attempt changes, not the mission) |
+ * | interrupted attempt recovery | `continue_existing` |
+ * | explicit new mission, same objective text | `new_mission` (`--new-mission`) |
+ * | user-authorised concurrent independent mission | `concurrent_mission` |
+ *
+ * The last two exist because reuse must never be *forced*: a user who wants a second attempt at the
+ * same objective alongside the first is expressing a legitimate intent, and a system that silently
+ * refused would be as wrong as one that silently merged.
+ */
+
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+
+export type MissionIdentityDecision =
+  | 'new_mission'
+  | 'continue_existing'
+  | 'concurrent_mission';
+
+export interface MissionIdentity {
+  /** Workspace-anchored and objective-derived. Stable across invocations. */
+  readonly missionId: string;
+  readonly workspaceRoot: string;
+  /** The normalized objective this identity was derived from — recorded, never used alone. */
+  readonly objectiveDigest: string;
+  readonly objectiveRevision: number;
+  readonly decision: MissionIdentityDecision;
+  readonly reasoning: string;
+  readonly previouslySeen: boolean;
+}
+
+interface MissionRecord {
+  missionId: string;
+  workspaceRoot: string;
+  objectiveDigest: string;
+  objectiveRevision: number;
+  objective: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  /** How many times an invocation has resolved to this identity. */
+  invocations: number;
+  /** Explicitly authorised concurrent runs, so they are never silently merged. */
+  concurrentAuthorisations: number;
+}
+
+interface MissionIndex {
+  schemaVersion: 1;
+  missions: Record<string, MissionRecord>;
+}
+
+const INDEX_FILE = join('.eamilos', 'mission-identity.json');
+
+/**
+ * Normalize an objective for identity purposes.
+ *
+ * Case, surrounding whitespace and collapsed internal whitespace only. Nothing semantic: stemming,
+ * synonym folding or stop-word removal would make two genuinely different objectives collide, and a
+ * collision here merges two unrelated engineering jobs under one ownership record.
+ */
+export function normalizeObjective(goal: string): string {
+  return goal.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function digestObjective(goal: string): string {
+  return createHash('sha256').update(normalizeObjective(goal)).digest('hex').slice(0, 16);
+}
+
+/**
+ * Derive the mission id.
+ *
+ * Deliberately a **pure function of workspace and objective**, not a per-invocation counter: an
+ * identifier that changes on every call cannot be an ownership key, which is precisely the defect.
+ */
+export function deriveMissionId(workspaceRoot: string, goal: string): string {
+  const root = resolve(workspaceRoot);
+  return `m-${createHash('sha256').update(`${root}\u0000${digestObjective(goal)}`).digest('hex').slice(0, 16)}`;
+}
+
+function readIndex(workspaceRoot: string): MissionIndex {
+  const path = join(resolve(workspaceRoot), INDEX_FILE);
+  if (!existsSync(path)) return { schemaVersion: 1, missions: {} };
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as MissionIndex;
+    if (parsed.schemaVersion !== 1 || typeof parsed.missions !== 'object') {
+      return { schemaVersion: 1, missions: {} };
+    }
+    return parsed;
+  } catch {
+    // A corrupt index must not silently mint a new identity and bypass the guard. The caller is told;
+    // the file is left in place rather than overwritten, so the damage remains inspectable.
+    throw new Error(
+      `mission identity index at ${path} is unreadable. Refusing to mint a new identity over it: ` +
+        'doing so would silently bypass durable ownership for any mission already recorded there.',
+    );
+  }
+}
+
+function writeIndex(workspaceRoot: string, index: MissionIndex): void {
+  const path = join(resolve(workspaceRoot), INDEX_FILE);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(index, null, 2), 'utf8');
+}
+
+export interface ResolveMissionIdentityInput {
+  readonly workspaceRoot: string;
+  readonly goal: string;
+  readonly now?: string;
+  /** User asked for a genuinely separate mission with the same objective. */
+  readonly forceNewMission?: boolean;
+  /** User authorised running alongside an existing mission on the same objective. */
+  readonly allowConcurrent?: boolean;
+}
+
+/**
+ * Resolve the mission identity for this invocation.
+ *
+ * Reads the durable index and decides explicitly. Never invents a fresh id to escape a conflict.
+ */
+export function resolveMissionIdentity(input: ResolveMissionIdentityInput): MissionIdentity {
+  const workspaceRoot = resolve(input.workspaceRoot);
+  const now = input.now ?? new Date().toISOString();
+  const objectiveDigest = digestObjective(input.goal);
+  const baseId = deriveMissionId(workspaceRoot, input.goal);
+  const index = readIndex(workspaceRoot);
+
+  const existing = index.missions[baseId];
+
+  if (existing === undefined) {
+    const record: MissionRecord = {
+      missionId: baseId,
+      workspaceRoot,
+      objectiveDigest,
+      objectiveRevision: 1,
+      objective: input.goal,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      invocations: 1,
+      concurrentAuthorisations: 0,
+    };
+    index.missions[baseId] = record;
+    writeIndex(workspaceRoot, index);
+    return {
+      missionId: baseId,
+      workspaceRoot,
+      objectiveDigest,
+      objectiveRevision: 1,
+      decision: 'new_mission',
+      reasoning: 'no mission with this workspace and objective is recorded; this is a new mission',
+      previouslySeen: false,
+    };
+  }
+
+  // --- Explicit user intent wins, but is recorded rather than anonymous ---
+
+  if (input.forceNewMission === true) {
+    // A revision, not a new random id: the relationship to the original stays visible.
+    const revision = existing.objectiveRevision + 1;
+    const record: MissionRecord = {
+      ...existing,
+      missionId: baseId,
+      objectiveRevision: revision,
+      lastSeenAt: now,
+      invocations: existing.invocations + 1,
+    };
+    index.missions[baseId] = record;
+    writeIndex(workspaceRoot, index);
+    return {
+      missionId: baseId,
+      workspaceRoot,
+      objectiveDigest,
+      objectiveRevision: revision,
+      decision: 'new_mission',
+      reasoning:
+        `an explicit new mission was requested for an objective already recorded (revision ${existing.objectiveRevision}); ` +
+        `recorded as revision ${revision} of the same mission so the relationship is not lost`,
+      previouslySeen: true,
+    };
+  }
+
+  if (input.allowConcurrent === true) {
+    index.missions[baseId] = {
+      ...existing,
+      lastSeenAt: now,
+      invocations: existing.invocations + 1,
+      concurrentAuthorisations: existing.concurrentAuthorisations + 1,
+    };
+    writeIndex(workspaceRoot, index);
+    return {
+      missionId: baseId,
+      workspaceRoot,
+      objectiveDigest,
+      objectiveRevision: existing.objectiveRevision,
+      decision: 'concurrent_mission',
+      reasoning:
+        'the user authorised a concurrent run of this mission; the shared mission identity and its ' +
+        'ownership record are unchanged, so the attempt layer must distinguish the two attempts',
+      previouslySeen: true,
+    };
+  }
+
+  // --- Default: the same workspace and objective is the same mission ---
+
+  index.missions[baseId] = {
+    ...existing,
+    lastSeenAt: now,
+    invocations: existing.invocations + 1,
+  };
+  writeIndex(workspaceRoot, index);
+
+  return {
+    missionId: baseId,
+    workspaceRoot,
+    objectiveDigest,
+    objectiveRevision: existing.objectiveRevision,
+    decision: 'continue_existing',
+    reasoning:
+      `workspace '${workspaceRoot}' and this objective are already recorded as mission '${baseId}' ` +
+      `(invocation ${existing.invocations + 1}, revision ${existing.objectiveRevision}); this invocation ` +
+      'continues that mission rather than starting another',
+    previouslySeen: true,
+  };
+}

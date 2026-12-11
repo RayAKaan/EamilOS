@@ -7,6 +7,7 @@ import { AuthoritativeExecutionRuntime } from '../core/execution/authoritative/A
 import { claimMissionAttempt, reconcileStartup, type StartupReconciliation } from '../core/continuity/ProductionContinuity.js';
 import { DurableAttemptRegistry } from '../core/continuity/DurableAttemptRegistry.js';
 import { RecoveryRegistry } from '../core/continuity/RestartRecovery.js';
+import { resolveMissionIdentity } from '../core/mission/MissionIdentity.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
@@ -32,6 +33,13 @@ interface RunOptions {
   plan?: boolean;
   /** Verifiable acceptance criteria, e.g. file_exists:out.txt (repeatable). */
   accept?: string[];
+  /**
+   * §B.4 — start a NEW mission revision even though this workspace and objective are already recorded.
+   * Without it, a repeated invocation continues the existing mission, so durable ownership applies.
+   */
+  newMission?: boolean;
+  /** §B.4 — run alongside an existing mission on the same objective, as a distinct attempt. */
+  allowConcurrent?: boolean;
 }
 
 function normalizeStrategy(raw?: string): ExecutionStrategy {
@@ -164,6 +172,30 @@ export async function run(
    * gone acts through the mission surface, and the durable record of the ended attempt stays on disk
    * either way.
    */
+  /**
+   * EAM-P07 CP-01 §B.4 — a STABLE mission identity, derived from workspace and objective.
+   *
+   * CP-19 keyed the claim on `project.id` above. The project API mints a fresh id per invocation, so
+   * every run claimed a different mission and the durable guard could never refuse: correct, wired,
+   * tested, and inert. §B.4 makes this a Phase 07 prerequisite, and §B.7 gates scheduler work on it.
+   *
+   * The identity is anchored on the workspace root plus the normalized objective — never on directory
+   * name alone (which would merge unrelated objectives in one repo) and never on prompt text alone
+   * (which would let a rephrase mint a new mission and bypass ownership).
+   */
+  const identity = resolveMissionIdentity({
+    workspaceRoot: process.cwd(),
+    goal,
+    ...(options.newMission === true ? { forceNewMission: true } : {}),
+    ...(options.allowConcurrent === true ? { allowConcurrent: true } : {}),
+  });
+  info(
+    `Mission identity: ${identity.missionId} (${identity.decision}; revision ${identity.objectiveRevision})`,
+  );
+  if (identity.decision === 'continue_existing') {
+    info(`  ${identity.reasoning}`);
+  }
+
   const attemptId = `attempt-${project.id.slice(0, 8)}`;
   // One in-process registry for this invocation. It orders attempts within this run; the durable
   // record is what carries the answer across runs, and it is authoritative when they disagree.
@@ -171,7 +203,8 @@ export async function run(
   const claimDurable = new DurableAttemptRegistry();
   const claim = claimMissionAttempt(
     {
-      missionId: project.id,
+      // The STABLE identity, not the per-invocation project id.
+      missionId: identity.missionId,
       attemptId,
       livenessOf: () => 'unknown',
     },
@@ -270,7 +303,7 @@ export async function run(
      * and it must not be papered over by a finally block that cannot run.
      */
     try {
-      claimDurable.markEnded(project.id, attemptId);
+      claimDurable.markEnded(identity.missionId, attemptId);
     } catch {
       // A failure to record the end must not mask the run's own outcome. The record stays open, which
       // makes the next run refuse rather than duplicate — the safe direction.

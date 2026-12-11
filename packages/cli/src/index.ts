@@ -208,6 +208,8 @@ program
   .option('--debug', 'Show detailed output')
   .option('--ephemeral', 'Run without writing config to disk')
   .option('--mission', 'Run through the Phase 12 mission/control-plane runtime')
+  .option('--new-mission', 'Start a new mission revision even if this workspace and objective are already recorded')
+  .option('--allow-concurrent', 'Run alongside an existing mission on the same objective, as a distinct attempt')
   .option('--plan', 'Require planning before execution (needs an intelligence provider); without it the objective runs as a single task')
   .option('--accept <criterion>', 'Verifiable acceptance criterion, repeatable (e.g. file_exists:out.txt)', collect, [])
   .action(async (goal: string, options) => {
@@ -215,6 +217,10 @@ program
       const runOptions = {
         ...options,
         strategy: options.swarm ? 'swarm' : options.strategy || 'single-fallback',
+        // §B.4 — commander exposes these as newMission/allowConcurrent; name them explicitly so the
+        // identity decision is visible at the call site rather than relying on spread.
+        newMission: options.newMission === true,
+        allowConcurrent: options.allowConcurrent === true,
       };
       if (options.mission) {
         await run(undefined, goal, runOptions);
