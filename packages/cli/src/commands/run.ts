@@ -4,7 +4,9 @@ import { createSessionOrchestrator } from '../core/session/SessionOrchestrator.j
 import { discoverHerdr } from '../core/terminal/herdr/HerdrDiscovery.js';
 import { HerdrTerminalBackend } from '../core/terminal/herdr/HerdrTerminalBackend.js';
 import { AuthoritativeExecutionRuntime } from '../core/execution/authoritative/AuthoritativeExecutionRuntime.js';
-import { reconcileStartup, type StartupReconciliation } from '../core/continuity/ProductionContinuity.js';
+import { claimMissionAttempt, reconcileStartup, type StartupReconciliation } from '../core/continuity/ProductionContinuity.js';
+import { DurableAttemptRegistry } from '../core/continuity/DurableAttemptRegistry.js';
+import { RecoveryRegistry } from '../core/continuity/RestartRecovery.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
@@ -149,6 +151,43 @@ export async function run(
     info(`Recovery: ${reconciliation.summary}`);
   }
 
+  /**
+   * EAM-P06 CP-19 — claim this mission's attempt through BOTH ownership records, on the ordinary path.
+   *
+   * Without this the guards CP-17/18 built would be true of a function nobody called, which is the
+   * `NOT_WIRED` disease this phase exists to cure. The claim runs *before* anything executes, because
+   * its whole purpose is to prevent a process from being started.
+   *
+   * The liveness answer is honest: this CLI has no way to observe the process behind a persisted
+   * attempt it did not start, so it answers `unknown` and the claim is refused. That is the correct
+   * behaviour and not a shortcoming to paper over — an operator who has verified the old process is
+   * gone acts through the mission surface, and the durable record of the ended attempt stays on disk
+   * either way.
+   */
+  const attemptId = `attempt-${project.id.slice(0, 8)}`;
+  // One in-process registry for this invocation. It orders attempts within this run; the durable
+  // record is what carries the answer across runs, and it is authoritative when they disagree.
+  const claimMemory = new RecoveryRegistry();
+  const claimDurable = new DurableAttemptRegistry();
+  const claim = claimMissionAttempt(
+    {
+      missionId: project.id,
+      attemptId,
+      livenessOf: () => 'unknown',
+    },
+    {
+      memory: claimMemory,
+      durable: claimDurable,
+    },
+  );
+
+  if (!claim.accepted) {
+    printError(`This mission cannot start a new attempt: ${claim.detail}`);
+    info(`Refusal: ${claim.refusal ?? 'unknown'} (decided by the ${claim.decidedBy} record; held by '${claim.heldBy}')`);
+    process.exitCode = 1;
+    return;
+  }
+
   const herdr = await discoverHerdr();
   if (!herdr.available) {
     info(`Herdr terminals unavailable: ${herdr.reason}`);
@@ -217,6 +256,25 @@ export async function run(
     printError(`Execution failed: ${err instanceof Error ? err.message : String(err)}`);
     info(`Run "eamilos status ${project.id}" to see project details`);
   } finally {
+    /**
+     * EAM-P06 CP-19 (P06-D-22) — close the attempt claim on EVERY exit path.
+     *
+     * The claim was taken so this run could prevent a duplicate launch, and a claim that is never
+     * closed becomes a permanent block: the durable record keeps saying `running`, so the next
+     * `eamilos run` for the same mission is refused as `ownership_unknown` — by a record this very
+     * process wrote and then abandoned. Observed exactly that in the built binary before this fix.
+     *
+     * Closing here is not an assumption that the work succeeded; it is the statement that *this
+     * process is no longer running it*. Success and failure are both ends. A crash, a SIGKILL or a
+     * power loss leaves the record open on purpose — that is the case the durable guard exists for,
+     * and it must not be papered over by a finally block that cannot run.
+     */
+    try {
+      claimDurable.markEnded(project.id, attemptId);
+    } catch {
+      // A failure to record the end must not mask the run's own outcome. The record stays open, which
+      // makes the next run refuse rather than duplicate — the safe direction.
+    }
     await session.stop();
     eamilos.shutdown();
   }
