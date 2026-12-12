@@ -10,11 +10,11 @@
 
 | Field | Value |
 |---|---|
-| Current checkpoint | **CP-17 — Artifact admission and integration** (next) |
+| Current checkpoint | **CP-18 — Optimization and fairness** (next) |
 | Candidate commit | `b6f9d5e` |
 | Working tree | clean |
 | Completed | CP-01 … CP-15 |
-| Full suite | **204 files / 1599 tests pass, 0 failed, 0 skipped** |
+| Full suite | **205 files / 1618 tests pass, 0 failed, 0 skipped** |
 | Type-check | `tsc --noEmit` 0 errors |
 | Branch | `engineering/phase-07-parallel-distributed-execution` |
 
@@ -44,8 +44,9 @@ The duplicate CP-15 row below was also removed — CP-15 appeared once as `compl
 | CP-14 | Leases, fencing and durable ownership | **complete** (`2d48d90`, corrected `94dd379`) — 12 tests; 4-process race is the counterfactual. D-25 fixed: see §8 |
 | CP-15 | Distributed dispatch and execution | **complete** (`b6f9d5e`) — 28 tests; end-to-end run across 2 real worker processes. Same-host only: §9 |
 | CP-16 | Distributed recovery and continuity | **complete** (`bff0ac0`) — 18 tests; real killed worker + real replacement process. 227/228/238 are the counterfactuals: §10 |
-| CP-17 | Artifact admission and integration | **next** — P07-AC-241… |
-| CP-18…CP-24 | — | not started |
+| CP-17 | Artifact admission and integration | **complete** (`af20266`) — 16 tests + 3 lock-contract tests; real Git merges. D-32 fixed: §12 |
+| CP-18 | Optimization and fairness | **next** — P07-AC-256… |
+| CP-19…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -74,6 +75,10 @@ The duplicate CP-15 row below was also removed — CP-15 appeared once as `compl
 | P07-D-21 | **P1** | the scheduler replaced a caller-owned workspace with a fresh one, so competitive candidates ran unobserved and all appeared unverified | fixed (`2618920`) |
 | P07-D-22 | **P1** | candidates are alternative attempts, but a VALIDATING task refused the second candidate — a competition of one reported as several | fixed (`2618920`) |
 | P07-D-23 | **P1** | verification ran against `mission.workingDir` while CP-08 runs attempts in worktrees, so a correct isolated attempt was reported as failing and could never complete | fixed (`6c742b7`) |
+| P07-D-24 | environment | interrupted `npm ci` / RAM exhaustion | documented (`f789138`) |
+| P07-D-25 | P2 | CP-14/CP-03 tests imported uncommitted `dist/`, so a clean clone failed them | fixed (`ffaad75`, `94dd379`) — §8 |
+| P07-D-26…31 | P1/P2 | CP-15: capacity-vs-liveness conflation, capacity never reserved, absent worker identity, missing cancellation, global sequence counter, wrong protocol version | fixed (`b6f9d5e`) — §9 |
+| **P07-D-32** | **P1** | `withFileLock` is synchronous, so wrapping an ASYNC critical section in it released the lock before any awaited work ran; CP-17's integration lock excluded nothing and the second integrator failed with `MERGE_HEAD exists` | **fixed** (`af20266`) — `withFileLockAsync` added — §12 |
 
 ## 4. Requirement classification (running)
 
@@ -217,6 +222,42 @@ registry.
   A full replacement routed through `performProductionHandoff` in production composition is **not**
   verified here; that is CP-22's integrated demonstration, and it is recorded as outstanding.
 - No external provider is involved anywhere.
+
+## 12. CP-17 measured evidence
+
+`ArtifactAdmission.test.ts` — 16 tests, `FileLock.test.ts` — 11 tests. `tsc` 0 errors, full suite
+**205 files / 1618 tests, 0 failed, 0 skipped**, three consecutive runs. Isolated CP-17 file ×10 ⇒
+16/16 every run. Every integration test builds a real Git repository, cuts a real branch, commits and
+performs a real `git merge`.
+
+### D-32 — a lock that held nothing
+
+The most consequential defect of this checkpoint, and it was mine:
+
+| | |
+|---|---|
+| Symptom | Two concurrent integrations into one target: the second failed with `fatal: You have not concluded your merge (MERGE_HEAD exists)` instead of waiting. |
+| Cause | `withFileLock` is **synchronous**. Its `try { return fn() } finally { release() }` releases the instant `fn()` returns. For an `async` callback that is the moment it returns its *promise* — before a single `await` has run. The lock was present in the source and absent in reality. |
+| Fix | `withFileLockAsync` in the same file. The existing synchronous primitive is unchanged, because making it conditionally asynchronous would be invisible to every existing caller from its type alone. |
+| Second-order defect | The first async version spun with the blocking `sleep()`, which starved the event loop and **deadlocked** two integrators in one process — the holder could never resume to release. The async flavour awaits a timer. |
+| Third-order defect | A `LockTimeoutError` was matched by message text `/timed out/`; the message actually reads `could not acquire ... within 153ms`, so `target_busy` escaped as a raw exception. Now matched by error **type**. |
+| Regression tests | Three tests in `FileLock.test.ts` assert the two contracts directly, including one that documents the synchronous flavour's release-on-return behaviour so the distinction cannot quietly disappear. |
+
+### Counterfactuals, each executed and observed to fail
+
+| Injected defect | Test that failed |
+|---|---|
+| verification runs against the candidate's head instead of the merge commit | 248/252/253 |
+| stale base accepted | 246 |
+| ownership check removed | 245 |
+| async lock reverted to the synchronous primitive | 250 target_busy |
+
+### Honest scope limits
+
+- Integration runs against **real local Git repositories**. No remote, no push, no GitHub API.
+- "Independent verification" here means the verifier runs against the **merged revision** with the
+  revision recorded beside the result. It does not mean an independent agent produced the verdict.
+- `target_busy` is a refusal, not a retry: the caller decides whether to wait.
 
 ## 11. MD-009 reconciliation — Phase 08 prerequisite is ABSENT
 
