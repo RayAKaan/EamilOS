@@ -30,8 +30,9 @@
 | CP-08 | Workspace isolation | **complete** (`62eaa9f`) — 20/20, real worktrees + real merge conflict |
 | CP-09 | Conflict detection and integration foundation | **complete** (`d6770db`) — 13 tests, real Git merges/conflicts |
 | CP-10 | Competitive execution | **complete** (`2618920`) — 13 tests; selection on evidence, confidence counterfactual |
-| CP-11 | Collaborative execution | **next** |
-| CP-12…CP-24 | — | not started |
+| CP-11 | Collaborative execution | **complete** (`6c742b7`) — 18 tests; review kept distinct from verification |
+| CP-12 | Worker registration and discovery | **next** |
+| CP-13…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -59,6 +60,7 @@
 | P07-D-20 | P1 | `advance()` transitioned against a graph view captured before an `await`, applying a mutation to state it had not checked | fixed (`b36ff03`) |
 | P07-D-21 | **P1** | the scheduler replaced a caller-owned workspace with a fresh one, so competitive candidates ran unobserved and all appeared unverified | fixed (`2618920`) |
 | P07-D-22 | **P1** | candidates are alternative attempts, but a VALIDATING task refused the second candidate — a competition of one reported as several | fixed (`2618920`) |
+| P07-D-23 | **P1** | verification ran against `mission.workingDir` while CP-08 runs attempts in worktrees, so a correct isolated attempt was reported as failing and could never complete | fixed (`6c742b7`) |
 
 ## 4. Requirement classification (running)
 
@@ -99,9 +101,9 @@ counterfactuals were executed and observed to fail.
 
 ## 6. Next executable action
 
-Implement **CP-11 collaborative execution**: explicit engineering roles, role-scoped permissions and
-objectives, attributable and mission-scoped messages, provenance on shared artifacts, reuse of
-existing engineering memory, and a controlled multi-role workload through production composition.
+Implement **CP-12 worker registration and discovery**: real worker identities, capability
+advertisement, registration liveness and expiry, and discovery that reports only workers that are
+actually reachable rather than workers that were once registered.
 
 ## 7. Archive
 
