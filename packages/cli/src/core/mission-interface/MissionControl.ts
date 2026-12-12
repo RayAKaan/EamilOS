@@ -8,6 +8,7 @@ import { MissionRuntimeDriver } from '../runtime/MissionRuntimeDriver.js';
 import { MissionReadinessClassifier } from '../runtime/MissionReadinessClassifier.js';
 import { recoverInterruptedMissions, type StartupRecoveryReport } from '../continuity/StartupRecovery.js';
 import { loadResourceAuthority } from '../resources/ResourceAuthority.js';
+import { GitWorkspaceIsolator } from '../workspace/GitWorkspaceIsolator.js';
 import type { AutonomousLoopEngine, LoopInterpretation } from '../loop/index.js';
 import { LoopStateStore } from '../loop/LoopStateStore.js';
 import { LoopEventLog } from '../loop/LoopEventLog.js';
@@ -107,6 +108,12 @@ export class MissionControl {
           driver.attachRecoveryHandoff(handoff.recoveryHandoff);
           driver.attachResourceGate(handoff.recoveryHandoff.resourceGate);
         }
+        // CP-08: isolation is attached only when the workspace is a real repository. A non-Git
+        // workspace falls through to the unisolated path, whose limitation the isolator itself
+        // reports as `not_a_repository` rather than silently appearing safe.
+        driver.attachWorkspaceIsolator(
+          new GitWorkspaceIsolator({ repositoryRoot: workspaceRoot }),
+        );
       }
       this.runtimeDriver = driver;
     }

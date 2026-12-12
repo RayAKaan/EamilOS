@@ -33,6 +33,15 @@ export interface ScheduleExecutionOptions {
    * is exactly Phase 03's, which is what keeps the inherited suite meaningful.
    */
   resourceGate?: ResourceGate;
+  /**
+   * EAM-P07 CP-08 — the workspace isolator.
+   *
+   * When present, every attempt is launched in its own Git worktree rather than in the mission's
+   * shared directory. When absent, behaviour is exactly Phase 03's: one directory, no isolation.
+   * That default keeps the inherited suite meaningful and makes the CP-08 counterfactual a real
+   * configuration difference rather than a code edit.
+   */
+  workspaceIsolator?: import('../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
 }
 
 export interface ScheduleExecutionResult {
@@ -128,6 +137,8 @@ export class HarnessScheduler {
       const owner = `execution:${executionId}`;
       const lease = this.missions.acquireLease(missionId, taskId, owner);
       let reservationId: string | undefined;
+      /** Set when CP-08 isolation could not be established for this attempt. */
+      let workspaceRefusal: import('../workspace/GitWorkspaceIsolator.js').WorkspaceRefusal | null = null;
 
       try {
         const resources = [
@@ -160,13 +171,69 @@ export class HarnessScheduler {
         };
         this.store.saveExecution(record);
 
+        // --- EAM-P07 CP-08: give this attempt its OWN workspace. ------------------------------
+        //
+        // Previously this line handed `options.workingDir ?? mission.workingDir` to every attempt,
+        // so two concurrent attempts on one mission wrote to the same files. Isolation is acquired
+        // here, before the launch, and a refusal aborts the attempt rather than falling back to the
+        // shared directory — falling back would silently reintroduce the collision.
+        let workingDir = options.workingDir ?? mission.workingDir;
+        let isolated: import('../workspace/GitWorkspaceIsolator.js').IsolatedWorkspace | null = null;
+        const isolator = options.workspaceIsolator;
+        if (isolator !== undefined) {
+          const acquired = isolator.acquire({
+            missionId,
+            taskId,
+            attemptId: executionId,
+            generation: attempt,
+          });
+          if (!acquired.ok) {
+            workspaceRefusal = acquired.refusal;
+          } else {
+            isolated = acquired.workspace;
+            workingDir = acquired.workspace.path;
+          }
+        }
+
+        if (workspaceRefusal !== null) {
+          // Refuse the attempt. The task goes back to RECOVERABLE by the caller's failure policy;
+          // what must not happen is running it unsafely in the shared directory.
+          this.store.saveExecution({ ...record, state: 'FAILED' });
+          // A complete result object, not a cast. `WORKSPACE` is not an `ExecutionFailure` member, so
+          // it is reported as `PERMISSION_DENIED` — the attempt was not permitted to run — with the
+          // workspace code kept verbatim in the message where it is actionable.
+          lastResult = {
+            executionId,
+            missionId,
+            taskId,
+            harnessId: candidate.harnessId,
+            nodeId: candidate.workerId,
+            status: 'FAILED' as const,
+            output: '',
+            artifacts: [],
+            fileChanges: [],
+            evidence: [
+              `workspace isolation refused (${workspaceRefusal.code}): ${workspaceRefusal.detail}`,
+            ],
+            error: {
+              type: 'PERMISSION_DENIED' as const,
+              message:
+                `workspace isolation refused (${workspaceRefusal.code}): ${workspaceRefusal.detail}`,
+              retryable: false,
+              fallbackEligible: false,
+            },
+            metrics: { startedAt: new Date().toISOString() },
+          };
+          break;
+        }
+
         const request: HarnessExecutionRequest = {
           executionId,
           missionId,
           taskId,
           harnessId: candidate.harnessId,
           nodeId: candidate.workerId,
-          workingDir: options.workingDir ?? mission.workingDir,
+          workingDir,
           prompt: options.prompt ?? task.description,
           context: {
             missionGoal: mission.goal,

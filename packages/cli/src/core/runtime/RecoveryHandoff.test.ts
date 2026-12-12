@@ -198,7 +198,7 @@ describe('CP-05 — the production recovery boundary invokes the handoff', () =>
     // A real replacement terminal exists, carrying the attempt label, and it read the context.
     const replacements = await backend.listOwned({ 'eamilos.source-attempt': sourceAttempt });
     expect(replacements).toHaveLength(1);
-    const facts = await backend.facts(replacements[0]!.address);
+    const facts = await waitForEnded(replacements[0]!.address, 30_000);
     expect(facts.termination.kind).toBe('ended');
     if (facts.termination.kind === 'ended') {
       expect(facts.termination.reason).toBe('exited');
@@ -422,6 +422,27 @@ function makeGate(): import('../execution/ResourceGate.js').ResourceGate {
 
 function makeEngine(name: string): MissionEngine {
   return new MissionEngine(new MissionStore(join(root, '.eamilos', 'missions', name)));
+}
+
+
+/**
+ * Wait until the backend observes the terminal's exit.
+ *
+ * Asserting `ended` immediately after a replacement is launched makes the test pass or fail on
+ * scheduling luck: the process may still be running, or the core may not have observed its exit.
+ * A postcondition established asynchronously must be awaited, not assumed.
+ */
+async function waitForEnded(
+  address: string,
+  timeoutMs: number,
+): Promise<Awaited<ReturnType<HerdrTerminalBackend['facts']>>> {
+  const deadline = Date.now() + timeoutMs;
+  let last = await backend!.facts(address);
+  while (Date.now() < deadline && last.termination.kind !== 'ended') {
+    await new Promise((resolveSleep) => setTimeout(resolveSleep, 100));
+    last = await backend!.facts(address);
+  }
+  return last;
 }
 
 /** Wait until the backend reports the terminal ended. Real processes take real time. */

@@ -82,6 +82,26 @@ const baseInput = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/**
+ * Wait until the backend observes the terminal's exit.
+ *
+ * A terminal reported `live` immediately after launch is not a failure: the process may not have
+ * exited yet, or the core may not have observed it. Polling to a deadline is the only honest way to
+ * assert a postcondition that is established asynchronously.
+ */
+async function waitForEnded(
+  address: string,
+  timeoutMs: number,
+): Promise<Awaited<ReturnType<HerdrTerminalBackend['facts']>>> {
+  const deadline = Date.now() + timeoutMs;
+  let last = await backend!.facts(address);
+  while (Date.now() < deadline && last.termination.kind !== 'ended') {
+    await new Promise((resolveSleep) => setTimeout(resolveSleep, 100));
+    last = await backend!.facts(address);
+  }
+  return last;
+}
+
 describe('CP-05 — the counterfactual: no observed termination means no replacement process', () => {
   it('refuses an unobserved termination and starts NOTHING', async () => {
     const outcome = await performProductionHandoff(
@@ -156,7 +176,11 @@ describe('CP-05 — an admissible handoff creates a real checkpoint and a real r
     // is the CORRECT state — asserting `live` here asserted the wrong thing. What matters is that it
     // ran to completion successfully: a replacement that died with a non-zero exit delivered nothing.
     // `listOwned` returns discovery records, not handles: facts are read from the backend by address.
-    const facts = await backend.facts(owned[0]!.address);
+    // BOUNDED WAIT, not an instant assertion. The replacement is a short-lived process, and a
+    // core read immediately after launch can still report `live` - the process has been started but
+    // its exit has not been observed yet. Asserting `finished` synchronously made this pass or fail
+    // on scheduling luck, which is a defect in the test rather than in the product.
+    const facts = await waitForEnded(owned[0]!.address, 30_000);
     expect(facts.state).toBe('finished');
     expect(facts.termination.kind).toBe('ended');
     if (facts.termination.kind === 'ended') {

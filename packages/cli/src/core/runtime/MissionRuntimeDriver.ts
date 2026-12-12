@@ -57,6 +57,8 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   };
   /** What the last recovery handoff did. Read by callers that report recovery outcomes. */
   private lastRecoveryHandoff: RecoveryHandoffReport | null = null;
+  /** EAM-P07 CP-08 — per-attempt Git worktree isolation, when configured. */
+  private workspaceIsolator?: import('../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
 
   constructor(
     private readonly missions: MissionEngine,
@@ -151,6 +153,8 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     const summary = await this.dispatcher.dispatchReadyTasks(missionId, {
       maxTasks: 1,
       resourceGate: this.resourceGate,
+      // EAM-P07 CP-08 — attempts get their own Git worktree when an isolator is configured.
+      workspaceIsolator: this.workspaceIsolator,
     });
     const record = summary.tasks.find((entry) => entry.taskId === taskId) ?? summary.tasks[0];
 
@@ -395,6 +399,17 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     readonly workspaceRoot: string;
   }): void {
     this.recoveryHandoff = authority;
+  }
+
+  /**
+   * Attach the workspace isolator used for every attempt (EAM-P07 CP-08).
+   *
+   * Absent, attempts share the mission directory exactly as before CP-08. That default is
+   * deliberate: a non-Git workspace cannot be isolated, and a caller that has not established a
+   * repository must not receive a false impression that concurrent writes are safe.
+   */
+  attachWorkspaceIsolator(isolator: import('../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator): void {
+    this.workspaceIsolator = isolator;
   }
 
   /** Attach the resource gate dispatch decisions are made with. */

@@ -54,6 +54,14 @@ export interface DispatchOptions {
    * wrapper. Passing it through to the scheduler is what makes the gate authoritative here.
    */
   resourceGate?: import('./ResourceGate.js').ResourceGate;
+  /**
+   * EAM-P07 CP-08 — when present, each attempt runs in its own Git worktree.
+   *
+   * Passed through from the production driver. Absent it, every attempt shares the mission's
+   * directory — the pre-CP-08 behaviour, retained as the honest default for callers that have no
+   * repository (a non-Git workspace cannot be isolated, and pretending otherwise would be worse).
+   */
+  workspaceIsolator?: import('../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
 }
 
 export interface TaskDispatchRecord {
@@ -132,6 +140,7 @@ export class MissionTaskDispatcher {
           timeoutMs: options.timeoutMs,
           onOutput: options.onOutput,
           resourceGate: options.resourceGate,
+          workspaceIsolator: options.workspaceIsolator,
         });
 
         anyAttempted = true;
