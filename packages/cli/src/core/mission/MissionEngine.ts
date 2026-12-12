@@ -149,6 +149,58 @@ export class MissionEngine {
     return task;
   }
 
+  /**
+   * EAM-P07 CP-21 (P07-AC-304) — add many tasks with ONE persist.
+   *
+   * `addTask` loads, validates a graph, and rewrites the whole mission file. Called in a loop that is
+   * O(N) writes of an O(N) document — quadratic in bytes written, which is what the benchmark measured
+   * after the schema-validation fix (49.9x cost for 10x tasks).
+   *
+   * This batches: the graph is built once, tasks are appended, readiness is recomputed once, and the
+   * snapshot is persisted once. It is not a "fast path" that skips checks — each task still goes through
+   * `graph.add`, and `get()` still validates the file on the way back in.
+   */
+  addTasks(
+    missionId: string,
+    inputs: ReadonlyArray<{
+      title: string;
+      description: string;
+      dependencies?: string[];
+      parentTaskId?: string;
+      priority?: TaskPriority;
+      requiredCapabilities?: string[];
+      acceptanceCriteria?: string[];
+      inputs?: Record<string, unknown>;
+      maxAttempts?: number;
+      id?: string;
+      idempotencyKey?: string;
+    }>,
+  ): TaskNode[] {
+    const snapshot = this.load(missionId);
+    const graph = new TaskGraph(snapshot.tasks);
+    const created: TaskNode[] = [];
+    for (const input of inputs) {
+      const existing = input.idempotencyKey
+        ? snapshot.tasks.find((candidate) => candidate.idempotencyKey === input.idempotencyKey)
+        : input.id
+          ? snapshot.tasks.find((candidate) => candidate.id === input.id)
+          : undefined;
+      if (existing) {
+        created.push(existing);
+        continue;
+      }
+      const task = graph.add({ missionId, ...input });
+      snapshot.mission.taskIds.push(task.id);
+      created.push(task);
+    }
+    snapshot.tasks = graph.all();
+    this.touch(snapshot);
+    this.emitIn(snapshot, 'TASK_CREATED', { count: created.length });
+    this.refreshAndEmitReady(snapshot);
+    this.persist(snapshot);
+    return created;
+  }
+
   transitionTask(missionId: string, taskId: string, state: TaskState): TaskNode {
     const snapshot = this.load(missionId);
     const graph = new TaskGraph(snapshot.tasks);

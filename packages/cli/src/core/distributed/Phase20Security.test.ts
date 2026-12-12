@@ -227,16 +227,9 @@ describe('CP-20 §4.3 — replay cannot restore stale authority (P07-AC-290)', (
 
     // Generation advanced. A replay of the FIRST owner's message must not win.
     expect(second.lease.generation).toBeGreaterThan(first.lease.generation);
-    const replayed = registry.renewAfterReplayProbe?.({
-      taskId: 't1',
-      leaseId: first.lease.leaseId,
-      generation: first.lease.generation,
-      ownerId: 'a',
-    });
-    if (replayed !== undefined) {
-      // When the probe exists it must refuse; recorded rather than assumed.
-      expect(replayed.ok).toBe(false);
-    }
+    // The replay: the first owner re-presents its old lease at its old generation.
+    const replayed = registry.renew({ taskId: 't1', leaseId: first.lease.leaseId, generation: first.lease.generation });
+    expect(replayed.ok).toBe(false);
     // The authoritative state is still the second owner's.
     expect(registry.inspect('t1').lease!.ownerId).toBe('b');
   });
