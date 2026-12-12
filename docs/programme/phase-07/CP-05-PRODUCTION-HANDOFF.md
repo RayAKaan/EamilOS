@@ -189,6 +189,50 @@ admissibility cannot silently transfer ownership.
    editing them changes test outcomes; this is deliberate (a silent rename of "no handoff happened"
    should be a test failure, not a quiet log change).
 
+## 6a. An honest BLOCKED finding from the end-to-end binary run
+
+Driving the built binary (`dist/index.js mission run --dir …`) over a real crashed workspace, with
+startup recovery live, produced:
+
+```
+Startup recovery: Scanned 9 mission(s). 1 interrupted: 0 task(s) continued in a replacement,
+                  1 returned to the queue.
+  m-crash00005: 1 interrupted, 0 continued, 1 re-queued
+    - replacement_ineligible: the resource authority selected no harness for a replacement
+      (no_eligible_resource); an ineligible replacement is not replaced
+```
+
+The cause is not a defect. `collectDiscoverySignals()` in the real environment reports:
+
+```
+opencode: installed=false   claude-code: installed=false   gemini-cli: installed=false
+… 35 harnesses, all installed=false
+```
+
+**No AI harness is installed, and F-02 forbids installing one or supplying provider credentials.**
+The resource authority therefore has no eligible resource, and refuses the replacement. The system
+does the correct thing: it re-queues the task cold and *says exactly why* it could not continue it.
+
+Consequences, stated plainly:
+
+| Claim | Status |
+|---|---|
+| startup recovery finds and re-queues interrupted missions, in the real binary | **MET** — observed |
+| the re-queue uses the legal `RUNNING → RECOVERABLE → READY` path | **MET** — task verified at `READY` |
+| refusal reasons reach the user instead of being swallowed | **MET** — printed verbatim |
+| a **full handoff with a real, installed harness** in the real binary | **BLOCKED under F-02** |
+| a full handoff demonstrated with declared discovery facts (fixture authority) | **MET** — `RecoveryHandoff.test.ts` |
+
+The last two rows are the important distinction and must not be merged. The suite proves the handoff
+mechanism works when a resource authority says a resource is eligible; that authority's facts are
+supplied through `loadResourceAuthority`'s documented `discovery` parameter, which is the product's
+own supported wiring. What has **not** been demonstrated — and cannot be under F-02 — is a
+replacement running on an actual installed coding agent. That is a **BLOCKED** requirement, not a
+pass, and not a founder-deferred verification: the implementation is present and exercised; the
+environment it needs is prohibited.
+
+This belongs to the same class as `P07-AC-009` (installed-package smoke test, retry at CP-23).
+
 ## 7. Test evidence
 
 | Suite | Result |

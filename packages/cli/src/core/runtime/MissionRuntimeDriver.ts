@@ -381,6 +381,27 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     return report;
   }
 
+  /**
+   * Attach the handoff authority to an already-constructed driver.
+   *
+   * Needed because the constructor takes `{ verifier }` while the handoff authority belongs with
+   * dispatch; a caller that owns its dispatcher (MissionControl) must be able to attach without
+   * having a second dispatcher built for it.
+   */
+  attachRecoveryHandoff(authority: {
+    readonly backend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
+    readonly observer: import('../continuity/ProductionRecoveryHandoff.js').TerminalObserver | null;
+    readonly resourceGate: import('../execution/ResourceGate.js').ResourceGate;
+    readonly workspaceRoot: string;
+  }): void {
+    this.recoveryHandoff = authority;
+  }
+
+  /** Attach the resource gate dispatch decisions are made with. */
+  attachResourceGate(gate: import('../execution/ResourceGate.js').ResourceGate): void {
+    this.resourceGate = gate;
+  }
+
   /** The most recent recovery handoff report, or `null` if none has run. */
   get recoveryHandoffReport(): RecoveryHandoffReport | null {
     return this.lastRecoveryHandoff;

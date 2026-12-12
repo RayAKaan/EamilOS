@@ -6,6 +6,9 @@ import {
   resolveMissionIdentity,
 } from '../core/mission/MissionIdentity.js';
 import { MissionControl } from '../core/mission-interface/MissionControl.js';
+import { discoverHerdr } from '../core/terminal/herdr/HerdrDiscovery.js';
+import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
+import { HerdrTerminalBackend } from '../core/terminal/herdr/HerdrTerminalBackend.js';
 import { applyMissionExitCode, classifyMissionOutcome, describeExitCode, exitCodeFor } from '../core/cli/ExitCodes.js';
 
 /**
@@ -140,6 +143,48 @@ export function registerMissionCommand(program: Command): void {
       }
 
       const control = missionControl();
+
+      // --- EAM-P07 startup recovery (FD-006 §5) ------------------------------------------------
+      //
+      // Before doing any NEW work, continue missions a previous process left interrupted. This is
+      // the ordinary entry point: the user types `mission run`, and dead attempts are resumed
+      // without a separate repair command, a hand-picked checkpoint, or a hand-supplied reservation.
+      //
+      // Reported rather than silent. A recovery the user cannot see is indistinguishable from a
+      // recovery that did not happen, and this line is where the two differ.
+      // The terminal backend is what makes a handoff able to launch. Discovery is the production
+      // path (not a fixture): with no herdr-core the backend is null and every handoff reports
+      // `no_terminal_backend` — BLOCKED, never passed (§10).
+      try {
+        const discovery = await discoverHerdr();
+        control.attachTerminalBackend(
+          discovery.available ? new HerdrTerminalBackend({ discovery }) : null,
+        );
+      } catch {
+        control.attachTerminalBackend(null);
+      }
+
+      // Resource facts from real discovery — the same source `eamilos run` uses (P05-D-01).
+      // A failure here is not fatal: the authority reports itself unavailable, the handoff
+      // refuses with that reason, and the task is re-queued cold. Recovery still happens.
+      try {
+        control.attachDiscoverySignals(await collectDiscoverySignals());
+      } catch {
+        control.attachDiscoverySignals([]);
+      }
+
+      const startup = await control.recoverOnStartup(options.dir);
+      if (!options.json) {
+        console.log(`Startup recovery: ${startup.summary}`);
+        for (const mission of startup.interruptedMissions) {
+          console.log(
+            `  ${mission.missionId}: ${mission.interruptedTaskIds.length} interrupted, ` +
+              `${mission.continuedTaskIds.length} continued, ${mission.requeuedTaskIds.length} re-queued`,
+          );
+          for (const note of mission.notes) console.log(`    - ${note}`);
+        }
+      }
+
       let mission;
       try {
         mission = await control.create({

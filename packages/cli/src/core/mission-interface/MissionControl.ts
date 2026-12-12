@@ -6,6 +6,8 @@ import { HarnessRegistry } from '../execution/HarnessRegistry.js';
 import { MissionTaskDispatcher, type DispatchSummary } from '../execution/MissionTaskDispatcher.js';
 import { MissionRuntimeDriver } from '../runtime/MissionRuntimeDriver.js';
 import { MissionReadinessClassifier } from '../runtime/MissionReadinessClassifier.js';
+import { recoverInterruptedMissions, type StartupRecoveryReport } from '../continuity/StartupRecovery.js';
+import { loadResourceAuthority } from '../resources/ResourceAuthority.js';
 import type { AutonomousLoopEngine, LoopInterpretation } from '../loop/index.js';
 import { LoopStateStore } from '../loop/LoopStateStore.js';
 import { LoopEventLog } from '../loop/LoopEventLog.js';
@@ -42,6 +44,27 @@ export class MissionControl {
   private readonly runtimeFactory?: (missions: MissionEngine, policy: MissionPolicy) => AutonomousLoopEngine;
   private dispatcher?: MissionTaskDispatcher;
   private runtimeDriver?: MissionRuntimeDriver;
+  /**
+   * The terminal backend, when one has been resolved for this process.
+   *
+   * Injected rather than discovered inside `handoffAuthorityFor` because discovery is asynchronous
+   * and this class's construction is not. `null` is a legitimate value: an installation without
+   * herdr-core still runs, and its handoffs report `no_terminal_backend` instead of launching.
+   */
+  private terminalBackend?:
+    | (import('../terminal/backend/TerminalBackendContract.js').TerminalBackend &
+        import('../continuity/ProductionRecoveryHandoff.js').TerminalObserver)
+    | null;
+  /**
+   * Why no handoff authority could be composed, when one could not.
+   *
+   * Recorded rather than returned as a bare `null`: "no resource registry is configured" and "the
+   * registry failed validation" are different problems with different fixes, and a caller that only
+   * sees `null` can report neither.
+   */
+  private handoffUnavailableReason: string | null = null;
+  /** Discovery signals for resource routing, when a caller has established them. */
+  private discoverySignals?: ReadonlyArray<import('../resources/ResourceReadiness.js').HarnessDiscoverySignal>;
   private readonly readinessClassifier: MissionReadinessClassifier;
   private readonly executeThroughHarnesses: boolean;
 
@@ -68,11 +91,138 @@ export class MissionControl {
    * Lazily built so a mission that never executes pays nothing. Shares the same
    * MissionEngine, so there is one authoritative state owner (CP-04).
    */
-  private driverFor(): MissionRuntimeDriver {
+  private driverFor(workspaceRoot?: string): MissionRuntimeDriver {
     if (!this.runtimeDriver) {
-      this.runtimeDriver = new MissionRuntimeDriver(this.missions, this.dispatcherFor());
+      // FD-006 §5 / CP-05 — the driver must be able to hand off, or the production caller exists
+      // only in tests. Without the `recoveryHandoff` authority this driver recovers by re-queueing
+      // and never attempts a checkpointed continuation, which is exactly the gap P07-AC-011 named.
+      // Handoff authority is attached AFTER construction: the constructor's options are
+      // `{ verifier }` only, and the factory that takes a resource gate also builds its own
+      // dispatcher. Building the driver here and attaching is what keeps ONE dispatcher (the one
+      // `dispatcherFor` owns) rather than a second one created behind this method's back.
+      const driver = new MissionRuntimeDriver(this.missions, this.dispatcherFor());
+      if (workspaceRoot !== undefined) {
+        const handoff = this.handoffAuthorityFor(workspaceRoot);
+        if (handoff !== null) {
+          driver.attachRecoveryHandoff(handoff.recoveryHandoff);
+          driver.attachResourceGate(handoff.recoveryHandoff.resourceGate);
+        }
+      }
+      this.runtimeDriver = driver;
     }
     return this.runtimeDriver;
+  }
+
+  /**
+   * Compose the handoff authority from the product's own components for a workspace.
+   *
+   * A missing resource authority is NOT an error here. `loadResourceAuthority` refuses when no
+   * registry is configured, which is the honest answer for an installation that has not bound any
+   * resource — and the handoff then refuses with `no resource authority is configured` rather than
+   * routing on invented facts. Reporting BLOCKED beats fabricating eligibility (§C.4).
+   */
+  private handoffAuthorityFor(
+    workspaceRoot: string,
+    discovery?: ReadonlyArray<import('../resources/ResourceReadiness.js').HarnessDiscoverySignal>,
+  ): {
+    recoveryHandoff: {
+      backend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
+      observer: import('../continuity/ProductionRecoveryHandoff.js').TerminalObserver | null;
+      resourceGate: import('../execution/ResourceGate.js').ResourceGate;
+      workspaceRoot: string;
+    };
+    resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
+  } | null {
+    // Discovery facts come from the caller, exactly as `run.ts` does it. Without them the router
+    // leaves `authentication` at `not_probed` and correctly refuses every resource - safe, and it
+    // means no continuation can ever happen. Supplying them is the production wiring; inventing
+    // them would be the substitution FD-006 §5 forbids.
+    const loaded = loadResourceAuthority({
+      workingDir: workspaceRoot,
+      ...(discovery === undefined ? {} : { discovery }),
+    });
+    if (!loaded.available) {
+      this.handoffUnavailableReason = loaded.reason;
+      return null;
+    }
+    this.handoffUnavailableReason = null;
+
+    // The terminal backend is resolved synchronously from discovery; an absent core leaves it null
+    // and every handoff reports `no_terminal_backend` rather than pretending to launch.
+    const backend = this.terminalBackend ?? null;
+
+    return {
+      resourceGate: loaded.authority.gate,
+      recoveryHandoff: {
+        backend,
+        observer: backend,
+        resourceGate: loaded.authority.gate,
+        workspaceRoot,
+      },
+    };
+  }
+
+  /**
+   * Attach the terminal backend this process should use for handoffs.
+   *
+   * Called by the command layer after discovery, because discovery is asynchronous and
+   * construction is not. Without it, handoffs report `no_terminal_backend` — honest, and useless,
+   * which is why the command layer performs the discovery before recovery runs.
+   */
+  attachTerminalBackend(
+    backend:
+      | (import('../terminal/backend/TerminalBackendContract.js').TerminalBackend &
+          import('../continuity/ProductionRecoveryHandoff.js').TerminalObserver)
+      | null,
+  ): void {
+    this.terminalBackend = backend;
+    // A driver built earlier without a handoff authority must pick it up now, otherwise the first
+    // call order would decide whether handoff works.
+    this.runtimeDriver = undefined;
+  }
+
+  /**
+   * EAM-P07 — startup recovery: continue missions that were left interrupted by a previous process.
+   *
+   * This is the ordinary entry point. `mission run` calls it before starting new work, so an
+   * interrupted mission is continued by the next invocation of the same command a user already runs —
+   * no separate repair command, no manual checkpoint selection, no hand-supplied reservation.
+   */
+  /**
+   * Supply harness discovery facts for resource routing.
+   *
+   * Called by the command layer with `collectDiscoverySignals()`, the same source `run.ts` uses.
+   * Recorded before the driver is built so the authority is composed with the facts rather than
+   * being rebuilt afterwards.
+   */
+  attachDiscoverySignals(
+    signals: ReadonlyArray<import('../resources/ResourceReadiness.js').HarnessDiscoverySignal>,
+  ): void {
+    this.discoverySignals = signals;
+    this.runtimeDriver = undefined;
+  }
+
+  async recoverOnStartup(
+    workspaceRoot: string,
+    options: { onlyMissionIds?: readonly string[] } = {},
+  ): Promise<StartupRecoveryReport> {
+    // Compose first, so an unavailable authority is reported BEFORE the scan rather than
+    // discovered afterwards as an unexplained absence of handoffs.
+    this.driverFor(workspaceRoot);
+    const report = await recoverInterruptedMissions({
+      workspaceRoot,
+      missions: this.missions,
+      driverFor: (root) => this.driverFor(root),
+      ...(options.onlyMissionIds === undefined ? {} : { onlyMissionIds: options.onlyMissionIds }),
+    });
+    if (this.handoffUnavailableReason === null) return report;
+    return {
+      ...report,
+      handoffUnavailableReason: this.handoffUnavailableReason,
+      summary:
+        `${report.summary} Handoff unavailable: ${this.handoffUnavailableReason}. ` +
+        'Interrupted tasks were re-queued cold rather than continued.',
+    };
   }
 
   /** Lazily built on first use so a mission that never executes pays nothing. */
