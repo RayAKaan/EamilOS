@@ -28,6 +28,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import * as esbuild from 'esbuild';
+
 import { LockTimeoutError, withFileLock } from './FileLock.js';
 import { TaskStore } from '../distributed/TaskStore.js';
 
@@ -41,7 +43,32 @@ afterEach(() => {
   if (dir && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 });
 
-const cli = join(process.cwd(), 'dist', 'index.js');
+/**
+ * The children below bundle the committed SOURCE with esbuild instead of importing `dist/`.
+ *
+ * `dist/` is build output and is not in the repository. Importing it meant these "real process"
+ * tests passed only in a built checkout and failed on a fresh clone of the recovery archive — the
+ * CP-14 restore verification caught exactly that (`ERR_MODULE_NOT_FOUND`), and this CP-03 file had
+ * the same latent defect: its lost-update test failed in a clean clone while passing locally.
+ */
+const bundleCache = new Map<string, string>();
+
+async function bundleSource(entry: string): Promise<string> {
+  const cached = bundleCache.get(entry);
+  if (cached) return cached;
+  const outfile = join(mkdtempSync(join(tmpdir(), 'eam-p07-bundle-')), 'module.mjs');
+  await esbuild.build({
+    entryPoints: [join(process.cwd(), 'src', entry)],
+    outfile,
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    external: ['node:*'],
+    logLevel: 'silent',
+  });
+  bundleCache.set(entry, outfile);
+  return outfile;
+}
 
 describe('CP-03 — the lock excludes a second holder', () => {
   it('refuses to enter a critical section already held, and says why', () => {
@@ -100,14 +127,15 @@ describe('CP-03 — the lock excludes a second holder', () => {
 describe('CP-03 — two real processes cannot lose each other\'s claim', () => {
   it('every claim survives when four separate processes save concurrently', async () => {
     // Each child is a fresh Node process writing a distinct claim to the same store.
-    const script = join(dir, 'claim.cjs');
+    const taskStore = await bundleSource('core/distributed/TaskStore.ts');
+    const script = join(dir, 'claim.mjs');
     writeFileSync(
       script,
       `
-      const fs = require('node:fs');
-      const { TaskStore } = require(${JSON.stringify(join(process.cwd(), 'dist', 'core', 'distributed', 'TaskStore.js'))});
+      import { existsSync } from 'node:fs';
+      import { TaskStore } from ${JSON.stringify(`file://${taskStore}`)};
       // Spin until the parent releases the barrier so the reads genuinely overlap.
-      while (!fs.existsSync(process.argv[3])) { /* wait */ }
+      while (!existsSync(process.argv[3])) { /* wait */ }
       const store = new TaskStore({ persistPath: ${JSON.stringify(dir)} });
       store.save({ taskId: process.argv[2], agentId: process.argv[2], model: 'n/a',
                    status: 'running', assignedNode: 'local', timestamp: Date.now(), attempts: 1 });
