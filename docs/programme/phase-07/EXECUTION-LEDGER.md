@@ -29,8 +29,9 @@
 | CP-07 | Local parallel execution | **complete** (`b36ff03`) — measured overlap, 2708ms → 927ms |
 | CP-08 | Workspace isolation | **complete** (`62eaa9f`) — 20/20, real worktrees + real merge conflict |
 | CP-09 | Conflict detection and integration foundation | **complete** (`d6770db`) — 13 tests, real Git merges/conflicts |
-| CP-10 | Competitive execution | **next** |
-| CP-11…CP-24 | — | not started |
+| CP-10 | Competitive execution | **complete** (`2618920`) — 13 tests; selection on evidence, confidence counterfactual |
+| CP-11 | Collaborative execution | **next** |
+| CP-12…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -56,6 +57,8 @@
 | P07-D-18 | **P1** | `scheduler.execute()` re-probed 35 adapters (~2.4s) per ATTEMPT, so a "parallel" dispatch cost the sum of its parts | fixed (`b36ff03`) |
 | P07-D-19 | **P1** | `schedule()` (priority,`createdAt`) and the dispatcher (priority,id) used different orderings, so a different task than the one requested could run; `?? summary.tasks[0]` masked it and `execute()` reported COMPLETED for a task still in READY | fixed (`b36ff03`) |
 | P07-D-20 | P1 | `advance()` transitioned against a graph view captured before an `await`, applying a mutation to state it had not checked | fixed (`b36ff03`) |
+| P07-D-21 | **P1** | the scheduler replaced a caller-owned workspace with a fresh one, so competitive candidates ran unobserved and all appeared unverified | fixed (`2618920`) |
+| P07-D-22 | **P1** | candidates are alternative attempts, but a VALIDATING task refused the second candidate — a competition of one reported as several | fixed (`2618920`) |
 
 ## 4. Requirement classification (running)
 
@@ -94,9 +97,9 @@ counterfactuals were executed and observed to fail.
 
 ## 6. Next executable action
 
-Implement **CP-10 competitive execution**: authorised policy gate, bounded candidate count, distinct
-attempt identities, independently isolated workspaces, independent evidence per candidate, and an
-evaluation that selects on evidence rather than on order.
+Implement **CP-11 collaborative execution**: explicit engineering roles, role-scoped permissions and
+objectives, attributable and mission-scoped messages, provenance on shared artifacts, reuse of
+existing engineering memory, and a controlled multi-role workload through production composition.
 
 ## 7. Archive
 
