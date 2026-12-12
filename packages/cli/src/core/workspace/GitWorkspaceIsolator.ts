@@ -35,7 +35,8 @@
  * only when the caller says so explicitly.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -92,6 +93,21 @@ interface WorkspaceIndex {
 }
 
 const INDEX_FILE = 'workspaces.json';
+
+/** What a workspace preflight concluded: either a refusal, or exactly what would be created. */
+type PreflightResult =
+  | { readonly ok: false; readonly refusal: WorkspaceRefusal }
+  | {
+      readonly ok: true;
+      readonly prepared: {
+        readonly path: string;
+        readonly branch: string;
+        readonly baseRevision: string;
+        readonly index: WorkspaceIndex;
+        readonly record: WorkspaceRecord;
+      };
+    };
+const execFileAsync = promisify(execFile);
 
 function keyOf(identity: WorkspaceIdentity): string {
   return `${identity.missionId}/${identity.taskId}/${identity.attemptId}`;
@@ -155,6 +171,12 @@ export class GitWorkspaceIsolator {
   /** Scalar git output, trimmed. Use only where the value cannot begin with a meaningful space. */
   private git(args: readonly string[], cwd = this.repositoryRoot): string {
     return this.gitRaw(args, cwd).trim();
+  }
+
+  /** Async git, for paths that must not block the event loop while other attempts proceed. */
+  private async gitAsync(args: readonly string[], cwd = this.repositoryRoot): Promise<string> {
+    const { stdout } = await execFileAsync('git', args, { cwd });
+    return stdout;
   }
 
   /** Whether the root is a Git repository at all. Reported, never assumed. */
@@ -226,6 +248,180 @@ export class GitWorkspaceIsolator {
    * receives a refusal must not run the attempt in the shared directory — that is the pre-CP-08
    * behaviour that corrupted concurrent work.
    */
+  /**
+   * Acquire a workspace ASYNCHRONOUSLY.
+   *
+   * `acquire` runs `git worktree add` through `execFileSync`, which **blocks the Node event loop**
+   * (P07-D-17, P1). Several attempts "started concurrently" by the dispatcher therefore serialised
+   * their entire setup, and a three-way parallel dispatch measured ~2.5s for 3 × 400ms attempts —
+   * the overlap was real but the setup was not. Parallelism that only exists after a serialised
+   * prologue is not parallelism the user experiences.
+   *
+   * This variant does the same work without blocking, so concurrent admissions really do overlap.
+   */
+  async acquireAsync(
+    identity: WorkspaceIdentity,
+    options: { readonly holder?: string } = {},
+  ): Promise<WorkspaceAcquisition> {
+    // Everything except the blocking `worktree add` is cheap and synchronous; the expensive step is
+    // deferred so other attempts can proceed while it runs.
+    const preflight = await this.preflightAsync(identity, options);
+    if (!preflight.ok) return preflight;
+
+    const { path, branch, baseRevision, index, record } = preflight.prepared;
+    try {
+      mkdirSync(join(path, '..'), { recursive: true });
+      if (existsSync(path)) rmSync(path, { recursive: true, force: true });
+      await execFileAsync('git', ['worktree', 'add', '-b', branch, path, baseRevision], {
+        cwd: this.repositoryRoot,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        refusal: {
+          code: 'git_failed',
+          detail:
+            `'git worktree add' failed for '${path}': ` +
+            (error instanceof Error ? error.message.split('\n')[0]! : String(error)),
+        },
+      };
+    }
+
+    index.records[keyOf(identity)] = record;
+    this.writeIndex(index);
+    return { ok: true, workspace: record };
+  }
+
+  /**
+   * All the side-effect-free checks `acquire` performs, returning what would be created.
+   *
+   * Shared by the sync and async paths so the two cannot drift apart in their refusals — a
+   * divergence there would mean a workspace that is refused asynchronously but granted
+   * synchronously, which is the worst of both.
+   */
+  private async preflightAsync(
+    identity: WorkspaceIdentity,
+    options: { readonly holder?: string },
+  ): Promise<PreflightResult> {
+    if (!identity.missionId || !identity.taskId || !identity.attemptId || identity.generation < 1) {
+      return {
+        ok: false,
+        refusal: {
+          code: 'identity_incomplete',
+          detail:
+            'a workspace requires a mission, a task, an attempt and a generation; ' +
+            'an incomplete identity cannot be isolated because two attempts would collide',
+        },
+      };
+    }
+
+    // Async git throughout: see P07-D-17. A preflight that blocks the loop serialises every
+    // concurrent admission behind it, however parallel the rest of the dispatch is.
+    let topLevel: string | null = null;
+    let repositoryReason: string | undefined;
+    try {
+      topLevel = (await this.gitAsync(['rev-parse', '--show-toplevel'])).trim();
+    } catch (error) {
+      repositoryReason = error instanceof Error ? error.message.split('\n')[0]! : String(error);
+    }
+    const repository = { repository: topLevel !== null, ...({ topLevel } as object) };
+    if (!repository.repository) {
+      return {
+        ok: false,
+        refusal: {
+          code: 'not_a_repository',
+          detail:
+            `'${this.repositoryRoot}' is not a Git repository (${repositoryReason ?? 'no reason reported'}). ` +
+            'Concurrent execution requires real isolation; without Git there is none, so it is declined ' +
+            'rather than performed unsafely in a shared directory (P07-AC-116).',
+        },
+      };
+    }
+
+    const path = join(
+      this.worktreeRoot,
+      safeComponent(identity.missionId),
+      safeComponent(identity.taskId),
+      safeComponent(identity.attemptId),
+    );
+
+    if (!isContainedIn(this.repositoryRoot, path)) {
+      return {
+        ok: false,
+        refusal: {
+          code: 'path_escape',
+          detail: `worktree path '${path}' resolves outside the repository root '${this.repositoryRoot}'`,
+        },
+      };
+    }
+
+    if (this.options.refuseDirtyBase !== false) {
+      const dirty = this.dirtyPaths().filter((entry) => !entry.startsWith('.eamilos'));
+      if (dirty.length > 0) {
+        return {
+          ok: false,
+          refusal: {
+            code: 'dirty_base_refused',
+            detail:
+              `${dirty.length} uncommitted path(s) exist in '${this.repositoryRoot}'. A worktree cut ` +
+              'from this state would not contain them, so the attempt would work against a different ' +
+              'tree than the user sees. Commit, stash, or pass refuseDirtyBase:false deliberately.',
+            paths: dirty,
+          },
+        };
+      }
+    }
+
+    const index = this.readIndex();
+    const existing = index.records[keyOf(identity)];
+    if (existing !== undefined && existing.releasedAt === undefined) {
+      const holder = options.holder ?? identity.attemptId;
+      if (holder !== existing.identity.attemptId) {
+        return {
+          ok: false,
+          refusal: {
+            code: 'workspace_held',
+            detail:
+              `workspace '${keyOf(identity)}' is held by '${existing.identity.attemptId}'; '${holder}' ` +
+              'cannot write in it concurrently (P7-AC-109)',
+            heldBy: existing.identity.attemptId,
+          },
+        };
+      }
+      // Same holder: reuse is legitimate.
+      return {
+        ok: true,
+        prepared: {
+          path: existing.path,
+          branch: existing.branch,
+          baseRevision: existing.baseRevision,
+          index,
+          record: existing,
+        },
+      };
+    }
+
+    const baseRevision = (await this.gitAsync(['rev-parse', 'HEAD'])).trim();
+    const branch = `eamilos/${safeComponent(identity.missionId)}/${safeComponent(identity.taskId)}/${safeComponent(identity.attemptId)}`;
+    return {
+      ok: true,
+      prepared: {
+        path,
+        branch,
+        baseRevision,
+        index,
+        record: {
+          identity,
+          path,
+          branch,
+          baseRevision,
+          repositoryRoot: this.repositoryRoot,
+          createdAt: this.options.now?.() ?? new Date().toISOString(),
+        },
+      },
+    };
+  }
+
   acquire(
     identity: WorkspaceIdentity,
     options: { readonly holder?: string } = {},

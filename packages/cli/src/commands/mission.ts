@@ -111,7 +111,8 @@ export function registerMissionCommand(program: Command): void {
     .option('--json', 'Output JSON')
     .option('--new-mission', 'Start a new mission revision even if this workspace and objective are already recorded')
     .option('--allow-concurrent', 'Run alongside an existing mission on the same objective')
-    .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean; newMission?: boolean; allowConcurrent?: boolean }) => {
+    .option('--concurrency <n>', 'Run up to N independent tasks in parallel (default 1)')
+    .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean; newMission?: boolean; allowConcurrent?: boolean; concurrency?: string }) => {
       /**
        * FD-006 §4 — `mission run` claims through the SAME record as `eamilos run`.
        *
@@ -143,6 +144,7 @@ export function registerMissionCommand(program: Command): void {
       }
 
       const control = missionControl();
+
 
       // --- EAM-P07 startup recovery (FD-006 §5) ------------------------------------------------
       //
@@ -326,6 +328,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { autonomy?: string; approve?: string[]; json?: boolean }) => {
       const control = missionControl();
+
       const value = await control.setPolicy(id, {
         autonomy: options.autonomy?.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS' | undefined,
         requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,

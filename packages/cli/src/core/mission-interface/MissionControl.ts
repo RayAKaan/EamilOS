@@ -66,6 +66,13 @@ export class MissionControl {
   private handoffUnavailableReason: string | null = null;
   /** Discovery signals for resource routing, when a caller has established them. */
   private discoverySignals?: ReadonlyArray<import('../resources/ResourceReadiness.js').HarnessDiscoverySignal>;
+  /**
+   * EAM-P07 CP-07 — attempts per dispatch wave.
+   *
+   * Held here rather than read inside `driverFor` so the value is recorded once and reported, rather
+   * than re-derived at each construction.
+   */
+  private concurrencyLimit = 1;
   private readonly readinessClassifier: MissionReadinessClassifier;
   private readonly executeThroughHarnesses: boolean;
 
@@ -102,6 +109,7 @@ export class MissionControl {
       // dispatcher. Building the driver here and attaching is what keeps ONE dispatcher (the one
       // `dispatcherFor` owns) rather than a second one created behind this method's back.
       const driver = new MissionRuntimeDriver(this.missions, this.dispatcherFor());
+      driver.setMaxConcurrency(this.concurrencyLimit);
       if (workspaceRoot !== undefined) {
         const handoff = this.handoffAuthorityFor(workspaceRoot);
         if (handoff !== null) {
@@ -186,6 +194,23 @@ export class MissionControl {
     // A driver built earlier without a handoff authority must pick it up now, otherwise the first
     // call order would decide whether handoff works.
     this.runtimeDriver = undefined;
+  }
+
+  /**
+   * Set how many independent attempts may run at once (EAM-P07 CP-07).
+   *
+   * Defaults to 1 — strictly sequential — and is opt-in, so a mission that never asked for
+   * concurrency does not silently acquire it.
+   */
+  setConcurrencyLimit(limit: number): void {
+    this.concurrencyLimit = Math.max(1, Math.floor(limit));
+    // Rebuild so the driver picks the value up; the driver is lazily constructed.
+    this.runtimeDriver = undefined;
+  }
+
+  /** The concurrency limit in force, for reporting rather than guessing. */
+  get concurrency(): number {
+    return this.concurrencyLimit;
   }
 
   /**
@@ -358,6 +383,46 @@ export class MissionControl {
         if (readiness.complete) {
           lifecycle.push({ step, outcome: 'VERIFIED_COMPLETE', detail: readiness.reason });
           break;
+        }
+
+        // --- EAM-P07 CP-07: dispatch a WAVE of independent tasks when concurrency is enabled. ---
+        //
+        // With the limit at 1 this reduces to the previous behaviour exactly: one task is scheduled
+        // and executed per step. Above 1, every ready independent task in the wave is dispatched
+        // before any is validated, which is what makes the mission genuinely parallel.
+        if (driver.concurrencyLimit > 1) {
+          const wave = await driver.dispatchConcurrently(missionId, { maxTasks: driver.concurrencyLimit });
+          const attempted = wave.tasks.filter((entry) => entry.skipped === undefined);
+          for (const entry of wave.tasks) {
+            lifecycle.push({
+              step,
+              outcome:
+                entry.skipped !== undefined
+                  ? `SKIPPED_${entry.skipped}`
+                  : `EXECUTED_${entry.result?.finalResult.status ?? 'UNKNOWN'}`,
+              detail: entry.error ?? `task ${entry.taskId}`,
+            });
+          }
+          if (attempted.length === 0) {
+            lifecycle.push({
+              step,
+              outcome: 'NOTHING_SCHEDULABLE',
+              detail: wave.blockedReason ?? readiness.reason,
+            });
+            break;
+          }
+          // Validate what was dispatched, one at a time: validation is the gate to COMPLETED and is
+          // deliberately NOT parallelised, because it decides completion.
+          for (const entry of attempted) {
+            const execution = driver.toRuntimeExecution(entry.taskId, entry, wave.blockedReason);
+            const validation = await driver.validate(missionId, entry.taskId, execution);
+            lifecycle.push({
+              step,
+              outcome: validation.passed ? 'VALIDATED' : 'VALIDATION_FAILED',
+              detail: validation.checks.map((check) => check.name).join(','),
+            });
+          }
+          continue;
         }
 
         const scheduled = await driver.schedule(missionId);

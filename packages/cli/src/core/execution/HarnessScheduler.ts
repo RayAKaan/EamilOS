@@ -63,6 +63,11 @@ export class HarnessScheduler {
     private readonly store: ExecutionStore = new ExecutionStore(),
   ) {}
 
+  /** Begin a dispatch wave, so harness detection happens once for it (P07-D-18). */
+  beginDetectionWave(): void {
+    this.registry.beginWave();
+  }
+
   async execute(
     missionId: string,
     taskId: string,
@@ -76,7 +81,8 @@ export class HarnessScheduler {
       throw new Error(`Task ${taskId} is not executable from ${initialTask.state}`);
     }
 
-    await this.registry.refresh();
+    // One detection per dispatch WAVE, not one per execution (P07-D-18).
+    await this.registry.refreshOncePerWave();
 
     const excludedHarnesses = new Set<string>();
     const executions: ExecutionRecord[] = [];
@@ -181,7 +187,10 @@ export class HarnessScheduler {
         let isolated: import('../workspace/GitWorkspaceIsolator.js').IsolatedWorkspace | null = null;
         const isolator = options.workspaceIsolator;
         if (isolator !== undefined) {
-          const acquired = isolator.acquire({
+          // ASYNC acquisition: `git worktree add` is a real process spawn, and running it
+          // synchronously blocked the event loop for every concurrent attempt, serialising exactly
+          // the setup that parallelism depends on (P07-D-17).
+          const acquired = await isolator.acquireAsync({
             missionId,
             taskId,
             attemptId: executionId,

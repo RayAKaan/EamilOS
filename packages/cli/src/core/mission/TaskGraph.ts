@@ -153,9 +153,23 @@ export class TaskGraph {
     return task;
   }
 
+  /**
+   * Tasks currently ready to run, in a DETERMINISTIC order.
+   *
+   * Sorted by priority then id. The previous version returned storage order, so which tasks were
+   * admitted when a concurrency limit applied depended on insertion order — the same graph could
+   * schedule differently between runs, and a limit would silently favour whichever task was declared
+   * first rather than the most important one (P07-AC-055, CP-06 admission determinism).
+   */
   ready(): TaskNode[] {
     this.refreshReadiness();
-    return this.tasks.filter((t) => t.state === 'READY');
+    const priorityRank: Record<TaskPriority, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+    return this.tasks
+      .filter((t) => t.state === 'READY')
+      .sort(
+        (a, b) =>
+          priorityRank[a.priority] - priorityRank[b.priority] || a.id.localeCompare(b.id),
+      );
   }
 
   isDependencySatisfied(task: TaskNode): boolean {

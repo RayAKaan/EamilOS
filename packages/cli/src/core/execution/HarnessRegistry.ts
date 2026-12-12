@@ -15,6 +15,9 @@ export class HarnessRegistry {
   private readonly adapters = new Map<string, HarnessAdapter>();
   private readonly descriptors = new Map<string, HarnessDescriptor>();
   private readonly healthState = new Map<string, HarnessHealth>();
+  /** Whether availability has been detected for the current dispatch wave (P07-D-18). */
+  private waveRefreshed = false;
+  private waveRefreshInFlight: Promise<unknown> | null = null;
 
   constructor(autoRegisterCli = true, universalRegistry = new UniversalAgentRegistry(), store = new UniversalExecutionStore()) {
     if (autoRegisterCli) {
@@ -62,6 +65,47 @@ export class HarnessRegistry {
 
   health(harnessId: string): HarnessHealth | undefined {
     return this.healthState.get(harnessId);
+  }
+
+  /**
+   * Descriptors already established, without re-probing.
+   *
+   * ## Why this exists (P07-D-18, P1)
+   *
+   * `refresh()` re-detects EVERY registered adapter — 35 of them — and each detect spawns a version
+   * probe of a real CLI. In this environment that costs ~2.4 seconds, and `HarnessScheduler.execute`
+   * called it unconditionally at the start of every execution. Three concurrent executions therefore
+   * serialised behind three separate 2.4-second refreshes: measured `refresh` 2427ms, `lease` 2ms,
+   * `harness run` 411ms. The attempts overlapped only AFTER a serialised prologue, so a three-way
+   * parallel dispatch took ~2.7s for 3 x 400ms of actual work.
+   *
+   * A probe result does not change between two executions dispatched in the same wave, so refreshing
+   * once per wave is enough. `refreshOncePerWave` supplies that; the public `refresh` is unchanged for
+   * callers that genuinely want fresh detection.
+   */
+  async refreshOncePerWave(): Promise<HarnessDescriptor[]> {
+    if (this.waveRefreshed) return this.list();
+    if (this.waveRefreshInFlight !== null) {
+      // A concurrent caller waits for the SAME refresh rather than starting a second.
+      await this.waveRefreshInFlight;
+      return this.list();
+    }
+    this.waveRefreshInFlight = this.refresh().finally(() => {
+      this.waveRefreshInFlight = null;
+      this.waveRefreshed = true;
+    });
+    await this.waveRefreshInFlight;
+    return this.list();
+  }
+
+  /**
+   * Begin a new dispatch wave: the next `refreshOncePerWave` will re-detect.
+   *
+   * Called by the dispatcher at the start of each wave, so freshness is bounded by the wave rather
+   * than by the individual execution.
+   */
+  beginWave(): void {
+    this.waveRefreshed = false;
   }
 
   async refresh(harnessId?: string): Promise<HarnessDescriptor[]> {

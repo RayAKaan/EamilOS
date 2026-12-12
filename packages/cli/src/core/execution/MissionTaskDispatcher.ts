@@ -38,6 +38,14 @@ import type { MissionEngine } from '../mission/MissionEngine.js';
 export interface DispatchOptions {
   /** Maximum number of tasks to dispatch in one call. Defaults to all ready tasks. */
   maxTasks?: number;
+  /**
+   * Restrict dispatch to these task ids (P07-D-19).
+   *
+   * A caller that has already decided which task to run must be able to say so. Without this the
+   * dispatcher re-derives its own candidate list, and any disagreement between the caller's ordering
+   * and the dispatcher's silently runs a different task than the one requested.
+   */
+  taskIds?: readonly string[];
   /** Prefer a specific harness (e.g. a user selection). */
   preferredHarnessId?: string;
   /** Working directory override; defaults to the mission's workingDir. */
@@ -46,6 +54,15 @@ export interface DispatchOptions {
   timeoutMs?: number;
   /** Streamed output callback, passed through unchanged. */
   onOutput?: (harnessId: string, chunk: string) => void;
+  /**
+   * EAM-P07 CP-07 — how many attempts may run at once.
+   *
+   * Defaults to 1, which is exactly the previous behaviour: strictly sequential, one task at a time.
+   * That default is deliberate — concurrency is a capability a caller opts into, and a mission that
+   * never asked for it must not suddenly start running several harnesses at once. With a limit
+   * above 1 the dispatch below genuinely overlaps attempts.
+   */
+  maxConcurrency?: number;
   /**
    * EAM-P05 CP-01 — the resource authority for this dispatch.
    *
@@ -122,7 +139,10 @@ export class MissionTaskDispatcher {
       .filter((task) => task.state === 'RECOVERABLE');
 
     // RECOVERABLE first: it is retry work that was already started.
-    const candidates = [...recoverable, ...ready];
+    const wanted = options.taskIds === undefined ? undefined : new Set(options.taskIds);
+    const candidates = [...recoverable, ...ready].filter(
+      (task) => wanted === undefined || wanted.has(task.id),
+    );
     const limit = options.maxTasks ?? candidates.length;
     const selected = candidates.slice(0, limit);
     const deferredTaskIds = candidates.slice(limit).map((task) => task.id);
@@ -132,7 +152,24 @@ export class MissionTaskDispatcher {
     let anyAttempted = false;
     let blockedReason: string | undefined;
 
-    for (const task of selected) {
+    /**
+     * EAM-P07 CP-07 — bounded concurrent dispatch.
+     *
+     * The loop below previously `await`ed each task inside a `for`, so "dispatch several ready
+     * tasks" was strictly sequential: the second task could not start until the first finished.
+     * Every measurement of parallel execution was therefore measuring the sum of the parts.
+     *
+     * Attempts are now started up to `maxConcurrency` at a time. Order is fixed by the ready-task
+     * sort (priority, then id), so which tasks are admitted is deterministic; only their overlap
+     * varies with runtime.
+     */
+    const concurrency = Math.max(1, options.maxConcurrency ?? 1);
+
+    // Start a detection wave: availability is probed once for the whole dispatch rather than once
+    // per execution, which is what made a "parallel" dispatch take the sum of its parts (P07-D-18).
+    this.scheduler.beginDetectionWave();
+
+    const dispatchOne = async (task: (typeof selected)[number]): Promise<TaskDispatchRecord> => {
       try {
         const result = await this.scheduler.execute(missionId, task.id, {
           preferredHarnessId: options.preferredHarnessId,
@@ -142,22 +179,29 @@ export class MissionTaskDispatcher {
           resourceGate: options.resourceGate,
           workspaceIsolator: options.workspaceIsolator,
         });
-
-        anyAttempted = true;
-        if (result.finalResult.status === 'COMPLETED') anyCompleted = true;
-        tasks.push({ taskId: task.id, result });
+        return { taskId: task.id, result };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        // The scheduler throws when no compatible harness is available. That is
-        // a blocked condition, not a crash, and it must be reported as such
-        // rather than silently consuming more loop iterations.
         const noHarness = /No compatible harness/i.test(message);
         if (noHarness) blockedReason = message;
-        tasks.push({
+        return {
           taskId: task.id,
           skipped: noHarness ? 'NO_ELIGIBLE_HARNESS' : 'DISPATCH_ERROR',
           error: message,
-        });
+        };
+      }
+    };
+
+    for (let index = 0; index < selected.length; index += concurrency) {
+      const wave = selected.slice(index, index + concurrency);
+      // All attempts in a wave are STARTED before any is awaited - the whole point of the change.
+      const recruited = await Promise.all(wave.map(dispatchOne));
+      for (const record of recruited) {
+        if (record.skipped === undefined) {
+          anyAttempted = true;
+          if (record.result?.finalResult.status === 'COMPLETED') anyCompleted = true;
+        }
+        tasks.push(record);
       }
     }
 

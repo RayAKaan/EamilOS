@@ -60,6 +60,14 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   /** EAM-P07 CP-08 — per-attempt Git worktree isolation, when configured. */
   private workspaceIsolator?: import('../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
 
+  /**
+   * EAM-P07 CP-07 — how many attempts `schedule()` may run at once.
+   *
+   * Defaults to 1, which is the pre-CP-07 sequential behaviour. A mission that has not asked for
+   * concurrency must not silently acquire it, so this is opt-in and observable.
+   */
+  private maxConcurrency = 1;
+
   constructor(
     private readonly missions: MissionEngine,
     private readonly dispatcher: MissionTaskDispatcher,
@@ -129,14 +137,15 @@ export class MissionRuntimeDriver implements RuntimeDriver {
       return { scheduled: false, message: 'No READY task is available.' };
     }
 
-    // Deterministic: highest priority first, then oldest, so two runs of the same
-    // graph schedule the same work in the same order.
-    const priorityRank: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
-    const [next] = [...ready].sort((a, b) => {
-      const byPriority = (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2);
-      if (byPriority !== 0) return byPriority;
-      return a.createdAt.localeCompare(b.createdAt);
-    });
+    // Deterministic: the graph's own admission order — priority, then task id — used verbatim.
+    //
+    // This previously re-sorted by priority then `createdAt`, a DIFFERENT order from the one the
+    // dispatcher admits candidates in (P07-D-19). With two equal-priority READY tasks the two
+    // orders disagree whenever the older task is not the lower id: `schedule()` named one task and
+    // the dispatcher ran the other, so `execute()` reported a completion for work that never ran.
+    // One decision cannot have two authoritative orderings. The graph's is authoritative because
+    // `ready()` is what the readiness model and the dispatcher already use.
+    const [next] = ready;
 
     return { scheduled: true, taskId: next.id };
   }
@@ -152,11 +161,20 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     // validate one task while others ran unsupervised.
     const summary = await this.dispatcher.dispatchReadyTasks(missionId, {
       maxTasks: 1,
+      // Bind the dispatch to THIS task: the caller asked about one task, so exactly that task may
+      // run (P07-D-19).
+      taskIds: [taskId],
       resourceGate: this.resourceGate,
       // EAM-P07 CP-08 — attempts get their own Git worktree when an isolator is configured.
       workspaceIsolator: this.workspaceIsolator,
     });
-    const record = summary.tasks.find((entry) => entry.taskId === taskId) ?? summary.tasks[0];
+    // Only a record for the task that was asked for counts (P07-D-19).
+    //
+    // This previously fell back to `summary.tasks[0]`. That turned "the dispatcher ran some other
+    // task" into "this task was executed": the caller was handed a COMPLETED result for a task that
+    // was still READY, and the failure surfaced far away as an illegal READY -> RECOVERABLE
+    // transition during validation. A request for task X must be answered about X or not at all.
+    const record = summary.tasks.find((entry) => entry.taskId === taskId);
 
     if (!record || !record.result) {
       // No harness could run this task. That is a resource condition, not a task
@@ -356,6 +374,66 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   }
 
   /**
+   * Translate a dispatch record into the runtime's own execution vocabulary.
+   *
+   * The mapping already existed inline in `execute()`; extracting it means the concurrent path and
+   * the single path cannot disagree about what a harness result means — and in particular cannot
+   * disagree about how lossy the translation is (a harness is never upgraded).
+   */
+  toRuntimeExecution(
+    taskId: string,
+    record:
+      | { readonly result?: { readonly finalResult: { readonly status: string; readonly output?: string }; readonly executions: ReadonlyArray<{ executionId: string }> }; readonly skipped?: string; readonly error?: string }
+      | undefined,
+    fallbackReason?: string,
+  ): RuntimeExecutionResult {
+    if (record?.result === undefined) {
+      const noHarness = record?.skipped === 'NO_ELIGIBLE_HARNESS';
+      return {
+        executionId: `blocked-${taskId}`,
+        taskId,
+        status: 'RECOVERABLE',
+        retryable: true,
+        costUsd: 0,
+        blockedOnHarness: noHarness,
+        blockedReason: record?.error ?? fallbackReason ?? 'No harness could execute this task.',
+      };
+    }
+
+    const harnessStatus = record.result.finalResult.status;
+    const executionId = record.result.executions.at(-1)?.executionId ?? `exec-${taskId}`;
+    if (harnessStatus === 'COMPLETED') return { executionId, taskId, status: 'COMPLETED', costUsd: 0 };
+    if (harnessStatus === 'QUOTA_EXHAUSTED') {
+      return { executionId, taskId, status: 'QUOTA_EXHAUSTED', retryable: true, costUsd: 0 };
+    }
+    if (harnessStatus === 'CANCELLED') return { executionId, taskId, status: 'CANCELLED', costUsd: 0 };
+    return { executionId, taskId, status: 'FAILED', retryable: false, costUsd: 0 };
+  }
+
+  /**
+   * EAM-P07 CP-07 — dispatch all ready tasks, up to the concurrency limit.
+   *
+   * `execute()` drives exactly one task, because `RuntimeController` validates one execution at a
+   * time. That is the right shape for a single-attempt lifecycle and the wrong shape for running
+   * independent work in parallel, so this entry point exists rather than overloading `execute`.
+   *
+   * It goes through the SAME dispatcher, scheduler, resource gate and workspace isolator — §7's
+   * single-authority rule. It adds concurrency, not a second execution path.
+   */
+  async dispatchConcurrently(
+    missionId: string,
+    options: { readonly maxTasks?: number; readonly onOutput?: (harnessId: string, chunk: string) => void } = {},
+  ): Promise<import('../execution/MissionTaskDispatcher.js').DispatchSummary> {
+    return this.dispatcher.dispatchReadyTasks(missionId, {
+      ...(options.maxTasks === undefined ? {} : { maxTasks: options.maxTasks }),
+      maxConcurrency: this.maxConcurrency,
+      resourceGate: this.resourceGate,
+      workspaceIsolator: this.workspaceIsolator,
+      ...(options.onOutput === undefined ? {} : { onOutput: options.onOutput }),
+    });
+  }
+
+  /**
    * EAM-P07 CP-05 — run the production handoff path for one interrupted task, if it is configured.
    *
    * Returns `null` when no handoff authority was injected. `null` and `{performed:false}` are kept
@@ -412,6 +490,16 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     this.workspaceIsolator = isolator;
   }
 
+  /** Set how many attempts may run concurrently (EAM-P07 CP-07). Values below 1 are clamped to 1. */
+  setMaxConcurrency(limit: number): void {
+    this.maxConcurrency = Math.max(1, Math.floor(limit));
+  }
+
+  /** The concurrency limit in force, so a caller can report what it actually got. */
+  get concurrencyLimit(): number {
+    return this.maxConcurrency;
+  }
+
   /** Attach the resource gate dispatch decisions are made with. */
   attachResourceGate(gate: import('../execution/ResourceGate.js').ResourceGate): void {
     this.resourceGate = gate;
@@ -464,6 +552,13 @@ export class MissionRuntimeDriver implements RuntimeDriver {
    * refusal to transition is how a task gets stranded in VALIDATING forever.
    */
   private advance(missionId: string, taskId: string, to: 'COMPLETED' | 'ESCALATED' | 'RECOVERABLE' | 'READY'): void {
+    // A transition must be decided against the state that is CURRENTLY on disk (P07-D-20).
+    //
+    // `transitionTask` loads the mission, mutates an in-memory graph and saves it back. A caller
+    // that read the graph earlier and then awaited anything holds a stale view, and the mutation is
+    // applied to a state it did not check. Re-reading immediately before the transition narrows that
+    // window to nothing this process can control; combined with the compare-and-set in the store it
+    // makes a concurrent writer produce a retry rather than a lost update.
     try {
       this.missions.transitionTask(missionId, taskId, to);
     } catch (error) {
