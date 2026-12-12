@@ -31,8 +31,9 @@
 | CP-09 | Conflict detection and integration foundation | **complete** (`d6770db`) — 13 tests, real Git merges/conflicts |
 | CP-10 | Competitive execution | **complete** (`2618920`) — 13 tests; selection on evidence, confidence counterfactual |
 | CP-11 | Collaborative execution | **complete** (`6c742b7`) — 18 tests; review kept distinct from verification |
-| CP-12 | Worker registration and discovery | **next** |
-| CP-13…CP-24 | — | not started |
+| CP-12 | Worker registration and discovery | **complete** (`59e212a`) — 16 tests + real-process registration + CLI exercised |
+| CP-13 | Distributed protocol and event reliability | **next** |
+| CP-14…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -101,9 +102,10 @@ counterfactuals were executed and observed to fail.
 
 ## 6. Next executable action
 
-Implement **CP-12 worker registration and discovery**: real worker identities, capability
-advertisement, registration liveness and expiry, and discovery that reports only workers that are
-actually reachable rather than workers that were once registered.
+Implement **CP-13 distributed protocol and event reliability**: attributable sender/mission/attempt
+identity on every message, schema rejection, duplicate suppression, delayed and reordered message
+safety, sequence-gap detection, replay and snapshot recovery, and reconnection reconciling worker
+incarnation and event position over a real transport.
 
 ## 7. Archive
 
