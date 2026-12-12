@@ -10,3 +10,4 @@ export * from './WorkerRegistry.js';
 export * from './EventProtocol.js';
 export * from './FencedOwnership.js';
 export * from './DistributedDispatch.js';
+export * from './DistributedRecovery.js';

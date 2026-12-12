@@ -2,7 +2,7 @@
 
 **Authority:** EAMILOS-FD-008 §9. Updated at every coherent milestone.
 **Branch:** `engineering/phase-07-parallel-distributed-execution`
-**Last updated:** CP-05b complete (`fb0dcee`)
+**Last updated:** CP-15 complete (`b6f9d5e`); stale fields reconciled against actual repo evidence under MD-009 §B.2
 
 ---
 
@@ -10,11 +10,19 @@
 
 | Field | Value |
 |---|---|
-| Current checkpoint | **CP-08 — Workspace and Git isolation** |
-| Candidate commit | `fb0dcee` |
+| Current checkpoint | **CP-16 — Distributed recovery and continuity** (next) |
+| Candidate commit | `b6f9d5e` |
 | Working tree | clean |
-| Completed this cycle | CP-05 (handoff caller), CP-05b (startup recovery) |
-| Full suite | 189 files / 1418 tests pass, 0 skipped |
+| Completed | CP-01 … CP-15 |
+| Full suite | **203 files / 1581 tests pass, 0 failed, 0 skipped** |
+| Type-check | `tsc --noEmit` 0 errors |
+| Branch | `engineering/phase-07-parallel-distributed-execution` |
+
+**Reconciliation note (MD-009 §B.2).** The fields above previously read "CP-08 / `fb0dcee` / clean /
+189 files / 1418 tests", which were correct at CP-05b and were left stale through ten further
+checkpoints. They were **not** reinterpreted as current: every value was re-established from the
+repository (branch, HEAD, `git status --porcelain`, and a full suite run) rather than carried forward.
+The duplicate CP-15 row below was also removed — CP-15 appeared once as `complete` and once as `next`.
 
 ## 2. Checkpoint states
 
@@ -35,8 +43,8 @@
 | CP-13 | Distributed protocol and event reliability | **complete** (`ff9ad2f`) — 17 tests incl. real TCP transport |
 | CP-14 | Leases, fencing and durable ownership | **complete** (`2d48d90`, corrected `94dd379`) — 12 tests; 4-process race is the counterfactual. D-25 fixed: see §8 |
 | CP-15 | Distributed dispatch and execution | **complete** (`b6f9d5e`) — 28 tests; end-to-end run across 2 real worker processes. Same-host only: §9 |
-| CP-15 | Distributed dispatch and execution | **next** |
-| CP-16…CP-24 | — | not started |
+| CP-16 | Distributed recovery and continuity | **next** — P07-AC-226…240 |
+| CP-17…CP-24 | — | not started |
 
 ## 3. Open defects
 
