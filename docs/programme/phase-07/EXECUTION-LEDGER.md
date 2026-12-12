@@ -10,11 +10,11 @@
 
 | Field | Value |
 |---|---|
-| Current checkpoint | **CP-18 — Optimization and fairness** (next) |
+| Current checkpoint | **CP-19 — CLI, TUI and terminal integration** (next) |
 | Candidate commit | `b6f9d5e` |
 | Working tree | clean |
 | Completed | CP-01 … CP-15 |
-| Full suite | **205 files / 1618 tests pass, 0 failed, 0 skipped** |
+| Full suite | **205 files / 1634 tests pass, 0 failed, 0 skipped** |
 | Type-check | `tsc --noEmit` 0 errors |
 | Branch | `engineering/phase-07-parallel-distributed-execution` |
 
@@ -45,8 +45,9 @@ The duplicate CP-15 row below was also removed — CP-15 appeared once as `compl
 | CP-15 | Distributed dispatch and execution | **complete** (`b6f9d5e`) — 28 tests; end-to-end run across 2 real worker processes. Same-host only: §9 |
 | CP-16 | Distributed recovery and continuity | **complete** (`bff0ac0`) — 18 tests; real killed worker + real replacement process. 227/228/238 are the counterfactuals: §10 |
 | CP-17 | Artifact admission and integration | **complete** (`af20266`) — 16 tests + 3 lock-contract tests; real Git merges. D-32 fixed: §12 |
-| CP-18 | Optimization and fairness | **next** — P07-AC-256… |
-| CP-19…CP-24 | — | not started |
+| CP-18 | Optimization and fairness | **complete** (`8fd6735`) — 16 tests; `optimal:false` by type. **Not yet called by the dispatch path**: §13 |
+| CP-19 | CLI, TUI and terminal integration | **next** — P07-AC-271… |
+| CP-20…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -258,6 +259,41 @@ The most consequential defect of this checkpoint, and it was mine:
 - "Independent verification" here means the verifier runs against the **merged revision** with the
   revision recorded beside the result. It does not mean an independent agent produced the verdict.
 - `target_busy` is a refusal, not a retry: the caller decides whether to wait.
+
+## 13. CP-18 measured evidence
+
+`SchedulingOptimization.test.ts` — 16 tests, `tsc` 0 errors, full suite **205 files / 1634 tests, 0
+failed, 0 skipped**, three consecutive runs. Isolated file ×10 ⇒ 16/16 every run.
+
+### The three dishonesties the module refuses
+
+| Temptation | How the module refuses it |
+|---|---|
+| Calling a heuristic "optimal" | `optimal` is typed as the literal `false`; the detail string says "not a proven optimum". Counterfactual (claim optimality) fails. |
+| Letting the heuristic widen eligibility | `rankReady` receives the graph's ready set and only reorders it. A CRITICAL task with an unmet dependency cannot appear. Counterfactual fails two tests. |
+| Treating an unknown duration as zero | `estimateMs` stays `undefined`; the reason string reads "duration unknown". Zero would make a task look instantaneous and jump the queue. Counterfactual fails. |
+
+### Counterfactuals, each executed and observed to fail
+
+| Injected defect | Tests that failed |
+|---|---|
+| ranking drawn from `all` instead of `ready` | 268, 259 (2 tests) |
+| unknown duration coerced to 0 | 257 |
+| `optimal: true` | 269 |
+| replan budget removed | 267 |
+
+### The gap this checkpoint leaves open, stated plainly
+
+**`rankReady` is not yet called by any production path.** `MissionEngine.readyTasks()` and
+`MissionTaskDispatcher` still use `TaskGraph.ready()`'s built-in (priority, id) sort. The policies,
+the per-task dispatch and the replan governor are implemented and component-verified at **L2**, not
+integrated at L3/L4. The default policy is deliberately identical to the existing ordering, so wiring
+it in cannot change current behaviour — but until it is wired, CP-18 is a capability, not a product
+behaviour. Wiring belongs with CP-19's dispatch-path work and is recorded here so it is not mistaken
+for done.
+
+Makespan figures come from `simulateSchedule`, which labels itself `synthetic: true`. They compare two
+orderings on one input; they are not measurements of real execution.
 
 ## 11. MD-009 reconciliation — Phase 08 prerequisite is ABSENT
 
