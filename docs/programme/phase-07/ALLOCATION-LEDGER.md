@@ -75,14 +75,20 @@ CP-01 is withheld rather than failed: 14 of its 15 requirements are satisfied, b
 (P07-AC-011) is the checkpoint's defining gap and FD-006 §5 prioritises its repair. It closes on repair,
 and the historical classification is preserved.
 
-**CP-05 note (added at `CP-05-PRODUCTION-HANDOFF.md`).** CP-05 now satisfies all fifteen §5 behaviours
-and carries the counterfactual §5 requires. **CP-01's weight is nevertheless NOT released here.** Its
-FAIL was P07-AC-011, and the CP-05 implementation supplies the missing production caller, but the
-invocation boundary reached is `MissionRuntimeDriver.recover` — not the startup-recovery path. A process
-killed without the runtime entering `RECOVERING` is still not detected on next start. Releasing CP-01
-before startup recovery exists would convert "the handoff has a production caller" into "P07-AC-011 is
-fully closed", which is the substitution FD-006 §5 forbids. CP-01 stays withheld until the startup
-recovery item (next in §6 order) lands.
+**CP-05 note (added at `CP-05-PRODUCTION-HANDOFF.md`).** CP-05 satisfies all fifteen §5 behaviours and
+carries the counterfactual §5 requires. The startup-recovery boundary it originally lacked has since
+landed (CP-05b, `cfaa322`): `mission run` scans for interrupted missions and continues them through
+the ordinary entry point, and a genuinely killed process is re-queued on the next invocation —
+observed in the built binary.
+
+**CP-01 remains WITHHELD, and the reason has narrowed.** Its only FAIL was P07-AC-011, whose missing
+production caller now exists at both boundaries. What still prevents a full PASS is environmental, not
+implementation: an end-to-end handoff to an *installed* coding harness is **BLOCKED under F-02**
+(no harness installed; installing one is prohibited). So P07-AC-011 moves from `FAIL` to
+**`BLOCKED`**, not to `PASS`. A checkpoint does not earn weight on BLOCKED either, so CP-01 stays at
+`earned 0` — but the distinction matters for the record: the defect is repaired, the verification is
+not completable under current constraints, and that is exactly the classification FD-006 §5 forbids
+dressing up as a founder-deferred external check.
 
 ---
 

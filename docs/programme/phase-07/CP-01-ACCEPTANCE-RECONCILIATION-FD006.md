@@ -131,3 +131,36 @@ Ten decisions authorised; all recorded and applied:
 | 10 | No Phase 08 | yes |
 
 None of these is treated as acceptance of Phase 06 or Phase 07.
+
+---
+
+## 5. Status update — P07-AC-011 (added at CP-05b, `cfaa322`)
+
+**Classification changed: `FAIL` → `BLOCKED`.** This is a narrowing, not a release.
+
+What changed: `composeHandoff` now has production callers at **both** boundaries —
+`MissionRuntimeDriver.recover` (CP-05) and startup recovery on `mission run` (CP-05b). The inherited
+implementation gap FD-006 §5 identified is closed, and the counterfactual (remove the invocation ⇒ the
+continuation workload fails) is demonstrated as a real configuration difference.
+
+What did **not** change: an end-to-end handoff to a real installed coding harness has never been
+observed, because **no harness is installed and F-02 forbids installing one**. Discovery in this
+environment reports all 35 harnesses `installed=false`; the resource authority therefore has no
+eligible resource and refuses every replacement. The product behaves correctly and says why.
+
+So the requirement is `BLOCKED`, not `PASS`:
+
+| | Before CP-05 | After CP-05b |
+|---|---|---|
+| production caller exists | **no** | **yes, both boundaries** |
+| counterfactual demonstrated | no | **yes** |
+| end-to-end handoff to an installed harness | never possible | **still not possible (F-02)** |
+| classification | `FAIL` | **`BLOCKED`** |
+| CP-01 weight earned | 0 | **0** |
+
+A BLOCKED requirement withholds checkpoint weight exactly as a FAIL does (§2). **Nothing is
+released.** The two other accounting properties of §2 remain in force: all 15 requirements are
+accounted for, and the truncated 13-row table is not the basis of the matrix.
+
+P07-AC-009 (installed-package smoke test) is in the same class: retry scheduled at CP-23, BLOCKED
+until then.
