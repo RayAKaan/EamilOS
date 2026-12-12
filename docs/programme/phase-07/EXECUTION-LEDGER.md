@@ -34,6 +34,7 @@
 | CP-12 | Worker registration and discovery | **complete** (`59e212a`) — 16 tests + real-process registration + CLI exercised |
 | CP-13 | Distributed protocol and event reliability | **complete** (`ff9ad2f`) — 17 tests incl. real TCP transport |
 | CP-14 | Leases, fencing and durable ownership | **complete** (`2d48d90`, corrected `94dd379`) — 12 tests; 4-process race is the counterfactual. D-25 fixed: see §8 |
+| CP-15 | Distributed dispatch and execution | **complete** (`b6f9d5e`) — 28 tests; end-to-end run across 2 real worker processes. Same-host only: §9 |
 | CP-15 | Distributed dispatch and execution | **next** |
 | CP-16…CP-24 | — | not started |
 
@@ -118,11 +119,55 @@ because every previous verification ran in the working tree **after** `npm run b
 | Restore verification | Fresh clone of `eamilos-phase07-cp14fix-20261212-1827.bundle` (HEAD `94dd379`, **no `dist/` present**): `tsc` clean, full suite **202 files / 1553 tests, 0 failed, 0 skipped**. |
 | Not claimed | This does not make `dist/` reproducible or remove the need to build before running the CLI. It makes the **test suite** independent of build output. A test that only passes after a build was not evidence; it was a local artifact. |
 
+## 9. CP-15 measured evidence
+
+`DistributedDispatch.test.ts` — 28 tests, `tsc` 0 errors, full suite **203 files / 1581 tests,
+0 failed, 0 skipped**, repeated 3× consecutively with no failure.
+
+The end-to-end evidence is two **distinct child process ids**, neither of which is the test process:
+`workerPids: [156656, 156657]` in the run recorded during authoring. A report of one pid, or of the
+test's own pid, would have meant the work did not leave the coordinator.
+
+### Counterfactuals, each executed and observed to fail
+
+| Injected defect | Tests that failed |
+|---|---|
+| `reserveSlot` skipped (the original "capacity is reported but never booked" bug) | 224 (both), 2 tests |
+| worker id not carried in the assignment (the original identity bug) | 224 (both), 2 tests |
+| full worker reported as `worker_stale` (the CP-12 conflation) | 221 ×2 |
+| cancellation fence check removed | 220 ×2 |
+
+### Defects found by building this checkpoint
+
+| # | Defect | Why it mattered |
+|---|---|---|
+| D-26 | `WorkerRegistry.canAccept` reported a **full** worker as `worker_stale` | Capacity was indistinguishable from liveness: a coordinator could not tell "the queue is busy" from "the machine is gone", and would plausibly replace a healthy worker. Split into `worker_capacity_exhausted`. |
+| D-27 | Capacity was **reported but never reserved** | Two placements in one wave both read `usedSlots: 0` and were both leased to a single-slot worker. Capacity that nobody books is not enforcement. Added `reserveSlot`/`releaseSlot`; release saturates at zero so a double release cannot over-commit. |
+| D-28 | The assignment carried **no worker id** | Every child fell back to the same placeholder sender, claimed sequence 1 of it, and CP-13's duplicate rule correctly dropped the second report. The dedupe was right; the identity was missing. |
+| D-29 | Cancellation **did not exist** | P07-AC-220 had no implementation at all. Added `cancel()`, which verifies the fence against the durable record *before* looking for a process — otherwise a stale cancellation would be refused as "no such attempt", reading like a bookkeeping error instead of an out-of-date request. |
+| D-30 | Observation sequence was **coordinator-global** | Sequence numbers are per (sender, incarnation). One counter made the second worker's stream start at 2, which the log treated as a gap and held — a two-worker run silently recorded one observation. |
+| D-31 | `DISTRIBUTED_PROTOCOL_VERSION` hard-coded `1` | Below the registry minimum of 2, so every placement failed with `protocol_incompatible` — a version number that reads like an authorisation bug. Now derived from `MINIMUM_PROTOCOL_VERSION`. |
+
+### What is explicitly NOT claimed (P07-AC-225)
+
+These workers are separate processes **on one host**. There is no remote transport, no remote shell,
+no peer authentication and no WAN path in `DistributedDispatch.ts` (asserted by a guard test that
+rejects `ssh`/`scp`/`rsync`/URL schemes and any `0.0.0.0` binding). The report type carries
+`topology: 'same-host'` and `multiMachine: false`, and its `detail` string says "this is
+multi-process, not multi-machine verification".
+
+No external AI provider is involved anywhere. The executor is injected; the tests inject a
+controlled module. A passing run proves dispatch, fencing, return and reporting — nothing about a
+model, and nothing about a second machine.
+
+Also not yet done: a worker does not write its result back through the fenced record, so a worker
+that dies mid-task leaves an EXPIRED lease and no partial result. That continuity problem is CP-16's.
+
 ## 6. Next executable action
 
-Implement **CP-15 distributed dispatch and execution**: a coordinator that selects only authorised
-eligible workers, places work across real processes with fencing, and executes an actual distributed
-mission end to end rather than in one event loop.
+Implement **CP-16 distributed recovery and continuity** (`P07-AC-226…`): what happens to an
+assignment when its worker process dies mid-task — recoverable partial results, replacement attempts
+under a new fencing generation, and the continuity handoff the CP-15 non-claim above leaves open.
 
 ## 7. Archive
 
