@@ -78,6 +78,18 @@ export const TaskNodeSchema = z.object({
   attempt: z.number().int().min(0).default(0),
   maxAttempts: z.number().int().min(0).default(3),
   idempotencyKey: z.string().min(1),
+  /**
+   * EAM-P07 CP-04 — the dependencies that are blocking this task, when it is BLOCKED.
+   *
+   * A block that cannot name its cause is indistinguishable from a bug. Recorded, not inferred at
+   * report time.
+   */
+  blockedBy: z.array(z.string()).optional(),
+  /**
+   * EAM-P07 CP-04 (P07-AC-058/059) — the graph revision this task was created or last re-parented
+   * under. Carried so a stale scheduling decision can be recognised as stale.
+   */
+  graphRevision: z.number().int().nonnegative().optional(),
   error: z.string().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
