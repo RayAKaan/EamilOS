@@ -77,6 +77,8 @@
 | AI harnesses installed | **none** — all 35 report `installed=false` |
 | F-02 | binding: no installs, no provider credentials, no charges |
 | Consequence | harness-backed end-to-end demonstrations must use controlled executable harnesses, not mocks |
+| `node-pty` native module | **fragile**: `npm ci` must complete (its postinstall builds `build/Release/pty.node`), and the sandbox has ~2 GB RAM. An interrupted install leaves the PTY tests failing at import. Recovery: `npm rebuild node-pty --build-from-source` in `node_modules/node-pty`. |
+| Memory discipline | a second full `npm ci` in another directory exhausted memory (58 MB free, load 14.6) and made `tsc` take minutes instead of ~17 s. Do not keep a restore-verification clone beside the working tree. |
 
 ## 5b. CP-07 measured evidence
 
