@@ -66,13 +66,23 @@ founder-authorised DEFERRED. BLOCKED or FAIL withholds the checkpoint's full wei
 |---|---|---|---|---|---|---|---|---|---|
 | CP-01 | 7 | 6.6667 | 6.8627 | 12 | 1 | 1 | **0** | **0** | withheld — P07-AC-011 FAIL |
 | CP-02 | 4 | 3.8095 | 3.9216 | 15 | 0 | 0 | **3.8095** | **3.9216** | complete |
-| CP-03 | 4 | 3.8095 | 3.9216 | in progress | | | | | open |
+| CP-03 | 4 | 3.8095 | 3.9216 | 15 | 0 | 0 | 3.8095 | 3.9216 | complete (`7a8a704`) |
+| CP-05 | 7 | 6.6667 | 6.8627 | 15 | 0 | 0 | 6.6667 | 6.8627 | complete; P07-AC-011 MET at CP-05 level (see limits) |
 | CP-04…CP-24 | — | — | — | not started | | | | | open |
-| **Total earned** | | | | | | | **3.8095** | **3.9216** | **of 100** |
+| **Total earned** | | | | | | | **14.2857** | **15.6863** | **of 100** |
 
 CP-01 is withheld rather than failed: 14 of its 15 requirements are satisfied, but the one that is not
 (P07-AC-011) is the checkpoint's defining gap and FD-006 §5 prioritises its repair. It closes on repair,
 and the historical classification is preserved.
+
+**CP-05 note (added at `CP-05-PRODUCTION-HANDOFF.md`).** CP-05 now satisfies all fifteen §5 behaviours
+and carries the counterfactual §5 requires. **CP-01's weight is nevertheless NOT released here.** Its
+FAIL was P07-AC-011, and the CP-05 implementation supplies the missing production caller, but the
+invocation boundary reached is `MissionRuntimeDriver.recover` — not the startup-recovery path. A process
+killed without the runtime entering `RECOVERING` is still not detected on next start. Releasing CP-01
+before startup recovery exists would convert "the handoff has a production caller" into "P07-AC-011 is
+fully closed", which is the substitution FD-006 §5 forbids. CP-01 stays withheld until the startup
+recovery item (next in §6 order) lands.
 
 ---
 

@@ -9,6 +9,7 @@ import type {
   RuntimeValidationResult,
 } from '../runtime/types.js';
 import type { MissionEvidence } from '../mission/types.js';
+import { attemptRecoveryHandoff, type RecoveryHandoffReport } from '../continuity/ProductionRecoveryHandoff.js';
 
 /**
  * EAM-P02 CP-03 / CP-07 / CP-09 — the production `RuntimeDriver`.
@@ -40,6 +41,23 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   /** EAM-P05 CP-01 — passed to every dispatch so mission tasks are routed like every other task. */
   private resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
 
+  /**
+   * EAM-P07 CP-05 / FD-006 §5 — the handoff authority, injected.
+   *
+   * Optional, and absent by default: a driver constructed without it recovers exactly as it did
+   * before (task returns to READY). That is what makes the CP-05 counterfactual honest — removing
+   * the production dependency is a real, constructible configuration, not a code edit made for the
+   * test. When present, recovery attempts a checkpointed handoff first.
+   */
+  private recoveryHandoff?: {
+    readonly backend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
+    readonly observer: import('../continuity/ProductionRecoveryHandoff.js').TerminalObserver | null;
+    readonly resourceGate: import('../execution/ResourceGate.js').ResourceGate;
+    readonly workspaceRoot: string;
+  };
+  /** What the last recovery handoff did. Read by callers that report recovery outcomes. */
+  private lastRecoveryHandoff: RecoveryHandoffReport | null = null;
+
   constructor(
     private readonly missions: MissionEngine,
     private readonly dispatcher: MissionTaskDispatcher,
@@ -56,7 +74,16 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   static create(
     missions: MissionEngine,
     registry?: HarnessRegistry,
-    options: { resourceGate?: import('../execution/ResourceGate.js').ResourceGate } = {},
+    options: {
+      resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
+      /** Enables the production handoff path on recovery. Omit to recover without handoff. */
+      recoveryHandoff?: {
+        readonly backend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
+        readonly observer: import('../continuity/ProductionRecoveryHandoff.js').TerminalObserver | null;
+        readonly resourceGate: import('../execution/ResourceGate.js').ResourceGate;
+        readonly workspaceRoot: string;
+      };
+    } = {},
   ): MissionRuntimeDriver {
     const dispatcher = new MissionTaskDispatcher(
       missions,
@@ -66,6 +93,7 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     const driver = new MissionRuntimeDriver(missions, dispatcher);
     // EAM-P05 CP-01 — stored, not consulted here; `drive` is the only caller that dispatches.
     driver.resourceGate = options.resourceGate;
+    driver.recoveryHandoff = options.recoveryHandoff;
     return driver;
   }
 
@@ -236,24 +264,126 @@ export class MissionRuntimeDriver implements RuntimeDriver {
       if (recoverable.length === 0) {
         return { recovered: true, message: 'No interrupted task needed recovery.' };
       }
-      // Interrupted attempts are returned to the queue rather than assumed done.
+      // --- EAM-P07 CP-05: attempt a checkpointed handoff for each interrupted task. -------------
+      //
+      // This is the production caller §5 requires. It runs BEFORE re-queueing, because re-queueing
+      // cold is the behaviour the handoff is meant to improve on: the replacement resumes from a
+      // verified checkpoint instead of re-deriving the work from nothing.
+      //
+      // A refused or skipped handoff is NOT fatal. Re-queueing below is the pre-existing, correct
+      // fallback, and a handoff that fails must not degrade recovery into no recovery. What must not
+      // happen is a handoff being *claimed* when it did not occur — hence the report is stored and
+      // the message says which of the two paths was taken.
+      const handoffNotes: string[] = [];
       for (const task of recoverable) {
-        try {
-          this.advance(missionId, task.id, 'READY');
-        } catch {
-          // A task already past the point of recovery is left as it is rather than
-          // forced into a state the transition table forbids.
+        const report = await this.recoverWithHandoff(missionId, task.id);
+        if (report !== null && report.performed) {
+          this.lastRecoveryHandoff = report;
+          handoffNotes.push(
+            `task '${task.id}' continued in attempt '${report.continuationWorkload?.toAttemptId}' ` +
+              `from checkpoint ${report.continuationWorkload?.checkpointId}`,
+          );
+          continue; // The replacement owns this task now; it is not returned to READY.
+        }
+        handoffNotes.push(
+          `task '${task.id}' handoff not performed (${report?.skippedReason ?? 'handoff authority not configured'})`,
+        );
+      }
+
+      // Interrupted attempts are returned to the queue rather than assumed done.
+      //
+      // DEFECT FIXED HERE (P07-D-05): this loop used to call `advance(..., 'READY')` once per task
+      // and swallow the error. But `TRANSITIONS.RUNNING` in TaskGraph does not include READY - a task
+      // interrupted mid-RUNNING must go RUNNING -> RECOVERABLE -> READY. So the single call always
+      // threw, the catch hid it, and recovery reported "Returned N interrupted task(s) to READY"
+      // having returned NONE OF THEM. The task sat in RUNNING forever while the runtime believed it
+      // had been re-queued. Two things were wrong: the illegal direct transition, and a message that
+      // asserted an outcome no code had verified.
+      const requeued: string[] = [];
+      const stuck: string[] = [];
+      for (const task of recoverable) {
+        if (this.requeueToReady(missionId, task.id, task.state)) {
+          requeued.push(task.id);
+        } else {
+          stuck.push(`${task.id} (still ${task.state})`);
         }
       }
+
       return {
         recovered: true,
-        taskId: recoverable[0].id,
-        message: `Returned ${recoverable.length} interrupted task(s) to READY.`,
+        taskId: requeued[0] ?? recoverable[0].id,
+        message:
+          `Returned ${requeued.length} of ${recoverable.length} interrupted task(s) to READY` +
+          (stuck.length > 0 ? `; ${stuck.length} could not be re-queued: ${stuck.join(', ')}` : '') +
+          `. Handoff: ${handoffNotes.join('; ')}.`,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { recovered: false, message: `Mission state could not be read: ${message}` };
     }
+  }
+
+  /**
+   * Walk an interrupted task back to READY along transitions the graph actually permits.
+   *
+   * Returns whether the task ended in READY. Reported as a boolean rather than thrown, so the
+   * caller can say how many were really re-queued instead of how many it tried.
+   */
+  private requeueToReady(missionId: string, taskId: string, state: string): boolean {
+    if (state === 'READY') return true;
+    // The only states in `recoverable` are RECOVERABLE, CLAIMED and RUNNING.
+    const path: Array<'READY'> = [];
+    if (state === 'RUNNING') {
+      // RUNNING -> RECOVERABLE -> READY
+      try {
+        this.advance(missionId, taskId, 'RECOVERABLE');
+      } catch {
+        return false;
+      }
+    }
+    // CLAIMED -> READY and RECOVERABLE -> READY are both directly permitted.
+    try {
+      this.advance(missionId, taskId, 'READY');
+      path.push('READY');
+    } catch {
+      return false;
+    }
+    return path.length === 1;
+  }
+
+  /**
+   * EAM-P07 CP-05 — run the production handoff path for one interrupted task, if it is configured.
+   *
+   * Returns `null` when no handoff authority was injected. `null` and `{performed:false}` are kept
+   * distinct on purpose: "this driver does not hand off at all" is a different fact from "it tried
+   * and the coordinator refused", and only the second one is evidence about admissibility.
+   */
+  private async recoverWithHandoff(
+    missionId: string,
+    taskId: string,
+  ): Promise<RecoveryHandoffReport | null> {
+    const authority = this.recoveryHandoff;
+    if (authority === undefined) return null;
+
+    const report = await attemptRecoveryHandoff({
+      workspaceRoot: authority.workspaceRoot,
+      missionId,
+      taskId,
+      backend: authority.backend,
+      observer: authority.observer,
+      resourceGate: authority.resourceGate,
+      // `lastCheckpointId` lives on the RUNTIME snapshot, which this driver does not hold; the
+      // mission snapshot has no such field. The handoff writes and verifies its own checkpoint, so
+      // nothing is lost by not passing a recorded id here - and passing a fabricated one would have
+      // been worse than passing none.
+    });
+    this.lastRecoveryHandoff = report;
+    return report;
+  }
+
+  /** The most recent recovery handoff report, or `null` if none has run. */
+  get recoveryHandoffReport(): RecoveryHandoffReport | null {
+    return this.lastRecoveryHandoff;
   }
 
   async isComplete(missionId: string): Promise<boolean> {
