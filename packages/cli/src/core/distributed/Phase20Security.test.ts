@@ -241,6 +241,35 @@ describe('CP-20 §4.3 — replay cannot restore stale authority (P07-AC-290)', (
     expect(registry.inspect('t1').lease!.ownerId).toBe('b');
   });
 
+  it('CF-4: the SAME lease presented at a stale generation is refused', () => {
+    /**
+     * The generation check is the LAST of the fence's checks: `no_lease`, then leaseId, then released,
+     * then expired, then generation. A replay that reuses the SAME lease id with an old generation is
+     * the only shape that reaches it, and the first version of this test used a different lease id —
+     * which was refused at the leaseId check, so removing the generation comparison changed nothing
+     * and the counterfactual came back green. The fixture now isolates the one check under test.
+     */
+    const registry = new OwnershipRegistry({ stateDir: join(root, 'ownership3') });
+    const acquired = registry.acquire({ taskId: 't-fence', ownerId: 'a', ownerIncarnationId: 'i1', ttlMs: 60_000 });
+    expect(acquired.ok).toBe(true);
+    if (!acquired.ok) return;
+
+    // Same lease, same owner, but a generation from before this lease existed.
+    const stale = acquired.lease.generation - 1;
+    const result = registry.renew({ taskId: 't-fence', leaseId: acquired.lease.leaseId, generation: stale });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.refusal.code).toBe('stale_generation');
+      if (result.refusal.code === 'stale_generation') {
+        // Naming both generations is what makes the refusal diagnosable rather than mysterious.
+        expect(result.refusal.presentedGeneration).toBe(stale);
+        expect(result.refusal.authoritativeGeneration).toBe(acquired.lease.generation);
+      }
+    }
+    // The current generation still works, so the refusal is about the generation and nothing else.
+    expect(registry.renew({ taskId: 't-fence', leaseId: acquired.lease.leaseId, generation: acquired.lease.generation }).ok).toBe(true);
+  });
+
   it('advances the fence on every acquisition, so an old holder is never silently current', () => {
     const registry = new OwnershipRegistry({ stateDir: join(root, 'ownership2') });
     const generations: number[] = [];
