@@ -28,8 +28,9 @@
 | CP-06 | Resource-aware concurrent admission | **complete** (`b36ff03`) — `ready()` deterministic (priority,id) |
 | CP-07 | Local parallel execution | **complete** (`b36ff03`) — measured overlap, 2708ms → 927ms |
 | CP-08 | Workspace isolation | **complete** (`62eaa9f`) — 20/20, real worktrees + real merge conflict |
-| CP-09 | Distributed execution | **next** |
-| CP-10…CP-24 | — | not started |
+| CP-09 | Conflict detection and integration foundation | **complete** (`d6770db`) — 13 tests, real Git merges/conflicts |
+| CP-10 | Competitive execution | **next** |
+| CP-11…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -93,9 +94,9 @@ counterfactuals were executed and observed to fail.
 
 ## 6. Next executable action
 
-Implement **CP-09 distributed execution**: a real multi-process/multi-node cooperative run over
-local OS processes — no mocks — with the scheduler, leases and workspace isolation exercised across
-process boundaries rather than inside one event loop.
+Implement **CP-10 competitive execution**: authorised policy gate, bounded candidate count, distinct
+attempt identities, independently isolated workspaces, independent evidence per candidate, and an
+evaluation that selects on evidence rather than on order.
 
 ## 7. Archive
 
