@@ -10,11 +10,11 @@
 
 | Field | Value |
 |---|---|
-| Current checkpoint | **CP-16 — Distributed recovery and continuity** (next) |
+| Current checkpoint | **CP-17 — Artifact admission and integration** (next) |
 | Candidate commit | `b6f9d5e` |
 | Working tree | clean |
 | Completed | CP-01 … CP-15 |
-| Full suite | **203 files / 1581 tests pass, 0 failed, 0 skipped** |
+| Full suite | **204 files / 1599 tests pass, 0 failed, 0 skipped** |
 | Type-check | `tsc --noEmit` 0 errors |
 | Branch | `engineering/phase-07-parallel-distributed-execution` |
 
@@ -43,8 +43,9 @@ The duplicate CP-15 row below was also removed — CP-15 appeared once as `compl
 | CP-13 | Distributed protocol and event reliability | **complete** (`ff9ad2f`) — 17 tests incl. real TCP transport |
 | CP-14 | Leases, fencing and durable ownership | **complete** (`2d48d90`, corrected `94dd379`) — 12 tests; 4-process race is the counterfactual. D-25 fixed: see §8 |
 | CP-15 | Distributed dispatch and execution | **complete** (`b6f9d5e`) — 28 tests; end-to-end run across 2 real worker processes. Same-host only: §9 |
-| CP-16 | Distributed recovery and continuity | **next** — P07-AC-226…240 |
-| CP-17…CP-24 | — | not started |
+| CP-16 | Distributed recovery and continuity | **complete** (`bff0ac0`) — 18 tests; real killed worker + real replacement process. 227/228/238 are the counterfactuals: §10 |
+| CP-17 | Artifact admission and integration | **next** — P07-AC-241… |
+| CP-18…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -170,6 +171,81 @@ model, and nothing about a second machine.
 
 Also not yet done: a worker does not write its result back through the fenced record, so a worker
 that dies mid-task leaves an EXPIRED lease and no partial result. That continuity problem is CP-16's.
+
+## 10. CP-16 measured evidence
+
+`DistributedRecovery.test.ts` — 18 tests, `tsc` 0 errors, full suite **204 files / 1599 tests, 0
+failed, 0 skipped**, three consecutive runs. Isolated file ×10 ⇒ 18/18 every run.
+
+### The invariant this checkpoint exists for
+
+**A lease expiring is not a process ending.** Expiry means the holder stopped renewing, which is also
+what a paused process, a debugger breakpoint, a suspended container and a lost connection look like.
+Treating expiry as termination is precisely how two processes come to run one task against one
+workspace. `decideRecovery` therefore refuses on evidence, not on elapsed time:
+
+| Observation | Decision | Requirement |
+|---|---|---|
+| Process not observable | `ownership_unknown` — **blocks** | P07-AC-227, 228 |
+| Process running, lease lapsed | `still_running` — blocks | P07-AC-228 |
+| Observed exit or signal | replacement generation authorised | P07-AC-226, 232 |
+| Work cancelled | `work_cancelled` — never resurrected | P07-AC-238 |
+| Generation already advanced | `stale_fence` — no second replacement | P07-AC-237 |
+
+### Counterfactuals, each executed and observed to fail
+
+| Injected defect | Test that failed |
+|---|---|
+| unobservable holder treated as terminated | 228 unobservable-blocks |
+| cancelled work allowed to recover | 238 |
+| stale fence accepted | 237 idempotency |
+| checkpoint gap ignored | 230 gap-named |
+
+### Reuse, not duplication
+
+The handoff authority is Phase 05's `performProductionHandoff`; attempt identity and the
+`live`/`ended`/`unknown` vocabulary are Phase 05's `DurableAttemptRegistry`. This checkpoint adds the
+**decision** of whether recovery is permitted and the **durable record** of what a dead attempt
+achieved. It does not add a second handoff path, a second ownership authority or a second attempt
+registry.
+
+### Honest scope limits
+
+- Workers are processes on **one host**. "Termination" is an observed exit or signal, never a remote
+  machine being unreachable.
+- P07-AC-234 is satisfied at the level of a real replacement **process** receiving portable context.
+  A full replacement routed through `performProductionHandoff` in production composition is **not**
+  verified here; that is CP-22's integrated demonstration, and it is recorded as outstanding.
+- No external provider is involved anywhere.
+
+## 11. MD-009 reconciliation — Phase 08 prerequisite is ABSENT
+
+MD-009 §B.7 directs that Phase 08 be executed in full, and §B.8 makes Phase 09 conditional on it.
+Phase 08 **does not exist in this repository**:
+
+| Searched | Result |
+|---|---|
+| `docs/programme/phase-08/` | absent — no directory |
+| Any MD-008 / MASTER-DIRECTIVE-008 text | absent |
+| Phase 08 checkpoints / acceptance requirements | absent |
+| Phase 08 graph implementation | absent (`cognitive-graph/` is a different artefact) |
+| References to Phase 08 | `MASTER-IMPLEMENTATION-ROADMAP.md:229` ("Graph engineering (9 %)"), `DECISION-REGISTER.md` C-4 — both describe it as a **future build** |
+
+MD-009 §B.7 also forbids replacing the original MD-008 acceptance requirements with its own summary,
+and §AD fixes exactly 360 Phase 08 requirements I cannot enumerate from this repository without
+inventing them. Inventing 24 checkpoints and 360 requirement identifiers would be fabrication of the
+acceptance basis — the one thing the programme's own governance forbids most plainly.
+
+**Consequence.** Phase 08 cannot be completed from this repository's materials, and Phase 09's
+progression gate (§B.8 items 10–15: executable graph compilation, durable graph execution, graph
+cancellation, graph recovery, immutable graph revision pinning) has no foundation to build on.
+Phase 09 CP-01 is therefore BLOCKED at P09-AC-011/012 and cannot reach CP-07 (authoritative graph
+invocation) or CP-16 (loops invoking pinned graph revisions) without it.
+
+**What was done instead of inventing a specification.** Phase 07 continued, which is authorised by
+§B.5 and gives Phase 08 a stronger foundation. This is recorded as a genuine founder-decision
+blocker requiring the MD-008 text, per §AP's escalation list ("destructive repository operations",
+"mandatory requirements impossible within existing authorization").
 
 ## 6. Next executable action
 
