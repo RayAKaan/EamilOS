@@ -12,9 +12,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as esbuild from 'esbuild';
 import { OwnershipRegistry, deathFromUnreachability } from './FencedOwnership.js';
 
 const short = Math.random().toString(36).slice(2, 8);
@@ -282,9 +283,27 @@ describe('CP-14 — adversarial concurrency with real processes (P07-AC-210)', (
 
     // The children run against the BUILT module: each is a separate OS process with its own memory,
     // competing for one on-disk record.
-    const modulePath = join(process.cwd(), 'dist', 'core', 'distributed', 'FencedOwnership.js');
+    // The children run against the SOURCE module, obtained by bundling it once with esbuild.
+    //
+    // `dist/` is not in the repository, so a test that imported it passed only in a built checkout and
+    // failed for anyone who cloned the bundle and ran the suite — which is exactly what happened when
+    // this checkpoint's archive was restore-verified. Bundling the committed source at test time makes
+    // the test depend only on what is in Git.
+    const modulePath = join(process.cwd(), 'src', 'core', 'distributed', 'FencedOwnership.ts');
+    const built = join(root, 'fenced-ownership.mjs');
+    await esbuild.build({
+      entryPoints: [modulePath],
+      outfile: built,
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      external: ['node:*'],
+      logLevel: 'silent',
+    });
+    expect(existsSync(built)).toBe(true);
+
     const script = `
-      import { OwnershipRegistry } from ${JSON.stringify(modulePath)};
+      import { OwnershipRegistry } from ${JSON.stringify(`file://${built}`)};
       import { spawn } from 'node:child_process';
       import fs from 'node:fs';
       const [stateDir, workerId, barrierPath, taskId] = process.argv.slice(2);
@@ -314,6 +333,8 @@ describe('CP-14 — adversarial concurrency with real processes (P07-AC-210)', (
     `;
     const scriptPath = join(root, 'claim.mjs');
     writeFileSync(scriptPath, script, 'utf8');
+    // The children run against the BUILT module: each is a separate OS process with its own memory,
+    // competing for one on-disk record.
 
     const { spawn } = require('node:child_process') as typeof import('node:child_process');
     const workers = ['worker-1', 'worker-2', 'worker-3', 'worker-4'];
