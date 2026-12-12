@@ -197,6 +197,24 @@ export class MissionControl {
   }
 
   /**
+   * EAM-P07 CP-09 — integrate a mission's completed work into a branch.
+   *
+   * The ordinary entry point: `mission integrate` calls this, and it goes through the same driver
+   * the runtime uses, so the worktrees it integrates are the ones the attempts actually worked in.
+   */
+  async integrate(
+    missionId: string,
+    options: { readonly target?: string } = {},
+  ): Promise<import('../integration/ChangesetIntegration.js').IntegrationRecord> {
+    const snapshot = this.missions.snapshot(missionId);
+    const driver = this.driverFor(snapshot.mission.workingDir);
+    return driver.integrate(missionId, {
+      repositoryRoot: snapshot.mission.workingDir,
+      ...(options.target === undefined ? {} : { target: options.target }),
+    });
+  }
+
+  /**
    * Set how many independent attempts may run at once (EAM-P07 CP-07).
    *
    * Defaults to 1 — strictly sequential — and is opt-in, so a mission that never asked for

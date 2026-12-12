@@ -411,6 +411,93 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   }
 
   /**
+   * EAM-P07 CP-09 — integrate the completed attempts' changesets into a target branch.
+   *
+   * This is the production caller for the CP-09 changeset layer, and it deliberately works from
+   * what CP-08 recorded rather than from a fresh list of guesses: every attempt that ran under a
+   * workspace isolator has a worktree path, a branch and a base revision in the workspace index, and
+   * those are the facts integration is built on.
+   *
+   * The dependency order comes from the mission's own task graph — the same ordering the dispatcher
+   * admits work in — so integration cannot reorder work relative to the dependencies it was
+   * dispatched under.
+   *
+   * Refusals are reported, not thrown. Integration that finds a conflict has done its job; the
+   * caller decides whether to escalate.
+   */
+  async integrate(missionId: string, options: {
+    readonly target?: string;
+    readonly repositoryRoot?: string;
+    readonly predictedScope?: (taskId: string) => readonly string[] | undefined;
+  } = {}): Promise<import('../integration/ChangesetIntegration.js').IntegrationRecord> {
+    const { ChangesetInspector, GitIntegrator, integrateChangesets, planIntegration } = await import(
+      '../integration/ChangesetIntegration.js'
+    );
+    const isolator = this.workspaceIsolator;
+    const snapshot = this.missions.snapshot(missionId);
+    const repositoryRoot = options.repositoryRoot ?? snapshot.mission.workingDir;
+
+    if (isolator === undefined) {
+      throw new Error(
+        'Integration requires a workspace isolator: without per-attempt worktrees there is nothing to integrate.',
+      );
+    }
+
+    // Candidates come from the workspace RECORDS, not from guesses about task fields.
+    //
+    // A worktree record carries the three facts integration needs and cannot safely re-derive:
+    // the branch the attempt worked on, the revision it was cut from, and the mission/task/attempt
+    // identity that ties it to graph state. Re-deriving an attempt id from a task would be a guess,
+    // and a wrong guess would integrate somebody else's work under this task's name.
+    const completedTasks = new Set(
+      snapshot.tasks.filter((task) => task.state === 'COMPLETED').map((task) => task.id),
+    );
+
+    const inspector = new ChangesetInspector(repositoryRoot);
+    const changesets: import('../integration/ChangesetIntegration.js').Changeset[] = [];
+
+    // Newest attempt per task wins: an earlier generation's changes were superseded, and
+    // integrating both would apply the same work twice.
+    type WorkspaceRecord = ReturnType<typeof isolator.list>[number];
+    const latestByTask = new Map<string, WorkspaceRecord>();
+    for (const record of isolator.list()) {
+      if (record.identity.missionId !== missionId) continue;
+      if (!completedTasks.has(record.identity.taskId)) continue;
+      if (record.releasedAt !== undefined && record.releaseReason === 'reaped') continue;
+      const current = latestByTask.get(record.identity.taskId);
+      if (current === undefined || current.identity.generation < record.identity.generation) {
+        latestByTask.set(record.identity.taskId, record);
+      }
+    }
+
+    for (const record of latestByTask.values()) {
+      const predicted = options.predictedScope?.(record.identity.taskId);
+      const inspection = isolator.inspect(record.identity);
+      changesets.push(
+        await inspector.inspect({
+          attemptId: record.identity.attemptId,
+          taskId: record.identity.taskId,
+          branch: record.branch,
+          baseRevision: record.baseRevision,
+          ...(predicted === undefined ? {} : { predictedScope: predicted }),
+          dirty: inspection.dirty.length > 0,
+        }),
+      );
+    }
+
+    // Dependency order from the graph itself, so integration ordering matches admission ordering.
+    const dependencyOrder = snapshot.tasks.map((task) => task.id);
+
+    const plan = planIntegration({ changesets, dependencyOrder });
+    return integrateChangesets({
+      integrator: new GitIntegrator(repositoryRoot),
+      target: options.target ?? 'main',
+      plan,
+      dependencyOrder,
+    });
+  }
+
+  /**
    * EAM-P07 CP-07 — dispatch all ready tasks, up to the concurrency limit.
    *
    * `execute()` drives exactly one task, because `RuntimeController` validates one execution at a

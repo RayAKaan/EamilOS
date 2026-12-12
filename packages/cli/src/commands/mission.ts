@@ -282,6 +282,50 @@ export function registerMissionCommand(program: Command): void {
       printStatus(value);
     });
 
+  // EAM-P07 CP-09 — bring a mission's completed attempt work back together.
+  //
+  // This is the operator-facing form of integration: it reads what each attempt actually changed in
+  // its own worktree, detects overlap and shared-configuration risk, orders by dependency, and then
+  // performs real Git merges. A conflict is reported as a conflict, with the paths Git named, rather
+  // than resolved silently.
+  mission.command('integrate <missionId>')
+    .description('Integrate completed attempts into a branch using real Git merges')
+    .option('--target <branch>', 'Branch to integrate into', 'main')
+    .option('--json', 'Output JSON')
+    .action(async (missionId: string, options: { target: string; json?: boolean }) => {
+      const record = await missionControl().integrate(missionId, { target: options.target });
+      if (options.json) return output(record, true);
+
+      console.log(`Integrating into '${record.target}'`);
+      console.log(`Order: ${record.order.join(' -> ') || '(none)'}`);
+      if (record.integrated.length > 0) {
+        console.log('\nIntegrated:');
+        for (const entry of record.integrated) {
+          console.log(`  ${entry.taskId} (attempt ${entry.attemptId}) -> ${entry.mergeRevision.slice(0, 12)}`);
+        }
+      }
+      if (record.skipped.length > 0) {
+        console.log('\nNot integrated:');
+        for (const entry of record.skipped) {
+          console.log(`  ${entry.taskId}: ${entry.reason}`);
+        }
+      }
+      const structural = record.conflicts.filter((signal) => signal.kind !== 'shared_configuration');
+      const config = record.conflicts.filter((signal) => signal.kind === 'shared_configuration');
+      if (structural.length > 0) {
+        console.log('\nConflicts detected:');
+        for (const signal of structural) {
+          console.log(`  ${signal.kind}: ${signal.paths.join(', ')} (${signal.left} vs ${signal.right})`);
+        }
+      }
+      if (config.length > 0) {
+        console.log('\nShared configuration changed by more than one changeset — run combined verification:');
+        for (const signal of config) console.log(`  ${signal.paths.join(', ')}`);
+      }
+      // A refusal is not success. The exit code says so, so a script cannot mistake it.
+      if (record.skipped.length > 0) process.exitCode = 1;
+    });
+
   mission.command('pause <missionId>')
     .description('Pause a mission')
     .option('--json', 'Output JSON')
