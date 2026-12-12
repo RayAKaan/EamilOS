@@ -33,7 +33,7 @@
 | CP-11 | Collaborative execution | **complete** (`6c742b7`) — 18 tests; review kept distinct from verification |
 | CP-12 | Worker registration and discovery | **complete** (`59e212a`) — 16 tests + real-process registration + CLI exercised |
 | CP-13 | Distributed protocol and event reliability | **complete** (`ff9ad2f`) — 17 tests incl. real TCP transport |
-| CP-14 | Leases, fencing and durable ownership | **complete** (`2d48d90`) — 12 tests; 4-process race is the counterfactual |
+| CP-14 | Leases, fencing and durable ownership | **complete** (`2d48d90`, corrected `94dd379`) — 12 tests; 4-process race is the counterfactual. D-25 fixed: see §8 |
 | CP-15 | Distributed dispatch and execution | **next** |
 | CP-16…CP-24 | — | not started |
 
@@ -101,6 +101,22 @@ Timings are real wall clock in this environment, not estimates.
 counterfactual proving the sequential default gives peak 1. `DispatchTargeting.test.ts`
 pins P07-D-19/D-20 using fixed ids chosen so the two orderings provably disagree; both
 counterfactuals were executed and observed to fail.
+
+## 8. D-25 — a test that depended on unbuilt build output (CLOSED)
+
+Restore-verifying the CP-14 archive exposed a defect that every previous verification had missed,
+because every previous verification ran in the working tree **after** `npm run build`.
+
+| | |
+|---|---|
+| Symptom | A fresh clone of the bundle failed `lets exactly ONE of several real processes win each simultaneous claim` with `ERR_MODULE_NOT_FOUND` on `dist/core/distributed/FencedOwnership.js`. |
+| Cause | The race test spawned children that imported the **built** module. `dist/` is build output and is not committed, so the test depended on a step that is not part of the repository. |
+| Scope | Not one test. `src/core/state/FileLock.test.ts` had the same defect — its four-process lost-update test failed in a clean clone. The CP-03 archive had been reported as verified; it was not reproducible either. |
+| Fix (`ffaad75`, `94dd379`) | Child processes now import the **committed source**, bundled at test time with esbuild into a temp dir. Nothing in the test suite references `dist/` by path any more (checked by grep). |
+| Proof the fix did not weaken the tests | CP-14: `withFileLock` replaced by a direct call ⇒ race fails with **2 and 3 winners** across two runs. CP-03: `TaskStore.save` called without `withFileLock` ⇒ loses `claim-A` and `claim-B`. Both counterfactuals still fail, so the tests still measure what they claim. |
+| Isolated repetition | CP-14 file ×10 ⇒ 12/12 every run. |
+| Restore verification | Fresh clone of `eamilos-phase07-cp14fix-20261212-1827.bundle` (HEAD `94dd379`, **no `dist/` present**): `tsc` clean, full suite **202 files / 1553 tests, 0 failed, 0 skipped**. |
+| Not claimed | This does not make `dist/` reproducible or remove the need to build before running the CLI. It makes the **test suite** independent of build output. A test that only passes after a build was not evidence; it was a local artifact. |
 
 ## 6. Next executable action
 
