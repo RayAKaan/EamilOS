@@ -218,13 +218,24 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     const created = runCli(['mission', 'create', 'terminal association', '--dir', project, '--json']);
     const mission = JSON.parse(created.stdout) as { id: string };
 
+    // The association store validates against the REAL mission, so the test must use a real task.
+    // (Before CP-19 §3.1 it accepted any string — which was the defect.)
+    //
+    // `mission.taskIds` on the create response is empty: tasks are recorded in the snapshot's `tasks`
+    // array, which `mission status --json` exposes. Read them from there rather than assuming.
+    const status = JSON.parse(runCli(['mission', 'status', mission.id, '--json']).stdout) as {
+      execution: { tasks: { taskId: string }[] };
+    };
+    const taskId = status.execution.tasks[0]?.taskId;
+    expect(taskId).toBeTruthy();
+
     // Before: no associations, and the command says so plainly.
     const before = runCli(['mission', 'terminals', '--mission', mission.id]);
     expect(before.status).toBe(0);
     expect(before.stdout).toContain('No terminal associations recorded');
 
     // Record one. This must not start a process — the command has no launch path at all.
-    const recorded = runCli(['mission', 'record-terminal', mission.id, 'task-1', 'attempt-1', 't7']);
+    const recorded = runCli(['mission', 'record-terminal', mission.id, taskId!, 'attempt-1', 't7']);
     expect(recorded.status).toBe(0);
     expect(recorded.stdout).toContain('No process was launched');
 
@@ -233,7 +244,20 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     expect(after.status).toBe(0);
     const associations = JSON.parse(after.stdout) as { taskId: string; attemptId: string; address: string }[];
     expect(associations).toHaveLength(1);
-    expect(associations[0]).toMatchObject({ taskId: 'task-1', attemptId: 'attempt-1', address: 't7' });
+    expect(associations[0]).toMatchObject({ taskId: taskId!, attemptId: 'attempt-1', address: 't7' });
+  }, 120_000);
+
+  it('279: an association for a task that is not in the mission is REFUSED', () => {
+    const project = join(root, 'project4b');
+    gitInit(project);
+    const created = runCli(['mission', 'create', 'refused association', '--dir', project, '--json']);
+    const mission = JSON.parse(created.stdout) as { id: string };
+
+    // The pre-CP-19§3.1 behaviour: this would have been written and then reported as fact.
+    const refused = runCli(['mission', 'record-terminal', mission.id, 'task-fabricated', 'attempt-1', 't7']);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('task_unknown');
+    expect(refused.stderr).toContain('Nothing was recorded');
   }, 120_000);
 
   it('284: headless JSON remains available and parseable for every view', () => {
