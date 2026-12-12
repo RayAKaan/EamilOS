@@ -212,7 +212,26 @@ describe('CP-09 — steering an interactive session', () => {
     } else {
       expect(interrupted.live).toBe(true);
     }
-  });
+    /**
+     * P07-D-33 — the timeout defect, fixed here.
+     *
+     * This test used to inherit vitest's 5 000 ms default while `interrupt` is documented (in herdr's
+     * own `hc interrupt --help`) as watching for an effect for **10 seconds**. It therefore timed out
+     * every single run and could never have reported anything: the assertion above was unreachable.
+     * A test that cannot complete is not a passing test and not a failing one — it is no evidence.
+     *
+     * The 30 s allowance is a MEASUREMENT fix, not a relaxation: the call is still given the chance to
+     * finish and its result is still asserted above.
+     *
+     * Separately, and not fixed here: with herdr 0.1.23 the interrupt never takes effect at all on a
+     * plain program — `termination.kind` comes back `running` and the process is still alive. That
+     * reproduces on a pristine isolated instance of the same version, so it is an upstream capability
+     * limitation (P07-D-33, BLOCKED_ENVIRONMENT), recorded in
+     * `docs/programme/phase-07/evidence/P07-D-33-herdr-diagnosis.md`. The assertion above deliberately
+     * accepts both outcomes because BOTH are real observations; what it refuses to accept is an
+     * interrupt reported as a clean exit, which would be a fabricated observation.
+     */
+  }, 30_000);
 });
 
 describe('CP-10 — reattachment does not create a second process (§G-23)', () => {
