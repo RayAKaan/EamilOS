@@ -138,7 +138,7 @@ export type ApplyStatus =
   | 'rejected_stale'
   | 'rejected_incarnation';
 
-export interface ApplyResult {
+export interface EventApplyResult {
   readonly status: ApplyStatus;
   /** Events applied as a result, in order. A gap being filled can release several at once. */
   readonly applied: readonly EventEnvelope[];
@@ -185,7 +185,7 @@ export class EventLog {
    * message from a dead process must not be applied even if its sequence looks right), then
    * staleness, then sequencing.
    */
-  receive(envelope: EventEnvelope): ApplyResult {
+  receive(envelope: EventEnvelope): EventApplyResult {
     const key = envelope.senderId;
     let state = this.senders.get(key);
 

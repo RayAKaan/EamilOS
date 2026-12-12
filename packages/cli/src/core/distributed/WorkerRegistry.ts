@@ -54,7 +54,16 @@ export type AcceptanceRefusal =
   | { readonly code: 'protocol_incompatible'; readonly detail: string; readonly workerVersion: number; readonly minimum: number }
   | { readonly code: 'worker_disabled'; readonly detail: string }
   | { readonly code: 'worker_draining'; readonly detail: string }
-  | { readonly code: 'worker_stale'; readonly detail: string };
+  | { readonly code: 'worker_stale'; readonly detail: string }
+  /**
+   * The worker is alive and authorised but has no free task slot.
+   *
+   * EAM-P07 CP-15 — this used to be reported as `worker_stale`, which is a different fact: a full
+   * worker has heartbeated recently and is healthy, while a stale one has been silent. Collapsing
+   * them made "the queue is full" indistinguishable from "the machine is gone", and a coordinator
+   * could not say which. Capacity is not liveness.
+   */
+  | { readonly code: 'worker_capacity_exhausted'; readonly detail: string };
 
 /** A capability the worker claims, and separately whether it was observed. */
 export interface CapabilityClaim {
@@ -336,14 +345,56 @@ export class WorkerRegistry {
       };
     }
     if (registration.capacity.usedSlots >= registration.capacity.taskSlots) {
-      // Full is not a refusal of authority, but it is equally not a placement. Reported as stale-
-      // free capacity by `discover`, and refused here so a caller cannot overfill a worker.
+      // Full is not a refusal of authority, but it is equally not a placement — and it is NOT
+      // staleness. Kept as its own code so a caller can wait for capacity instead of concluding the
+      // worker is dead and replacing it.
       return {
         accepted: false,
-        refusal: { code: 'worker_stale', detail: `worker '${workerId}' has no free task slot` },
+        refusal: { code: 'worker_capacity_exhausted', detail: `worker '${workerId}' has no free task slot` },
       };
     }
     return { accepted: true };
+  }
+
+  /**
+   * Reserve one task slot on a worker (P07-AC-221, P07-AC-222).
+   *
+   * EAM-P07 CP-15 — capacity was previously a number that was *reported* and never *changed*: two
+   * assignments in the same wave both saw `usedSlots: 0` and both went to the same worker, whose
+   * `taskSlots` was 1. A capacity that no one reserves is a capacity that is not enforced.
+   *
+   * The increment happens under the registry's own persistence, so a reservation is visible to a
+   * concurrent coordinator rather than only in the reserving process's memory.
+   */
+  reserveSlot(workerId: string, missionId: string): { readonly ok: true; readonly usedSlots: number; readonly taskSlots: number } | { readonly ok: false; readonly refusal: AcceptanceRefusal } {
+    const registration = this.registrations.get(workerId);
+    if (registration === undefined) {
+      return { ok: false, refusal: { code: 'not_authenticated', detail: `worker '${workerId}' is not registered` } };
+    }
+    // Re-run admission first: a worker that was drained between selection and reservation must not
+    // be filled on the strength of an earlier verdict.
+    const verdict = this.canAccept(workerId, missionId);
+    if (!verdict.accepted) return { ok: false, refusal: verdict.refusal };
+
+    const usedSlots = registration.capacity.usedSlots + 1;
+    this.registrations.set(workerId, { ...registration, capacity: { ...registration.capacity, usedSlots } });
+    this.persist();
+    return { ok: true, usedSlots, taskSlots: registration.capacity.taskSlots };
+  }
+
+  /**
+   * Give a reserved slot back (P07-AC-222).
+   *
+   * Saturates at zero: releasing twice, or releasing a slot that was never reserved, must not make a
+   * worker look less busy than it is. A negative `usedSlots` would silently over-commit the worker.
+   */
+  releaseSlot(workerId: string): { readonly ok: true; readonly usedSlots: number } | { readonly ok: false; readonly detail: string } {
+    const registration = this.registrations.get(workerId);
+    if (registration === undefined) return { ok: false, detail: `worker '${workerId}' is not registered` };
+    const usedSlots = Math.max(0, registration.capacity.usedSlots - 1);
+    this.registrations.set(workerId, { ...registration, capacity: { ...registration.capacity, usedSlots } });
+    this.persist();
+    return { ok: true, usedSlots };
   }
 
   /** A single registration, as persisted (state may be stale-by-clock; use `effectiveState`). */
