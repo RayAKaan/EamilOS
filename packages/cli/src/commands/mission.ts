@@ -1,7 +1,10 @@
 import type { Command } from 'commander';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cpus, hostname } from 'node:os';
 import { WorkerRegistry, buildRegistration } from '../core/distributed/WorkerRegistry.js';
 import { statePath } from '../core/stateRoot.js';
+import { buildExecutionView, type ExecutionView, type TerminalAssociation } from '../core/mission-interface/ExecutionView.js';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
 import {
   claimMissionOwnership,
@@ -58,6 +61,91 @@ function printStatus(value: Awaited<ReturnType<MissionControl['status']>>): void
     console.log(`Approvals pending: ${pending.length}`);
     for (const approval of pending) console.log(`  - ${approval.id}: ${approval.action}${approval.taskId ? ` [${approval.taskId}]` : ''} — ${approval.reason}`);
   }
+}
+
+/**
+ * EAM-P07 CP-19 — print the operator view.
+ *
+ * Counts tell an operator that something is happening; this tells them what to do about it. The
+ * `unknowns` section is printed LAST and is never omitted, because an empty blocker list and an
+ * unobservable mission look identical otherwise.
+ */
+function printExecutionView(view: ExecutionView): void {
+  if (view.tasks.length === 0) {
+    console.log('Tasks: none recorded');
+  } else {
+    console.log('Tasks:');
+    for (const task of view.tasks) {
+      const owner = task.ownership.holder === null
+        ? 'unowned'
+        : `${task.ownership.holder}${task.ownership.state === null ? '' : ` (${task.ownership.state} gen ${task.assignment.generation ?? '?'})`}`;
+      const terminal = task.terminal.address === null
+        ? ''
+        : ` | terminal ${task.terminal.address} [${task.terminal.state}]`;
+      console.log(`  ${task.taskId} [${task.state}] ${task.priority} — ${owner}${terminal}`);
+      if (task.blocker.kind !== 'none') {
+        console.log(`      waiting: ${task.blocker.kind} — ${task.blocker.detail}`);
+      }
+    }
+  }
+
+  console.log(`Ready now: ${view.readyNow.length === 0 ? 'none' : view.readyNow.join(', ')}`);
+
+  if (view.workers.length > 0) {
+    console.log('Workers:');
+    for (const worker of view.workers) {
+      console.log(`  ${worker.workerId} (${worker.incarnationId}) ${worker.state}${worker.authorized ? '' : ' [NOT AUTHORISED]'} — ${worker.detail}`);
+    }
+  }
+
+  if (view.waiting.length > 0) {
+    console.log(`Waiting (${view.waiting.length}):`);
+    for (const entry of view.waiting) console.log(`  - ${entry.taskId}: ${entry.reason}`);
+  }
+
+  // Always printed. An operator must be able to tell "nothing is wrong" from "I could not look".
+  if (view.unknowns.length > 0) {
+    console.log(`Unknown (${view.unknowns.length}):`);
+    for (const unknown of view.unknowns) console.log(`  ? ${unknown}`);
+  } else {
+    console.log('Unknown: none — every fact in this view was observed');
+  }
+}
+
+/**
+ * Durable attempt→terminal associations (CP-19).
+ *
+ * A small JSON file rather than a database, because there are at most a handful per mission and the
+ * only operation is append/read. Written atomically via temp-and-rename so a crash cannot leave a
+ * half-written association that would later be read as a real one.
+ */
+function terminalAssociationsPath(missionId: string): string {
+  return statePath('terminals', `${missionId.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+}
+
+function readTerminalAssociations(missionId: string): TerminalAssociation[] {
+  const path = terminalAssociationsPath(missionId);
+  if (!existsSync(path)) return [];
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as TerminalAssociation[];
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    // A corrupt association file is reported as "none readable" rather than crashing `status`:
+    // being unable to see the terminals must not stop the operator seeing the mission.
+    return [];
+  }
+}
+
+function recordTerminalAssociation(association: TerminalAssociation): void {
+  const path = terminalAssociationsPath(association.missionId);
+  const dir = join(path, '..');
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const existing = readTerminalAssociations(association.missionId).filter(
+    entry => !(entry.taskId === association.taskId && entry.attemptId === association.attemptId),
+  );
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify([...existing, association], null, 2), 'utf8');
+  renameSync(temporary, path);
 }
 
 function printReport(value: Awaited<ReturnType<MissionControl['report']>>): void {
@@ -148,6 +236,28 @@ export function registerMissionCommand(program: Command): void {
 
       const control = missionControl();
 
+      /**
+       * P07-AC-271/272 — the concurrency policy is an INPUT, not decoration.
+       *
+       * `--concurrency` was declared on this command and never read: it appeared in `--help` and
+       * changed nothing, so an operator who asked for 8 got 1 and had no way to tell. A flag that
+       * silently does nothing is worse than a missing flag. It is validated here, before any state is
+       * written, and applied to the control layer that actually schedules.
+       */
+      let concurrency: number | undefined;
+      if (options.concurrency !== undefined) {
+        const parsed = Number(options.concurrency);
+        if (!Number.isInteger(parsed) || parsed < 1) {
+          console.error(
+            `--concurrency must be a positive whole number, received '${options.concurrency}'. Nothing was started.`,
+          );
+          closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
+          process.exitCode = 2;
+          return;
+        }
+        concurrency = parsed;
+      }
+
 
       // --- EAM-P07 startup recovery (FD-006 §5) ------------------------------------------------
       //
@@ -168,6 +278,10 @@ export function registerMissionCommand(program: Command): void {
       } catch {
         control.attachTerminalBackend(null);
       }
+
+      // The requested concurrency is applied to the layer that schedules, so `--concurrency` and the
+      // resulting dispatch are the same number rather than two opinions.
+      if (concurrency !== undefined) control.setConcurrencyLimit(concurrency);
 
       // Resource facts from real discovery — the same source `eamilos run` uses (P05-D-01).
       // A failure here is not fatal: the authority reports itself unavailable, the handoff
@@ -197,6 +311,10 @@ export function registerMissionCommand(program: Command): void {
           id: identity.missionId,
           autonomy: options.autonomy.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS',
           requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,
+          // The concurrency policy is recorded on the mission itself, so `mission status` can report the
+          // limit that is actually in force and a later process reads the same number. Applied to the
+          // control layer below for the current dispatch.
+          ...(concurrency === undefined ? {} : { constraints: { maxConcurrentTasks: concurrency } }),
         });
       } catch (error) {
         // A failure to create must not leave the claim open: the next invocation would be refused by
@@ -207,7 +325,7 @@ export function registerMissionCommand(program: Command): void {
       const result = await control.start(mission.id);
       // The run has ended one way or the other; the claim closes. Success is not asserted here.
       closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
-      if (options.json) return output({ mission, ...result }, true);
+      if (options.json) return output({ mission, ...result, concurrency: concurrency ?? null }, true);
       console.log(`Mission created: ${mission.id}`);
       if (!result.started) {
         console.log(`Approval required: ${result.approval?.id} (${result.approval?.action})`);
@@ -362,12 +480,43 @@ export function registerMissionCommand(program: Command): void {
     });
 
   mission.command('status <missionId>')
-    .description('Show mission status, progress, graph health, loop state, and approvals')
+    .description('Show mission status, progress, graph health, loop state, approvals and per-task readiness')
     .option('--json', 'Output JSON')
-    .action(async (missionId: string, options: { json?: boolean }) => {
-      const value = await missionControl().status(missionId);
-      if (options.json) return output(value, true);
+    .option('--brief', 'Omit the per-task execution view')
+    .action(async (missionId: string, options: { json?: boolean; brief?: boolean }) => {
+      const control = missionControl();
+      const value = await control.status(missionId);
+
+      if (options.brief === true) {
+        if (options.json) return output(value, true);
+        printStatus(value);
+        return;
+      }
+
+      // CP-19 — the per-task view is composed from the same authorities the runtime uses.
+      // Ownership is read from durable records, readiness from the mission's own graph.
+      // The snapshot comes from the SAME MissionStore the control layer reads (`statePath('missions')`),
+      // rather than widening MissionControl's public API for a read-only view. `control.status()`
+      // above already read the same store, so this is consistent with the counts it printed.
+      const snapshot = new MissionEngine().load(missionId);
+      const registry = new WorkerRegistry({ stateDir: statePath('workers') });
+      const view = await buildExecutionView({
+        missionId,
+        goal: value.goal,
+        status: value.status,
+        tasks: snapshot.tasks,
+        stateDir: statePath(),
+        workers: registry.all(),
+        terminals: readTerminalAssociations(missionId),
+        pendingApprovals: Object.fromEntries(
+          value.approvals.filter(approval => approval.status === 'PENDING').map(approval => [approval.taskId ?? '', approval.id]),
+        ),
+      });
+
+      if (options.json) return output({ ...value, execution: view }, true);
       printStatus(value);
+      console.log('');
+      printExecutionView(view);
     });
 
   // EAM-P07 CP-09 — bring a mission's completed attempt work back together.
@@ -506,9 +655,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--approve <actions...>', 'Actions requiring approval')
     .option('--json', 'Output JSON')
     .action(async (id: string, options: { autonomy?: string; approve?: string[]; json?: boolean }) => {
-      const control = missionControl();
-
-      const value = await control.setPolicy(id, {
+      const value = await missionControl().setPolicy(id, {
         autonomy: options.autonomy?.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS' | undefined,
         requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,
       });
@@ -558,6 +705,59 @@ export function registerMissionCommand(program: Command): void {
         const detail = event.taskId ? ` task=${event.taskId}` : '';
         console.log(`${event.timestamp} [${event.source}] ${event.type}${detail}`);
       }
+    });
+
+  /**
+   * EAM-P07 CP-19 — associate an attempt with the terminal it is running in, and list them.
+   *
+   * P07-AC-279: selecting an existing terminal must NOT launch another process. So this command only
+   * ever records or reads an association; it never starts anything. The terminal itself is launched by
+   * the attempt launch path, which is the only place a process may be created.
+   */
+  /**
+   * EAM-P07 CP-19 — list and record attempt→terminal associations.
+   *
+   * P07-AC-279: selecting an existing terminal must NOT launch another process, so this command only
+   * records or reads an association. Nothing here can start a process. `missionId` is an OPTION rather
+   * than a positional argument: commander gives any action on a parent command the parent's positional
+   * arguments as well, so `terminals <missionId> record ...` was swallowing `taskId` and failing. An
+   * option has no such collision, and the operator writes the mission id once.
+   */
+  const terminals = mission.command('terminals').description('List attempt-to-terminal associations');
+  terminals
+    .option('--mission <missionId>', 'Mission to inspect')
+    .option('--task <taskId>', 'Only this task')
+    .option('--json', 'Output JSON')
+    .action(async (options: { mission?: string; task?: string; json?: boolean }) => {
+      if (options.mission === undefined) {
+        console.error('--mission <missionId> is required.');
+        process.exitCode = 2;
+        return;
+      }
+      const associations = readTerminalAssociations(options.mission);
+      const filtered = options.task === undefined ? associations : associations.filter(entry => entry.taskId === options.task);
+      if (options.json) return output(filtered, true);
+      if (filtered.length === 0) {
+        console.log(`No terminal associations recorded for mission '${options.mission}'.`);
+        console.log('An association is recorded when an attempt is launched into a terminal; nothing is launched by this command.');
+        return;
+      }
+      for (const entry of filtered) {
+        console.log(`${entry.taskId} -> ${entry.address} (attempt ${entry.attemptId}, recorded ${entry.recordedAt})`);
+      }
+    });
+
+  /**
+   * A SIBLING command rather than `terminals record`: commander gives a subcommand's options to the
+   * parent when the parent also declares an action, so `terminals <mission> record ...` silently
+   * dropped the flags (observed: "required option '--mission' not specified" with all four supplied).
+   * A sibling has no parent to compete with.
+   */
+  mission.command('record-terminal <missionId> <taskId> <attemptId> <address>')
+    .description('Record that an attempt is running in an existing terminal (launches nothing)')
+    .action((missionId: string, taskId: string, attemptId: string, address: string) => {
+      recordTerminalAssociation({ missionId, taskId, attemptId, address, recordedAt: new Date().toISOString() });
+      console.log(`Recorded ${taskId} -> ${address}. No process was launched.`);
     });
 
   mission.command('why <missionId> <taskId>')

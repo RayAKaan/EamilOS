@@ -1,4 +1,5 @@
 import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
+import { DEFAULT_FAIRNESS, rankReady, type FairnessPolicy } from './SchedulingOptimization.js';
 import { HarnessScheduler, type ScheduleExecutionResult } from '../execution/HarnessScheduler.js';
 import { HarnessRegistry } from '../execution/HarnessRegistry.js';
 import type { MissionEngine } from '../mission/MissionEngine.js';
@@ -36,6 +37,11 @@ import type { MissionEngine } from '../mission/MissionEngine.js';
  *     VALIDATING, and this class never transitions it to COMPLETED.
  */
 export interface DispatchOptions {
+  /**
+   * Ordering policy applied to the ready set (CP-18's `FairnessPolicy`). Omitted ⇒ `DEFAULT_FAIRNESS`,
+   * which reproduces the previous `TaskGraph.ready()` order exactly.
+   */
+  readonly fairness?: FairnessPolicy;
   /** Maximum number of tasks to dispatch in one call. Defaults to all ready tasks. */
   maxTasks?: number;
   /**
@@ -153,7 +159,24 @@ export class MissionTaskDispatcher {
 
     // RECOVERABLE first: it is retry work that was already started.
     const wanted = options.taskIds === undefined ? undefined : new Set(options.taskIds);
-    const candidates = [...recoverable, ...ready].filter(
+    /**
+     * EAM-P07 CP-19 — the fairness policy is now EXERCISED, not merely implemented.
+     *
+     * CP-18 built `rankReady` and no production path called it (recorded as a gap, not implied done).
+     * It is applied here, at the dispatcher boundary, because that is where the choice of "which task
+     * next" is actually made. `TaskGraph.ready()` is deliberately untouched: its ordering is CP-06's
+     * contract and other callers depend on it.
+     *
+     * RECOVERABLE is still dispatched first — retry work that already started outranks new work — and
+     * each group is ranked independently so the policy cannot reorder across that boundary. With the
+     * default policy the resulting order is identical to the previous one; a test asserts that, so this
+     * is a behaviour-preserving change rather than a silent scheduling change.
+     */
+    const policy = options.fairness ?? DEFAULT_FAIRNESS;
+    const allTasks = this.missions.snapshot(missionId).tasks;
+    const rankedReady = rankReady({ ready, all: allTasks, policy }).ranked.map((entry) => entry.task);
+    const rankedRecoverable = rankReady({ ready: recoverable, all: allTasks, policy }).ranked.map((entry) => entry.task);
+    const candidates = [...rankedRecoverable, ...rankedReady].filter(
       (task) => wanted === undefined || wanted.has(task.id),
     );
     const limit = options.maxTasks ?? candidates.length;
