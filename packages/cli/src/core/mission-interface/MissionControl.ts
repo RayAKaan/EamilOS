@@ -197,6 +197,32 @@ export class MissionControl {
   }
 
   /**
+   * EAM-P07 CP-10 — run candidates at one task and keep the one that verifies.
+   *
+   * Competition is opt-in and requires the caller to state the candidate count, so nothing competes
+   * unless someone asked for it.
+   */
+  async compete(
+    missionId: string,
+    taskId: string,
+    options: { readonly candidates: number; readonly policy?: 'competitive' },
+  ): Promise<import('../execution/CompetitiveExecution.js').CompetitionOutcome> {
+    const snapshot = this.missions.snapshot(missionId);
+    const driver = this.driverFor(snapshot.mission.workingDir);
+    // An unrecognised policy name is not silently treated as authorisation for competition.
+    const authorised =
+      options.policy === undefined
+        ? undefined
+        : options.policy === 'competitive'
+          ? ({ enabled: true, maxCandidates: options.candidates, retainNonselected: 'preserve' } as const)
+          : undefined;
+    return driver.compete(missionId, taskId, {
+      policy: authorised,
+      candidateCount: options.candidates,
+    });
+  }
+
+  /**
    * EAM-P07 CP-09 — integrate a mission's completed work into a branch.
    *
    * The ordinary entry point: `mission integrate` calls this, and it goes through the same driver

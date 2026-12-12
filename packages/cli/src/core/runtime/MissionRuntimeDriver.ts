@@ -411,6 +411,57 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   }
 
   /**
+   * EAM-P07 CP-10 — run several candidates at one task and keep the one that verifies.
+   *
+   * The policy gate is required, not optional: without it this refuses rather than competing, which
+   * is what P07-AC-136 asks for. Verification uses the runtime's own verifier — the same one that
+   * decides COMPLETED everywhere else — so a candidate cannot win a competition by a standard that
+   * would not have accepted it through the ordinary path.
+   */
+  async compete(
+    missionId: string,
+    taskId: string,
+    options: {
+      readonly policy: import('../execution/CompetitiveExecution.js').CompetitionPolicy | undefined;
+      readonly candidateCount: number;
+      readonly retainNonselected?: 'preserve' | 'discard';
+      readonly selfReport?: (candidate: { readonly attemptId: string; readonly index: number }) => number | undefined;
+    },
+  ): Promise<import('../execution/CompetitiveExecution.js').CompetitionOutcome> {
+    const { CompetitiveExecutor } = await import('../execution/CompetitiveExecution.js');
+    const { AcceptanceVerifier } = await import('../verification/AcceptanceVerifier.js');
+    const snapshot = this.missions.snapshot(missionId);
+    const task = snapshot.tasks.find((candidate) => candidate.id === taskId);
+    if (task === undefined) throw new Error(`Task not found: ${taskId}`);
+    if (this.workspaceIsolator === undefined) {
+      throw new Error(
+        'Competitive execution requires a workspace isolator: candidates that share a workspace are not independent.',
+      );
+    }
+
+    const executor = new CompetitiveExecutor({
+      scheduler: this.dispatcher.executionScheduler,
+      isolator: this.workspaceIsolator,
+      verifier: new AcceptanceVerifier(),
+      missionEngine: this.missions,
+    });
+
+    return executor.run({
+      missionId,
+      taskId,
+      requirements: {
+        goal: snapshot.mission.goal,
+        description: task.description,
+        acceptanceCriteria: task.acceptanceCriteria,
+      },
+      policy: options.policy,
+      candidateCount: options.candidateCount,
+      missionLimit: snapshot.mission.constraints.maxConcurrentTasks,
+      ...(options.selfReport === undefined ? {} : { selfReport: options.selfReport }),
+    });
+  }
+
+  /**
    * EAM-P07 CP-09 — integrate the completed attempts' changesets into a target branch.
    *
    * This is the production caller for the CP-09 changeset layer, and it deliberately works from

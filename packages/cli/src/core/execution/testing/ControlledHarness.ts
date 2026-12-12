@@ -48,6 +48,20 @@ export interface ControlledHarnessBehaviour {
   readonly delayMs?: number;
   /** Exit code for the real child process that is spawned. */
   readonly exitCode?: number;
+  /**
+   * Choose files per INVOCATION, from the working directory the run was given.
+   *
+   * Added for competitive execution (EAM-P07 CP-10), where several candidates run the same task
+   * through the same harness: the difference between candidates has to come from something other
+   * than the harness id, because the scheduler picks the harness and would route every candidate to
+   * whichever one it preferred. Keying on the working directory — which is the candidate's isolated
+   * worktree — makes each candidate's behaviour depend on its identity rather than its turn.
+   *
+   * Invocation-specific writes are applied after the static ones and take precedence per path.
+   */
+  readonly writeFor?: (context: { readonly workingDir: string; readonly taskId: string }) => Readonly<
+    Record<string, string>
+  >;
 }
 
 export interface ControlledHarnessRecord {
@@ -185,7 +199,9 @@ export class ControlledHarness implements HarnessAdapter {
     }
 
     const filesWritten: string[] = [];
-    for (const [relative, content] of Object.entries(this.behaviour.write ?? {})) {
+    const dynamic = this.behaviour.writeFor?.({ workingDir: request.workingDir, taskId: request.taskId }) ?? {};
+    const effectiveWrite: Record<string, string> = { ...(this.behaviour.write ?? {}), ...dynamic };
+    for (const [relative, content] of Object.entries(effectiveWrite)) {
       const target = join(request.workingDir, relative);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, content, 'utf8');

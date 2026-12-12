@@ -112,7 +112,20 @@ export interface DispatchSummary {
 }
 
 export class MissionTaskDispatcher {
+  /**
+   * The scheduler every attempt goes through.
+   *
+   * Exposed read-only because features composed on top of dispatch — competitive execution being the
+   * first — must use the SAME scheduler to produce the same evidence. A second scheduler constructed
+   * alongside this one would apply a different registry, a different lease authority and a different
+   * resource gate, and its results would not be comparable with ordinary dispatch.
+   */
   private readonly scheduler: HarnessScheduler;
+
+  /** Read-only access to the scheduler for features composed on top of dispatch (EAM-P07 CP-10). */
+  get executionScheduler(): HarnessScheduler {
+    return this.scheduler;
+  }
 
   constructor(
     private readonly missions: MissionEngine,

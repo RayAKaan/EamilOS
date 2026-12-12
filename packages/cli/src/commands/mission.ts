@@ -288,6 +288,53 @@ export function registerMissionCommand(program: Command): void {
   // its own worktree, detects overlap and shared-configuration risk, orders by dependency, and then
   // performs real Git merges. A conflict is reported as a conflict, with the paths Git named, rather
   // than resolved silently.
+  // EAM-P07 CP-10 — run candidates at one task and keep the one that verifies.
+  mission.command('compete <missionId> <taskId>')
+    .description('Run several candidates at one task and keep the one that verifies')
+    .option('--candidates <n>', 'Number of candidates', '2')
+    .option('--policy <name>', 'Authorising policy (required: "competitive")')
+    .option('--json', 'Output JSON')
+    .action(async (missionId: string, taskId: string, options: { candidates: string; policy?: string; json?: boolean }) => {
+      const count = Number(options.candidates);
+      if (!Number.isInteger(count) || count < 1) {
+        console.error(`--candidates must be a positive integer, received '${options.candidates}'`);
+        process.exitCode = 1;
+        return;
+      }
+      if (options.policy !== 'competitive') {
+        // Refusing here rather than letting `compete()` invent an authorisation: competition is a
+        // decision someone makes, not a default.
+        console.error('Competitive execution requires --policy competitive');
+        process.exitCode = 1;
+        return;
+      }
+      const outcome = await missionControl().compete(missionId, taskId, {
+        candidates: count,
+        policy: 'competitive',
+      });
+      if (options.json) return output(outcome, true);
+      if (!outcome.ok) {
+        console.error(`Refused: ${outcome.refusal.code}: ${outcome.refusal.detail}`);
+        process.exitCode = 1;
+        return;
+      }
+      if (outcome.accepted === null) {
+        console.log('No candidate verified.');
+        console.log(outcome.rationale);
+        process.exitCode = 1;
+        return;
+      }
+      console.log(`Selected ${outcome.accepted.attemptId}`);
+      console.log(outcome.rationale);
+      if (outcome.rejected.length > 0) {
+        console.log('\nNot selected:');
+        for (const candidate of outcome.rejected) {
+          const why = candidate.failure ?? (candidate.verified ? 'verified, lower evidence rank' : 'did not verify');
+          console.log(`  ${candidate.attemptId}: ${why}`);
+        }
+      }
+    });
+
   mission.command('integrate <missionId>')
     .description('Integrate completed attempts into a branch using real Git merges')
     .option('--target <branch>', 'Branch to integrate into', 'main')

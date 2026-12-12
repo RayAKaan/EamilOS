@@ -42,6 +42,14 @@ export interface ScheduleExecutionOptions {
    * configuration difference rather than a code edit.
    */
   workspaceIsolator?: import('../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
+  /**
+   * The attempt identity this execution runs as (P07-D-21).
+   *
+   * Supplied by a caller that has already acquired an isolated workspace for this attempt, so the
+   * scheduler can recognise the workspace as belonging to this attempt instead of creating a second
+   * one. Omitted by callers that let the scheduler allocate the attempt itself.
+   */
+  attemptId?: string;
 }
 
 export interface ScheduleExecutionResult {
@@ -186,7 +194,24 @@ export class HarnessScheduler {
         let workingDir = options.workingDir ?? mission.workingDir;
         let isolated: import('../workspace/GitWorkspaceIsolator.js').IsolatedWorkspace | null = null;
         const isolator = options.workspaceIsolator;
-        if (isolator !== undefined) {
+        // A caller may already OWN an isolated workspace for this attempt (P07-D-21).
+        //
+        // Competitive execution acquires one workspace per candidate up front, so that each
+        // candidate's identity, branch and evidence are fixed before it runs. The scheduler used to
+        // acquire unconditionally whenever an isolator was supplied, which silently replaced that
+        // workspace with a fresh one keyed on its own execution id: the candidate worked in a
+        // directory nobody was watching, and verification ran against an empty one. When the caller
+        // supplies a directory AND the isolator already records a workspace for this attempt, that
+        // workspace is authoritative and is reused rather than re-created.
+        const callerOwnedWorkspace =
+          isolator !== undefined && options.workingDir !== undefined
+            ? isolator.inspect({ missionId, taskId, attemptId: options.attemptId ?? executionId, generation: attempt })
+            : null;
+        const reuseCallerWorkspace =
+          callerOwnedWorkspace !== null &&
+          callerOwnedWorkspace.recorded &&
+          callerOwnedWorkspace.path === options.workingDir;
+        if (isolator !== undefined && !reuseCallerWorkspace) {
           // ASYNC acquisition: `git worktree add` is a real process spawn, and running it
           // synchronously blocked the event loop for every concurrent attempt, serialising exactly
           // the setup that parallelism depends on (P07-D-17).
