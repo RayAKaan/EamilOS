@@ -10,7 +10,7 @@
 
 | Field | Value |
 |---|---|
-| Current checkpoint | **CP-19 — CLI, TUI and terminal integration** (next) |
+| Current checkpoint | **CP-20 — next** (CP-19 complete) |
 | Candidate commit | `b6f9d5e` |
 | Working tree | clean |
 | Completed | CP-01 … CP-15 |
@@ -46,7 +46,8 @@ The duplicate CP-15 row below was also removed — CP-15 appeared once as `compl
 | CP-16 | Distributed recovery and continuity | **complete** (`bff0ac0`) — 18 tests; real killed worker + real replacement process. 227/228/238 are the counterfactuals: §10 |
 | CP-17 | Artifact admission and integration | **complete** (`af20266`) — 16 tests + 3 lock-contract tests; real Git merges. D-32 fixed: §12 |
 | CP-18 | Optimization and fairness | **complete** (`8fd6735`) — 16 tests; `optimal:false` by type. **Not yet called by the dispatch path**: §13 |
-| CP-19 | CLI, TUI and terminal integration | **next** — P07-AC-271… |
+| CP-19 | CLI, TUI and terminal integration | **COMPLETE** — P07-AC-271…285, commit `dc28c1f` |
+| CP-20 | (TUI / terminal surfaces — extract on start) | next |
 | CP-20…CP-24 | — | not started |
 
 ## 3. Open defects
@@ -289,11 +290,87 @@ failed, 0 skipped**, three consecutive runs. Isolated file ×10 ⇒ 16/16 every 
 the per-task dispatch and the replan governor are implemented and component-verified at **L2**, not
 integrated at L3/L4. The default policy is deliberately identical to the existing ordering, so wiring
 it in cannot change current behaviour — but until it is wired, CP-18 is a capability, not a product
-behaviour. Wiring belongs with CP-19's dispatch-path work and is recorded here so it is not mistaken
-for done.
+behaviour. Wiring belonged with CP-19's dispatch-path work and is recorded here so it is not mistaken
+for done. **(Superseded: closed in CP-19 — see §14.)**
 
 Makespan figures come from `simulateSchedule`, which labels itself `synthetic: true`. They compare two
 orderings on one input; they are not measurements of real execution.
+
+## 14. CP-19 measured evidence
+
+Commit `dc28c1f`. 21 new tests (12 view/ordering, 3 dispatcher ordering, 6 through the bundled CLI
+binary as a subprocess). `tsc` 0 errors. Isolated 21/21 on ten consecutive runs.
+
+### What the operator can now see that they could not before
+
+`mission status` counted tasks (4 ready, 2 running). It now prints, per task: state, priority, the
+durable lease holder **and its fencing generation**, the blocker as a kind plus a sentence naming the
+dependency or resource, and the terminal address with live/finished/unknown. Plus the worker list with
+capacity and authorisation, every waiting task in one list, and an `unknowns` section that is always
+printed.
+
+The renderer prints `Unknown: none — every fact in this view was observed` when there is nothing it
+could not see. That sentence is the point: without it, an empty blocker list and an unobservable
+mission are the same output.
+
+### Two production defects found while doing this, not sought
+
+| Defect | Evidence | Fix |
+|---|---|---|
+| `mission run --concurrency <n>` declared in `--help`, never read | `grep options.concurrency` → no hits in the whole command file | validate (exit 2, "Nothing was started"), `setConcurrencyLimit`, persist to `constraints.maxConcurrentTasks`, echo in JSON |
+| `mission terminals record --mission …` always refused | "required option '--mission <missionId>' not specified" with all four options supplied — commander routed the parent's action | flattened to sibling `record-terminal` |
+
+The second is why the CLI test runs the real binary. A unit test of the action body would have passed
+while the command was unusable.
+
+### Counterfactuals, each executed and observed to fail
+
+| Injected defect | Result |
+|---|---|
+| remove the `rankReady` call (CP-18 gap restored) | critical_path ordering test fails |
+| widen eligibility to non-READY tasks | "policy cannot introduce a task that is not ready" fails |
+| treat an unobservable terminal as `live` | "unknown — not absent" fails |
+| drop the `unknowns` channel | "reports unowned when no durable record exists" fails |
+| stop honouring `--concurrency` | concurrency test fails (`expected 3 to be 7`) |
+| print nothing when nothing is unknown | "explicit Unknown section" fails |
+| make `record-terminal` a no-op | association test fails |
+
+**One of these counterfactuals first came back green.** The concurrency test asked for `3`, which is
+the mission schema's default, so it passed with the option ignored. It now asks for `7`. Recorded
+because "a counterfactual that does not fail is a broken test" is the rule that caught it, and the
+rule only works if the failure is written down.
+
+### CP-18's recorded gap is now closed
+
+`MissionTaskDispatcher.dispatchReadyTasks` calls `rankReady`. RECOVERABLE still precedes READY, each
+group ranked independently, `TaskGraph.ready()` untouched. `DispatchOptions.fairness` selects the
+policy; the default reproduces the previous order and a test asserts exactly that, so this is a
+behaviour-preserving change rather than a silent scheduling change.
+
+### P07-D-33 — the herdr core in this sandbox is degraded (OPEN, NOT CP-19's)
+
+The full suite is **1654/1655, not 1655/1655**. The one failure is CP-09's
+`Observation.test.ts > interrupt reports what actually happened`.
+
+- It fails **identically at `85a3dfd` with all CP-19 changes stashed** — verified, not assumed.
+- The cause is outside this repository: `hc interrupt` returns `{"key":"ctrl+c","outcome":"unknown"}`
+  after exactly 10 000 ms (herdr's own `--timeout` default) and the process is still live afterwards.
+  `hc run`, invoked directly and not through our code at all, now starts nothing and takes 46 s.
+- Stopping the core, deleting `~/.hc` and the core's state directory, and restarting it changed
+  neither symptom.
+
+So the failing assertion ("an interrupt is never reported as a clean exit") is still the honest one —
+the *outcome* is wrong, not the expectation. Raising the vitest timeout does not help: with 60 s it
+still reports `live: true`. **Not fixed here** (would require replacing the herdr binary, which the
+no-install constraint forbids), **not recounted as passed**, and **not attributed to CP-19**.
+
+### Non-claims
+
+- Nothing writes a terminal association automatically at launch. `record-terminal` is the only writer
+  and it is explicit; `mission status` reads durable records that may legitimately not exist yet.
+- `preferredHarness` is null unless a caller supplies it; per-task harness selection is not derived in
+  the view.
+- No external AI provider. No real multi-machine run.
 
 ## 11. MD-009 reconciliation — Phase 08 prerequisite is ABSENT
 
@@ -325,6 +402,12 @@ blocker requiring the MD-008 text, per §AP's escalation list ("destructive repo
 "mandatory requirements impossible within existing authorization").
 
 ## 6. Next executable action
+
+Implement **CP-20**: extract its requirement range from
+`MD-007-SECTION-AA-REQUIREMENTS.md` and proceed checkpoint by checkpoint.
+
+(Dated note: the CP-16 text below was the next action at the time it was written and has since been
+executed. Preserved rather than rewritten, per §AM.)
 
 Implement **CP-16 distributed recovery and continuity** (`P07-AC-226…`): what happens to an
 assignment when its worker process dies mid-task — recoverable partial results, replacement attempts
