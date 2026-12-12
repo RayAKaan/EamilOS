@@ -32,8 +32,9 @@
 | CP-10 | Competitive execution | **complete** (`2618920`) — 13 tests; selection on evidence, confidence counterfactual |
 | CP-11 | Collaborative execution | **complete** (`6c742b7`) — 18 tests; review kept distinct from verification |
 | CP-12 | Worker registration and discovery | **complete** (`59e212a`) — 16 tests + real-process registration + CLI exercised |
-| CP-13 | Distributed protocol and event reliability | **next** |
-| CP-14…CP-24 | — | not started |
+| CP-13 | Distributed protocol and event reliability | **complete** (`ff9ad2f`) — 17 tests incl. real TCP transport |
+| CP-14 | Leases, fencing and durable ownership | **next** |
+| CP-15…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -102,10 +103,9 @@ counterfactuals were executed and observed to fail.
 
 ## 6. Next executable action
 
-Implement **CP-13 distributed protocol and event reliability**: attributable sender/mission/attempt
-identity on every message, schema rejection, duplicate suppression, delayed and reordered message
-safety, sequence-gap detection, replay and snapshot recovery, and reconnection reconciling worker
-incarnation and event position over a real transport.
+Implement **CP-14 leases, fencing and durable ownership**: lease acquisition and expiry, fencing
+tokens that make a superseded holder's writes detectable, durable ownership across a controller
+restart, and a two-process counterfactual proving a stale holder cannot mutate owned state.
 
 ## 7. Archive
 
