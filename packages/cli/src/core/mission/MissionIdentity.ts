@@ -251,3 +251,210 @@ export function resolveMissionIdentity(input: ResolveMissionIdentityInput): Miss
     previouslySeen: true,
   };
 }
+
+// ---------------------------------------------------------------------------
+// FD-006 §4 — one ownership record for both entry points
+// ---------------------------------------------------------------------------
+
+/**
+ * Which product entry point is asking.
+ *
+ * The two are **different user experiences and the same ownership domain**. `eamilos run` executes one
+ * objective now; `eamilos mission run` runs a mission with tasks. Neither may be able to launch work
+ * that the other would refuse — otherwise "switch entry point" becomes a bypass, which FD-006 §4
+ * item 3 requires demonstrating against.
+ */
+export type ExecutionEntryPoint = 'direct_run' | 'mission_run';
+
+export interface OwnershipClaim {
+  readonly accepted: boolean;
+  readonly heldBy: string;
+  /** Which record produced the answer. */
+  readonly decidedBy: 'memory' | 'durable' | 'none';
+  readonly refusal?: string;
+  readonly detail: string;
+}
+
+interface OwnershipRecord {
+  missionId: string;
+  attemptId: string;
+  entryPoint: ExecutionEntryPoint;
+  attemptGeneration: number;
+  claimedAt: string;
+  /** Set only on an observed end. There is no "assumed ended". */
+  endedAt?: string;
+  endReason?: 'observed' | 'cancelled';
+}
+
+interface OwnershipIndex {
+  schemaVersion: 1;
+  claims: Record<string, OwnershipRecord>;
+  generations: Record<string, number>;
+}
+
+const OWNERSHIP_FILE = join('.eamilos', 'mission-ownership.json');
+
+function readOwnership(workspaceRoot: string): OwnershipIndex {
+  const path = join(resolve(workspaceRoot), OWNERSHIP_FILE);
+  if (!existsSync(path)) return { schemaVersion: 1, claims: {}, generations: {} };
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as OwnershipIndex;
+    if (parsed.schemaVersion !== 1) throw new Error('bad schema');
+    return parsed;
+  } catch {
+    throw new Error(
+      `mission ownership record at ${path} is unreadable. Refusing to continue: minting a fresh ` +
+        'claim over it would silently authorise a second process for a mission that may already ' +
+        'have one running.',
+    );
+  }
+}
+
+function writeOwnership(workspaceRoot: string, index: OwnershipIndex): void {
+  const path = join(resolve(workspaceRoot), OWNERSHIP_FILE);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(index, null, 2), 'utf8');
+}
+
+/**
+ * Claim a mission for an attempt, from either entry point, under one rule.
+ *
+ * `livenessOf` is required for the same reason it is required in `claimMissionAttempt`: a caller that
+ * cannot observe the previous attempt must say so, and then the claim is refused. There is no default
+ * because the default would be the duplicate-execution assumption.
+ *
+ * Attempt **generation** increases monotonically per mission and never resets. §F: *"a task retry must
+ * not reuse a stale attempt generation"*, and §Q.3 requires stale generation reports to be rejectable.
+ * A generation that restarted at 1 after a restart would let a stale worker's report look current.
+ */
+export function claimMissionOwnership(input: {
+  readonly workspaceRoot: string;
+  readonly missionId: string;
+  readonly attemptId: string;
+  readonly entryPoint: ExecutionEntryPoint;
+  readonly livenessOf: (previous: { attemptId: string; generation: number }) => 'live' | 'ended' | 'unknown';
+  readonly now?: string;
+}): OwnershipClaim & { readonly generation: number } {
+  const workspaceRoot = resolve(input.workspaceRoot);
+  const now = input.now ?? new Date().toISOString();
+  const index = readOwnership(workspaceRoot);
+  const existing = index.claims[input.missionId];
+
+  const nextGeneration = (index.generations[input.missionId] ?? 0) + 1;
+
+  const accept = (why: string): OwnershipClaim & { generation: number } => {
+    index.claims[input.missionId] = {
+      missionId: input.missionId,
+      attemptId: input.attemptId,
+      entryPoint: input.entryPoint,
+      attemptGeneration: nextGeneration,
+      claimedAt: now,
+    };
+    index.generations[input.missionId] = nextGeneration;
+    writeOwnership(workspaceRoot, index);
+    return { accepted: true, heldBy: input.attemptId, decidedBy: 'durable', generation: nextGeneration, detail: why };
+  };
+
+  if (existing === undefined || existing.endedAt !== undefined) {
+    return accept(
+      existing === undefined
+        ? `mission '${input.missionId}' has no owner; claimed by '${input.attemptId}' via ${input.entryPoint}`
+        : `previous attempt '${existing.attemptId}' was observed to end (${existing.endReason}); ` +
+          `mission '${input.missionId}' claimed by '${input.attemptId}' via ${input.entryPoint}`,
+    );
+  }
+
+  // Same attempt re-claiming is idempotent, not a duplicate.
+  if (existing.attemptId === input.attemptId) {
+    return {
+      accepted: true,
+      heldBy: input.attemptId,
+      decidedBy: 'durable',
+      generation: existing.attemptGeneration,
+      detail: `attempt '${input.attemptId}' already owns mission '${input.missionId}'; the claim is idempotent`,
+    };
+  }
+
+  const liveness = input.livenessOf({ attemptId: existing.attemptId, generation: existing.attemptGeneration });
+
+  if (liveness === 'unknown') {
+    return {
+      accepted: false,
+      heldBy: existing.attemptId,
+      decidedBy: 'durable',
+      refusal: 'ownership_unknown',
+      generation: existing.attemptGeneration,
+      detail:
+        `attempt '${existing.attemptId}' holds mission '${input.missionId}' (via ${existing.entryPoint}, ` +
+        `generation ${existing.attemptGeneration}) and its liveness could not be observed. Unobserved is ` +
+        `not ended: a replacement started now could run beside a live process (§G-24).`,
+    };
+  }
+
+  if (liveness === 'live') {
+    return {
+      accepted: false,
+      heldBy: existing.attemptId,
+      decidedBy: 'durable',
+      refusal: 'held_by_other_attempt',
+      generation: existing.attemptGeneration,
+      detail:
+        `attempt '${existing.attemptId}' holds mission '${input.missionId}' and was OBSERVED LIVE ` +
+        `(via ${existing.entryPoint}). A ${input.entryPoint} invocation cannot start beside it.`,
+    };
+  }
+
+  // Observed ended: supersede, closing the prior record so no two claims remain open.
+  return accept(
+    `prior attempt '${existing.attemptId}' was OBSERVED to end; mission '${input.missionId}' claimed by ` +
+      `'${input.attemptId}' via ${input.entryPoint} at generation ${nextGeneration}`,
+  );
+}
+
+/** Close a claim because its process is no longer running it. Not a claim of success. */
+export function closeMissionOwnership(input: {
+  readonly workspaceRoot: string;
+  readonly missionId: string;
+  readonly attemptId: string;
+  readonly reason: 'observed' | 'cancelled';
+  readonly now?: string;
+}): { readonly closed: boolean; readonly detail: string } {
+  const workspaceRoot = resolve(input.workspaceRoot);
+  const index = readOwnership(workspaceRoot);
+  const existing = index.claims[input.missionId];
+
+  if (existing === undefined) {
+    return { closed: false, detail: `mission '${input.missionId}' has no ownership record to close` };
+  }
+  if (existing.attemptId !== input.attemptId) {
+    // Closing someone else's claim would release authority we do not hold.
+    return {
+      closed: false,
+      detail:
+        `refusing to close: mission '${input.missionId}' is held by '${existing.attemptId}', not ` +
+        `'${input.attemptId}'. Only the holder may end its own claim.`,
+    };
+  }
+
+  index.claims[input.missionId] = {
+    ...existing,
+    endedAt: input.now ?? new Date().toISOString(),
+    endReason: input.reason,
+  };
+  writeOwnership(workspaceRoot, index);
+  return { closed: true, detail: `mission '${input.missionId}' claim by '${input.attemptId}' closed (${input.reason})` };
+}
+
+/** Current ownership of a mission, or nothing. Read-only. */
+export function missionOwnership(workspaceRoot: string, missionId: string) {
+  const record = readOwnership(resolve(workspaceRoot)).claims[missionId];
+  if (record === undefined) return { owned: false as const };
+  return {
+    owned: record.endedAt === undefined,
+    attemptId: record.attemptId,
+    entryPoint: record.entryPoint,
+    generation: record.attemptGeneration,
+    ended: record.endedAt !== undefined,
+    endReason: record.endReason,
+  };
+}

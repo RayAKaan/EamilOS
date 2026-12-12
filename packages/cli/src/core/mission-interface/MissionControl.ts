@@ -87,6 +87,14 @@ export class MissionControl {
 
   async create(input: {
     goal: string;
+    /**
+     * FD-006 §4 — an explicit, stable mission id.
+     *
+     * Without this, `createMission` mints `mission_<uuid>` and the mission path has an identity
+     * scheme of its own, unrelated to the one `eamilos run` uses. Two schemes means ownership can be
+     * bypassed by switching entry point.
+     */
+    id?: string;
     workingDir?: string;
     autonomy?: MissionPolicy['autonomy'];
     requireApprovalFor?: MissionPolicy['requireApprovalFor'];
@@ -111,6 +119,8 @@ export class MissionControl {
     const policy = this.resolvePolicy({ autonomy: input.autonomy, requireApprovalFor: input.requireApprovalFor });
     const mission = this.missions.createMission({
       goal: input.goal.trim(),
+      // The caller's stable identity, when supplied. createMission only mints a uuid when absent.
+      ...(input.id === undefined ? {} : { id: input.id }),
       workingDir: input.workingDir ?? process.cwd(),
       constraints: input.constraints,
       requirements: input.requirements,

@@ -7,7 +7,7 @@ import { AuthoritativeExecutionRuntime } from '../core/execution/authoritative/A
 import { claimMissionAttempt, reconcileStartup, type StartupReconciliation } from '../core/continuity/ProductionContinuity.js';
 import { DurableAttemptRegistry } from '../core/continuity/DurableAttemptRegistry.js';
 import { RecoveryRegistry } from '../core/continuity/RestartRecovery.js';
-import { resolveMissionIdentity } from '../core/mission/MissionIdentity.js';
+import { claimMissionOwnership, closeMissionOwnership, resolveMissionIdentity } from '../core/mission/MissionIdentity.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import type { ExecutionStrategy } from '../core/agents/types.js';
@@ -196,6 +196,29 @@ export async function run(
     info(`  ${identity.reasoning}`);
   }
 
+  /**
+   * FD-006 §4 — the shared ownership record, claimed from the `direct_run` entry point.
+   *
+   * This runs before any process is created and refuses on the same rule `mission run` uses, so
+   * switching entry point cannot bypass ownership. Attempt generation is monotonic per mission and
+   * never resets (§F, §Q.3), so a stale report can be recognised as stale.
+   */
+  const ownership = claimMissionOwnership({
+    workspaceRoot: process.cwd(),
+    missionId: identity.missionId,
+    attemptId: `attempt-${project.id.slice(0, 8)}`,
+    entryPoint: 'direct_run',
+    // Honest: this process cannot observe a claim it did not make. Refusal is the correct outcome.
+    livenessOf: () => 'unknown',
+  });
+  if (!ownership.accepted) {
+    printError(`This mission cannot start a new attempt: ${ownership.detail}`);
+    info(`Refusal: ${ownership.refusal ?? 'unknown'} (held by '${ownership.heldBy}')`);
+    process.exitCode = 1;
+    return;
+  }
+  info(`Ownership: ${ownership.heldBy} generation ${ownership.generation} (${identity.decision})`);
+
   const attemptId = `attempt-${project.id.slice(0, 8)}`;
   // One in-process registry for this invocation. It orders attempts within this run; the durable
   // record is what carries the answer across runs, and it is authoritative when they disagree.
@@ -304,6 +327,14 @@ export async function run(
      */
     try {
       claimDurable.markEnded(identity.missionId, attemptId);
+      // The shared record must close too, or the next invocation is refused forever by a claim this
+      // process wrote and abandoned (P06-D-22's lesson, applied to the unified record).
+      closeMissionOwnership({
+        workspaceRoot: process.cwd(),
+        missionId: identity.missionId,
+        attemptId,
+        reason: 'observed',
+      });
     } catch {
       // A failure to record the end must not mask the run's own outcome. The record stays open, which
       // makes the next run refuse rather than duplicate — the safe direction.

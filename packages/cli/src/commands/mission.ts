@@ -1,5 +1,10 @@
 import type { Command } from 'commander';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
+import {
+  claimMissionOwnership,
+  closeMissionOwnership,
+  resolveMissionIdentity,
+} from '../core/mission/MissionIdentity.js';
 import { MissionControl } from '../core/mission-interface/MissionControl.js';
 import { applyMissionExitCode, classifyMissionOutcome, describeExitCode, exitCodeFor } from '../core/cli/ExitCodes.js';
 
@@ -101,14 +106,57 @@ export function registerMissionCommand(program: Command): void {
     .option('--autonomy <level>', 'ASSISTED, PLANNED, or AUTONOMOUS', 'AUTONOMOUS')
     .option('--approve <actions...>', 'Actions requiring human approval')
     .option('--json', 'Output JSON')
-    .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean }) => {
-      const control = missionControl();
-      const mission = await control.create({
-        goal, workingDir: options.dir,
-        autonomy: options.autonomy.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS',
-        requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,
+    .option('--new-mission', 'Start a new mission revision even if this workspace and objective are already recorded')
+    .option('--allow-concurrent', 'Run alongside an existing mission on the same objective')
+    .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean; newMission?: boolean; allowConcurrent?: boolean }) => {
+      /**
+       * FD-006 §4 — `mission run` claims through the SAME record as `eamilos run`.
+       *
+       * Previously this path minted `mission_<uuid>`, so it had its own identity scheme and could
+       * never collide with a direct run's claim. Two schemes means switching entry point is a
+       * bypass, which FD-006 §4 item 3 requires demonstrating against.
+       */
+      const identity = resolveMissionIdentity({
+        workspaceRoot: options.dir,
+        goal,
+        ...(options.newMission === true ? { forceNewMission: true } : {}),
+        ...(options.allowConcurrent === true ? { allowConcurrent: true } : {}),
       });
+
+      // The mission id IS the stable identity. `createMission` accepts it, so no parallel scheme.
+      const attemptId = `attempt-m-${Date.now().toString(36)}`;
+      const ownership = claimMissionOwnership({
+        workspaceRoot: options.dir,
+        missionId: identity.missionId,
+        attemptId,
+        entryPoint: 'mission_run',
+        livenessOf: () => 'unknown',
+      });
+      if (!ownership.accepted) {
+        console.error(`This mission cannot start a new attempt: ${ownership.detail}`);
+        console.error(`Refusal: ${ownership.refusal ?? 'unknown'} (held by '${ownership.heldBy}')`);
+        process.exitCode = 1;
+        return;
+      }
+
+      const control = missionControl();
+      let mission;
+      try {
+        mission = await control.create({
+          goal, workingDir: options.dir,
+          id: identity.missionId,
+          autonomy: options.autonomy.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS',
+          requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,
+        });
+      } catch (error) {
+        // A failure to create must not leave the claim open: the next invocation would be refused by
+        // a claim this one wrote and abandoned.
+        closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
+        throw error;
+      }
       const result = await control.start(mission.id);
+      // The run has ended one way or the other; the claim closes. Success is not asserted here.
+      closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
       if (options.json) return output({ mission, ...result }, true);
       console.log(`Mission created: ${mission.id}`);
       if (!result.started) {
