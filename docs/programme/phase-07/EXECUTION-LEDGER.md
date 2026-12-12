@@ -33,8 +33,9 @@
 | CP-11 | Collaborative execution | **complete** (`6c742b7`) — 18 tests; review kept distinct from verification |
 | CP-12 | Worker registration and discovery | **complete** (`59e212a`) — 16 tests + real-process registration + CLI exercised |
 | CP-13 | Distributed protocol and event reliability | **complete** (`ff9ad2f`) — 17 tests incl. real TCP transport |
-| CP-14 | Leases, fencing and durable ownership | **next** |
-| CP-15…CP-24 | — | not started |
+| CP-14 | Leases, fencing and durable ownership | **complete** (`2d48d90`) — 12 tests; 4-process race is the counterfactual |
+| CP-15 | Distributed dispatch and execution | **next** |
+| CP-16…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -103,9 +104,9 @@ counterfactuals were executed and observed to fail.
 
 ## 6. Next executable action
 
-Implement **CP-14 leases, fencing and durable ownership**: lease acquisition and expiry, fencing
-tokens that make a superseded holder's writes detectable, durable ownership across a controller
-restart, and a two-process counterfactual proving a stale holder cannot mutate owned state.
+Implement **CP-15 distributed dispatch and execution**: a coordinator that selects only authorised
+eligible workers, places work across real processes with fencing, and executes an actual distributed
+mission end to end rather than in one event loop.
 
 ## 7. Archive
 
