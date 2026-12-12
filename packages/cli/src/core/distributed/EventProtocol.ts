@@ -407,15 +407,55 @@ export function reconcileReconnection(input: {
  * Length-prefixed framing is used because a TCP stream has no message boundaries: a reader that
  * assumed one write equals one message would work in a test and fail under load.
  */
+/**
+ * P07-AC-292 — bounds on an inbound line.
+ *
+ * The first version of this class had none: `buffer += chunk` grew without limit and the whole buffer
+ * was re-scanned on every chunk. A peer that opened a connection and sent an endless line, or a
+ * 200 MB single line, would exhaust this process's memory before any validation ran, and the quadratic
+ * rescan would wedge the event loop while it did. Validation cannot protect a controller that dies
+ * first, so the bound has to be below validation — at the transport.
+ *
+ * 1 MiB is generous for an event envelope (the largest legitimate payload is a partial-result
+ * reference, not its contents) and small enough that a hostile peer costs one allocation.
+ */
+export const MAX_LINE_BYTES = 1_048_576;
+
 export class LineTransport {
   private server?: Server;
   private readonly handlers = new Set<(line: string) => void>();
+  /** Reported when a connection is dropped for exceeding the bound, so the drop is observable. */
+  private readonly onOversize?: (detail: { readonly bytes: number; readonly limit: number }) => void;
+
+  constructor(options: { readonly onOversize?: (detail: { readonly bytes: number; readonly limit: number }) => void } = {}) {
+    this.onOversize = options.onOversize;
+  }
 
   async listen(port = 0): Promise<number> {
     this.server = createServer((socket) => {
       let buffer = '';
+      let bytes = 0;
+      let dropped = false;
+
       socket.on('data', (chunk) => {
+        if (dropped) return;
+        bytes += chunk.length;
+
+        // Bound BEFORE applying the chunk: a peer must not be able to grow this buffer at all.
+        if (bytes > MAX_LINE_BYTES) {
+          dropped = true;
+          buffer = '';
+          this.onOversize?.({ bytes, limit: MAX_LINE_BYTES });
+          // Drop the connection rather than the line: an oversize stream is a peer behaving outside
+          // the protocol, and continuing to parse its bytes would only postpone the problem.
+          socket.destroy();
+          return;
+        }
+
         buffer += chunk.toString('utf8');
+
+        // Index-based scan that does not re-read the consumed prefix. `buffer` only ever holds the
+        // tail after the last newline, so the work is linear in what actually arrives.
         let index = buffer.indexOf('\n');
         while (index !== -1) {
           const line = buffer.slice(0, index);
@@ -423,6 +463,12 @@ export class LineTransport {
           if (line.length > 0) for (const handler of this.handlers) handler(line);
           index = buffer.indexOf('\n');
         }
+      });
+
+      // A socket error must not be an unhandled event: an abrupt peer is normal, not a crash.
+      socket.on('error', () => {
+        dropped = true;
+        socket.destroy();
       });
     });
     await new Promise<void>((resolve) => this.server!.listen(port, '127.0.0.1', resolve));
