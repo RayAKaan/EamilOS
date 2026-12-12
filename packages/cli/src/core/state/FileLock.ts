@@ -123,6 +123,64 @@ export function withFileLock<T>(
   }
 }
 
+/**
+ * Acquire the same lock, but hold it across an ASYNCHRONOUS critical section (EAM-P07 CP-17).
+ *
+ * ## Why this exists
+ *
+ * `withFileLock` is synchronous, and its `try { return fn() } finally { release() }` releases the
+ * moment `fn()` returns. If `fn` is `async`, that is the moment it returns its *promise* — the lock is
+ * gone before any of the awaited work has run. CP-17's integration calls `withFileLock` around
+ * `git checkout` and `git merge`, which are awaited, so two integrators were both inside the critical
+ * section and the second failed with `MERGE_HEAD exists` instead of waiting. The lock looked present
+ * and excluded nothing.
+ *
+ * Fixing `withFileLock` itself to detect promises would make an existing synchronous primitive
+ * conditionally asynchronous, which callers cannot see from its type. A separate function is the
+ * honest change: the name says which contract you are getting.
+ */
+export async function withFileLockAsync<T>(
+  lockPath: string,
+  purpose: string,
+  fn: () => Promise<T>,
+  options: FileLockOptions = {},
+): Promise<T> {
+  const started = Date.now();
+  let handle: number | undefined;
+
+  // The spin MUST yield. `sleep()` blocks the thread, so two integrators in one event loop — the
+  // ordinary case for two concurrent tasks in this process — deadlock: the holder cannot resume to
+  // release while the waiter refuses to give up the thread. Awaiting a timer lets the holder finish.
+  while (handle === undefined) {
+    try {
+      handle = openSync(lockPath, 'wx');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw error;
+      if (reclaimIfStale(lockPath, options.staleMs ?? 10_000)) continue;
+      if (Date.now() - started >= (options.timeoutMs ?? 5_000)) {
+        throw new LockTimeoutError(lockPath, Date.now() - started);
+      }
+      await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 25));
+    }
+  }
+
+  const payload: LockPayload = { pid: process.pid, acquiredAt: Date.now(), purpose };
+  try {
+    writeSync(handle, JSON.stringify(payload));
+  } catch {
+    // A lock we cannot describe is still a lock we hold; the file's existence is what excludes others.
+  } finally {
+    closeSync(handle);
+  }
+
+  try {
+    return await fn();
+  } finally {
+    releaseIfOurs(lockPath);
+  }
+}
+
 /** Remove a lock whose holder is gone or whose age exceeds `staleMs`. Returns true if reclaimed. */
 function reclaimIfStale(lockPath: string, staleMs: number): boolean {
   try {

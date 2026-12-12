@@ -30,7 +30,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as esbuild from 'esbuild';
 
-import { LockTimeoutError, withFileLock } from './FileLock.js';
+import { LockTimeoutError, withFileLock, withFileLockAsync } from './FileLock.js';
 import { TaskStore } from '../distributed/TaskStore.js';
 
 let dir = '';
@@ -193,5 +193,62 @@ describe('CP-03 — two real processes cannot lose each other\'s claim', () => {
     const store = new TaskStore({ persistPath: dir });
     store.save({ taskId: 'x', agentId: 'x', model: 'n/a', status: 'running', assignedNode: 'local', timestamp: Date.now(), attempts: 1 });
     expect(existsSync(join(dir, 'tasks.json.lock'))).toBe(false);
+  });
+});
+
+describe('CP-17 — the asynchronous lock flavour actually holds an async critical section', () => {
+  it('D-32: withFileLock releases as soon as an async callback returns its promise — the defect', () => {
+    // This documents WHY withFileLockAsync exists. If withFileLock ever learns to await, this test
+    // will fail and the two flavours should be reconsidered deliberately.
+    const lockPath = join(dir, 'sync-contract.lock');
+    let releasedBeforeWorkFinished = false;
+
+    const promise = withFileLock(lockPath, 'sync-flavour', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // By now the lock is already gone, because `return fn()` returned a promise immediately.
+      releasedBeforeWorkFinished = !existsSync(lockPath);
+      return 'done';
+    });
+
+    return promise.then(() => {
+      expect(releasedBeforeWorkFinished).toBe(true);
+    });
+  });
+
+  it('D-32: withFileLockAsync holds the lock for the whole asynchronous body', async () => {
+    const lockPath = join(dir, 'async-contract.lock');
+    let heldThroughout = true;
+
+    await withFileLockAsync(lockPath, 'async-flavour', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!existsSync(lockPath)) heldThroughout = false;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!existsSync(lockPath)) heldThroughout = false;
+      return 'done';
+    });
+
+    expect(heldThroughout).toBe(true);
+    // And it is released at the end.
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('D-32: two concurrent async holders are serialised, not interleaved', async () => {
+    const lockPath = join(dir, 'async-serial.lock');
+    const events: string[] = [];
+
+    const body = (name: string) => async () => {
+      events.push(`${name}:enter`);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      events.push(`${name}:exit`);
+      return name;
+    };
+
+    await Promise.all([
+      withFileLockAsync(lockPath, 'first', body('first')),
+      withFileLockAsync(lockPath, 'second', body('second')),
+    ]);
+
+    // Strictly nested: first enters and exits before second enters.
+    expect(events).toEqual(['first:enter', 'first:exit', 'second:enter', 'second:exit']);
   });
 });
