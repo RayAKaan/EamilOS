@@ -1,4 +1,7 @@
 import type { Command } from 'commander';
+import { cpus, hostname } from 'node:os';
+import { WorkerRegistry, buildRegistration } from '../core/distributed/WorkerRegistry.js';
+import { statePath } from '../core/stateRoot.js';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
 import {
   claimMissionOwnership,
@@ -270,6 +273,91 @@ export function registerMissionCommand(program: Command): void {
       const outcome = applyMissionExitCode(value.result);
       if (!options.json && outcome !== 'VERIFIED_SUCCESS') {
         console.log(`Outcome: ${outcome} (exit ${process.exitCode})`);
+      }
+    });
+
+  // EAM-P07 CP-12 — worker registration and discovery from the ordinary CLI.
+  //
+  // Registration reads the facts from the CURRENT process rather than accepting them as flags: a
+  // worker cannot claim a platform or a node version it is not running, and the incarnation is
+  // derived from the process so two starts of the same worker are distinguishable.
+  const workers = mission.command('workers').description('Inspect and register distributed workers');
+
+  workers
+    .command('register')
+    .description('Register this process as a worker')
+    .option('--worker-id <id>', 'Stable worker identity')
+    .option('--mission <missionId>', 'Mission this worker is authorised for (repeatable)')
+    .option('--harness <id>', 'Harness this worker declares (repeatable)')
+    .option('--task-slots <n>', 'Concurrent task slots', '1')
+    .option('--json', 'Output JSON')
+    .action((options: { workerId?: string; mission?: string | string[]; harness?: string | string[]; taskSlots: string; json?: boolean }) => {
+      const workerId = options.workerId ?? `local-${hostname()}`;
+      const slots = Number(options.taskSlots);
+      if (!Number.isInteger(slots) || slots < 1) {
+        console.error(`--task-slots must be a positive integer, received '${options.taskSlots}'`);
+        process.exitCode = 1;
+        return;
+      }
+      const missions = options.mission === undefined ? [] : ([] as string[]).concat(options.mission);
+      const harnesses = options.harness === undefined ? [] : ([] as string[]).concat(options.harness);
+
+      const registry = new WorkerRegistry({ stateDir: statePath('workers') });
+      const result = registry.register(
+        buildRegistration({
+          workerId,
+          // Derived from the process, so a restart is a new incarnation of the same worker.
+          incarnationId: `pid-${process.pid}-${Date.now()}`,
+          runtime: {
+            nodeVersion: process.version,
+            platform: process.platform,
+            arch: process.arch,
+            cpus: cpus().length,
+          },
+          terminalBackends: [{ kind: 'pty', available: process.platform !== 'win32' }],
+          harnesses,
+          resource: { poolId: 'local', nodeId: `pid-${process.pid}` },
+          authorizedMissions: missions,
+          // Registration from the local CLI is authenticated by virtue of being the same user on
+          // the same machine; there is no remote credential to present here.
+          authenticated: true,
+          taskSlots: slots,
+        }),
+      );
+      if (options.json) return output(result, true);
+      console.log(`Registered ${result.registration.workerId} (incarnation ${result.registration.incarnationId})`);
+      if (result.restarted) console.log(`  replaced incarnation ${result.previousIncarnationId}`);
+      console.log(`  platform ${result.registration.runtime.platform}/${result.registration.runtime.arch}, node ${result.registration.runtime.nodeVersion}`);
+      console.log(`  authorised missions: ${result.registration.authorizedMissions.join(', ') || '(none)'}`);
+      console.log(`  declared harnesses: ${result.registration.harnesses.map((harness) => harness.harnessId).join(', ') || '(none)'}`);
+    });
+
+  workers
+    .command('discover')
+    .description('List workers that can take work for a mission right now')
+    .option('--mission <missionId>', 'Mission to discover for')
+    .option('--require-harness <id>', 'Only workers with this harness OBSERVED available')
+    .option('--json', 'Output JSON')
+    .action((options: { mission?: string; requireHarness?: string; json?: boolean }) => {
+      const registry = new WorkerRegistry({ stateDir: statePath('workers') });
+      const discovery =
+        options.mission === undefined
+          ? { available: registry.all(), refused: [] as ReturnType<typeof registry.discover>['refused'] }
+          : registry.discover(options.mission, {
+              ...(options.requireHarness === undefined ? {} : { requireVerifiedHarness: options.requireHarness }),
+            });
+      if (options.json) return output(discovery, true);
+
+      console.log(`Available: ${discovery.available.length}`);
+      for (const worker of discovery.available) {
+        console.log(`  ${worker.workerId} [${worker.incarnationId}] slots ${worker.capacity.usedSlots}/${worker.capacity.taskSlots}`);
+      }
+      if (discovery.refused.length > 0) {
+        // Refusals are printed, not hidden: "no workers" and "no workers eligible" are different.
+        console.log(`Refused: ${discovery.refused.length}`);
+        for (const entry of discovery.refused) {
+          console.log(`  ${entry.workerId}: ${entry.refusal.code} — ${entry.refusal.detail}`);
+        }
       }
     });
 
