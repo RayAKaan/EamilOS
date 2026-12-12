@@ -124,6 +124,48 @@ describe('CP-09 — integration reachable from the production runtime', () => {
     }
   }, 60_000);
 
+  it('verifies in the workspace the attempt worked in, not the repository root (P07-D-23)', async () => {
+    // Regression for a defect that made every isolated attempt unvalidatable.
+    //
+    // Since CP-08 an attempt writes into its own worktree, so its output is not in the repository
+    // root. Verification read `mission.workingDir` regardless, checked a directory the attempt had
+    // never touched, and reported a correct attempt as failing. The failure is invisible in any
+    // test that does not run the real isolator, which is why it survived CP-07 and CP-08.
+    const missions = new MissionEngine(new MissionStore(join(root, '.eamilos', 'missions')));
+    const mission = missions.createMission({ id: `m-d23-${short}`, goal: 'verify in place', workingDir: root });
+    missions.addTask(mission.id, {
+      id: 'task-file',
+      title: 'write',
+      description: 'writes deliverable.txt',
+      acceptanceCriteria: ['file_exists:deliverable.txt'],
+    });
+    missions.start(mission.id);
+
+    const registry = new HarnessRegistry();
+    const harness = new ControlledHarness({ id: 'd23-harness', write: { 'deliverable.txt': 'done\n' } });
+    registry.register(harness);
+
+    const isolator = new GitWorkspaceIsolator({ repositoryRoot: root });
+    const dispatcher = new MissionTaskDispatcher(missions, registry, new CoordinationEngine(missions));
+    const driver = new MissionRuntimeDriver(missions, dispatcher);
+    driver.attachWorkspaceIsolator(isolator);
+
+    const execution = await driver.execute(mission.id, 'task-file');
+    expect(execution.status).toBe('COMPLETED');
+
+    // The file really is absent from the repository root and present in the worktree. Asserting both
+    // halves is what makes this a real test: without the first, it would pass in a world where the
+    // harness wrote to the root and the bug simply did not manifest.
+    expect(existsSync(join(root, 'deliverable.txt'))).toBe(false);
+    const workspace = harness.executions[0]!.workingDir;
+    expect(existsSync(join(workspace, 'deliverable.txt'))).toBe(true);
+
+    const verdict = await driver.validate(mission.id, 'task-file', execution);
+    expect(verdict.passed).toBe(true);
+    expect(verdict.checks[0]!.passed).toBe(true);
+    expect(missions.snapshot(mission.id).tasks[0]!.state).toBe('COMPLETED');
+  }, 60_000);
+
   it('refuses integration when no isolator is configured, rather than integrating the shared tree', async () => {
     const missions = new MissionEngine(new MissionStore(join(root, '.eamilos', 'missions')));
     const mission = missions.createMission({ id: `m-int2-${short}`, goal: 'no isolator', workingDir: root });

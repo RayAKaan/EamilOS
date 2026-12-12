@@ -232,7 +232,15 @@ export class MissionRuntimeDriver implements RuntimeDriver {
       };
     }
 
-    const workspaceRoot = snapshot.mission.workingDir;
+    // Verify where the attempt actually WORKED (P07-D-23).
+    //
+    // Since CP-08 an attempt runs in its own Git worktree, so its output is not in the repository
+    // root at all. Verifying `mission.workingDir` then checks a directory the attempt never touched
+    // and reports a correct attempt as failing — which is exactly what happened before this fix:
+    // the file existed in the worktree, verification looked in the root, and the task could never
+    // complete. The workspace recorded for this attempt is authoritative; the mission root is the
+    // fallback for attempts that were not isolated.
+    const workspaceRoot = this.workspaceForAttempt(missionId, taskId, _execution.executionId) ?? snapshot.mission.workingDir;
     const summary = await this.verifier.verify(task.acceptanceCriteria, workspaceRoot);
 
     const checks = summary.results.map((result) => ({
@@ -689,6 +697,25 @@ export class MissionRuntimeDriver implements RuntimeDriver {
    * only for terminal idempotency; everything else propagates, because a silent
    * refusal to transition is how a task gets stranded in VALIDATING forever.
    */
+  /**
+   * The workspace an attempt actually ran in, from the isolator's records.
+   *
+   * Exact match on the attempt id first; then the newest recorded workspace for the task, because a
+   * caller may validate with a synthesised execution id. Returns `undefined` when no workspace was
+   * ever recorded, so the caller falls back to the mission root rather than guessing a path.
+   */
+  private workspaceForAttempt(missionId: string, taskId: string, executionId: string): string | undefined {
+    const isolator = this.workspaceIsolator;
+    if (isolator === undefined) return undefined;
+    const records = isolator.list().filter(
+      (record) => record.identity.missionId === missionId && record.identity.taskId === taskId,
+    );
+    const exact = records.find((record) => record.identity.attemptId === executionId);
+    if (exact !== undefined) return exact.path;
+    const newest = records.sort((a, b) => b.identity.generation - a.identity.generation)[0];
+    return newest?.path;
+  }
+
   private advance(missionId: string, taskId: string, to: 'COMPLETED' | 'ESCALATED' | 'RECOVERABLE' | 'READY'): void {
     // A transition must be decided against the state that is CURRENTLY on disk (P07-D-20).
     //
