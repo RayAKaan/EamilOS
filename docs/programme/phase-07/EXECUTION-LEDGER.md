@@ -23,12 +23,13 @@
 | CP-01 | Predecessor reconciliation | **accounted** — 15/15 tabulated; P07-AC-011 BLOCKED; weight withheld |
 | CP-02 | Architecture audit | **complete** (`5404960`) |
 | CP-03 | Unified identity and ownership | **complete** (`7a8a704`) — verified both directions in binary |
-| CP-04 | Task graph and dependency semantics | not started |
+| CP-04 | Task graph and dependency semantics | **complete** (`3d35659`) — 45/45 mission tests; counterfactual proves a failed prerequisite blocks |
 | CP-05 | Scheduling + production handoff | **complete** (`637e2f9`, `cfaa322`) |
-| CP-06 | Resource-aware concurrent admission | not started (component exists) |
-| CP-07 | Local parallel execution | not started (component exists) |
-| CP-08 | Workspace isolation | **IN PROGRESS** — next |
-| CP-09…CP-24 | — | not started |
+| CP-06 | Resource-aware concurrent admission | **complete** (`b36ff03`) — `ready()` deterministic (priority,id) |
+| CP-07 | Local parallel execution | **complete** (`b36ff03`) — measured overlap, 2708ms → 927ms |
+| CP-08 | Workspace isolation | **complete** (`62eaa9f`) — 20/20, real worktrees + real merge conflict |
+| CP-09 | Distributed execution | **next** |
+| CP-10…CP-24 | — | not started |
 
 ## 3. Open defects
 
@@ -45,7 +46,15 @@
 | P07-D-09 | P2 | ownership liveness hardcoded `'ended'` | fixed |
 | P07-D-10 | P2 | missing handoff authority reported as silence | fixed (`cfaa322`) |
 | P07-D-11 | P2 | resource authority unavailability lost its reason | fixed |
-| **P07-D-12** | **P1** | `mission run` liveness always `'unknown'`; a dead claim cannot be escaped, and startup recovery now surfaces such claims every run with no supported release | **OPEN** |
+| P07-D-12 | P1 | `mission run` liveness always `'unknown'`; a dead claim cannot be escaped, and startup recovery now surfaces such claims every run with no supported release | **OPEN** |
+| P07-D-13 | P2 | `git status --porcelain` output trimmed, corrupting the index-status column | fixed (`62eaa9f`) |
+| P07-D-14 | P1 | `path_escape` symlink rejection was masked by a later check | fixed (`62eaa9f`) |
+| P07-D-15 | P1 | a READY task stayed READY after a prerequisite FAILED, so work dispatched whose prerequisite had not completed (violates P07-AC-054) | fixed (`3d35659`) |
+| P07-D-16 | P1 | `BLOCKED` overloaded: a task blocked for a NON-dependency reason was silently promoted to READY and re-run | fixed (`3d35659`) |
+| P07-D-17 | P1 | `execFileSync` in workspace preflight blocked the event loop, serialising concurrent attempt setup | fixed (`b36ff03`) |
+| P07-D-18 | **P1** | `scheduler.execute()` re-probed 35 adapters (~2.4s) per ATTEMPT, so a "parallel" dispatch cost the sum of its parts | fixed (`b36ff03`) |
+| P07-D-19 | **P1** | `schedule()` (priority,`createdAt`) and the dispatcher (priority,id) used different orderings, so a different task than the one requested could run; `?? summary.tasks[0]` masked it and `execute()` reported COMPLETED for a task still in READY | fixed (`b36ff03`) |
+| P07-D-20 | P1 | `advance()` transitioned against a graph view captured before an `await`, applying a mutation to state it had not checked | fixed (`b36ff03`) |
 
 ## 4. Requirement classification (running)
 
@@ -65,11 +74,28 @@
 | F-02 | binding: no installs, no provider credentials, no charges |
 | Consequence | harness-backed end-to-end demonstrations must use controlled executable harnesses, not mocks |
 
+## 5b. CP-07 measured evidence
+
+Timings are real wall clock in this environment, not estimates.
+
+| Measurement | Before | After |
+|---|---|---|
+| 3 x 400ms attempts, `maxConcurrency: 3` | 2708 ms | 927 ms |
+| per-attempt `registry.refresh()` | 2427 ms | one per wave |
+| per-attempt `acquireLease` | 2 ms | 2 ms |
+| per-attempt harness run | 411 ms | 411 ms |
+| sequential default (counterfactual) | peak overlap 1, >1200 ms | unchanged |
+
+`LocalParallelExecution.test.ts` asserts real timestamp overlap (peak > 1) with a
+counterfactual proving the sequential default gives peak 1. `DispatchTargeting.test.ts`
+pins P07-D-19/D-20 using fixed ids chosen so the two orderings provably disagree; both
+counterfactuals were executed and observed to fail.
+
 ## 6. Next executable action
 
-Implement **CP-08 workspace isolation**: real Git worktrees, ownership attribution, refusal of
-unsafe concurrent writes, preservation of user work, symlink escape refusal — exercised through the
-production dispatch path, not a helper.
+Implement **CP-09 distributed execution**: a real multi-process/multi-node cooperative run over
+local OS processes — no mocks — with the scheduler, leases and workspace isolation exercised across
+process boundaries rather than inside one event loop.
 
 ## 7. Archive
 
