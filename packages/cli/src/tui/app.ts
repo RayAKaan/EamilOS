@@ -1,4 +1,6 @@
 import type { AppModel } from './model.js';
+import { loadMissionProjection } from './mission-source.js';
+import { statePath } from '../core/stateRoot.js';
 import { initialModel } from './model.js';
 import { update } from './update.js';
 import type { Msg } from './update.js';
@@ -48,6 +50,37 @@ export class EamilOSTuiApp {
   private dispatch(msg: Msg): void {
     this.model = update(this.model, msg);
     if (this.model.renderRequested) this.scheduleRender();
+  }
+
+  /**
+   * CP-19 §3.3 — perform a store read and feed the result back through the reducer.
+   *
+   * The read is asynchronous and the reducer is synchronous and pure, so the I/O lives here. Failure
+   * to read is dispatched as `found: false` with its reason rather than swallowed: a TUI that silently
+   * shows an empty mission when the store is unreadable is worse than one that says so.
+   */
+  private async loadMission(missionId?: string): Promise<void> {
+    try {
+      const projection = loadMissionProjection({
+        stateDir: statePath(),
+        ...(missionId === undefined ? {} : { missionId }),
+      });
+      this.dispatch({
+        type: 'MISSION_LOADED',
+        tasks: projection.data.tasks,
+        found: projection.found,
+        reason: projection.reason,
+        readyNow: projection.readyNow,
+      });
+    } catch (error) {
+      this.dispatch({
+        type: 'MISSION_LOADED',
+        tasks: [],
+        found: false,
+        reason: `the mission store could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        readyNow: [],
+      });
+    }
   }
 
   private getModel(): AppModel { return this.model; }
@@ -136,7 +169,16 @@ export class EamilOSTuiApp {
         break;
       }
       case 'enter': {
-        if (this.model.commandPalette.open) { this.dispatch({ type: 'COMMAND_PALETTE_EXECUTE' }); break; }
+        if (this.model.commandPalette.open) {
+          // Re-run the same pure command the reducer will run, to see whether it asked for a store
+          // read. `execute` is pure, so calling it twice is safe and the two calls cannot disagree.
+          const matches = commandMatches(this.model.commandPalette.query, this.model);
+          const selected = matches[this.model.commandPalette.selected];
+          const effect = selected?.command.execute({ model: this.model, query: this.model.commandPalette.query });
+          this.dispatch({ type: 'COMMAND_PALETTE_EXECUTE' });
+          if (effect?.type === 'load-mission') void this.loadMission();
+          break;
+        }
         if (this.model.page === 'decisions') { const id = this.model.decisions.selectedDecisionId; if (id) this.dispatch({ type: 'SELECT_DECISION', decisionId: id }); break; }
         if (this.model.page === 'approvals') { const id = this.model.approvals.selectedApprovalId; if (id) this.dispatch({ type: 'SELECT_APPROVAL', approvalId: id }); break; }
         const prompt = this.model.input.trim();

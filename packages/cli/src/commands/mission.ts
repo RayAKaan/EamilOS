@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { cpus, hostname } from 'node:os';
 import { WorkerRegistry, buildRegistration } from '../core/distributed/WorkerRegistry.js';
 import { statePath } from '../core/stateRoot.js';
-import { buildExecutionView, type ExecutionView, type TerminalAssociation } from '../core/mission-interface/ExecutionView.js';
+import { buildExecutionView, type ExecutionView } from '../core/mission-interface/ExecutionView.js';
+import {
+  isValidTerminalAddress,
+  readAssociations,
+  recordAssociation,
+  type TerminalAssociation,
+} from '../core/mission-interface/TerminalAssociation.js';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
 import {
   claimMissionOwnership,
@@ -507,7 +513,7 @@ export function registerMissionCommand(program: Command): void {
         tasks: snapshot.tasks,
         stateDir: statePath(),
         workers: registry.all(),
-        terminals: readTerminalAssociations(missionId),
+        terminals: readAssociations(statePath(), missionId),
         pendingApprovals: Object.fromEntries(
           value.approvals.filter(approval => approval.status === 'PENDING').map(approval => [approval.taskId ?? '', approval.id]),
         ),
@@ -734,7 +740,7 @@ export function registerMissionCommand(program: Command): void {
         process.exitCode = 2;
         return;
       }
-      const associations = readTerminalAssociations(options.mission);
+      const associations = readAssociations(statePath(), options.mission);
       const filtered = options.task === undefined ? associations : associations.filter(entry => entry.taskId === options.task);
       if (options.json) return output(filtered, true);
       if (filtered.length === 0) {
@@ -755,9 +761,49 @@ export function registerMissionCommand(program: Command): void {
    */
   mission.command('record-terminal <missionId> <taskId> <attemptId> <address>')
     .description('Record that an attempt is running in an existing terminal (launches nothing)')
-    .action((missionId: string, taskId: string, attemptId: string, address: string) => {
-      recordTerminalAssociation({ missionId, taskId, attemptId, address, recordedAt: new Date().toISOString() });
+    .option('--backend <id>', 'Which terminal core was consulted')
+    .action(async (missionId: string, taskId: string, attemptId: string, address: string, options: { backend?: string }) => {
+      /**
+       * CP-19 §3.1 — an arbitrary address must not become an authoritative association.
+       *
+       * Every check the directive lists is enforced in `recordAssociation` against the real store:
+       * mission exists, task exists and belongs to it, the attempt is one the mission recorded, the
+       * task is not settled, the address is well formed, and neither the terminal nor the attempt is
+       * already spoken for. A refusal names the code and the reason.
+       */
+      const result = await recordAssociation({
+        stateRoot: statePath(),
+        missionId,
+        taskId,
+        attemptId,
+        address,
+        ...(options.backend === undefined ? {} : { backendId: options.backend }),
+        observeTerminal: async (candidate) => {
+          try {
+            const discovery = await discoverHerdr();
+            if (!discovery.available) return undefined;
+            const facts = await new HerdrTerminalBackend({ discovery }).facts(candidate);
+            return { state: facts.state };
+          } catch {
+            // Unobservable is `undefined`, not `live`. The distinction is the whole point.
+            return undefined;
+          }
+        },
+      });
+
+      if (!result.accepted) {
+        console.error(`Refused: ${result.refusal?.code} — ${result.refusal?.detail}`);
+        console.error('Nothing was recorded and no process was launched.');
+        process.exitCode = 1;
+        return;
+      }
+      const association = result.association!;
       console.log(`Recorded ${taskId} -> ${address}. No process was launched.`);
+      console.log(
+        association.observedLive === undefined
+          ? '  the terminal was not observable, so it is recorded as unknown — not as live'
+          : `  the terminal was observed ${association.observedLive ? 'live' : 'finished'}`,
+      );
     });
 
   mission.command('why <missionId> <taskId>')

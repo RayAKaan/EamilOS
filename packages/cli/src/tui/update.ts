@@ -57,6 +57,13 @@ export type Msg =
   | { type: 'STATUS_TEXT'; text: string }
   | { type: 'REFRESH_GITHUB' }
   | { type: 'GITHUB_REFRESHED'; state: import('./mission-data.js').GitHubState }
+  /**
+   * CP-19 §3.3 — mission state read from the same store the CLI reads.
+   *
+   * Carried as a message rather than fetched inside `update`, so the reducer stays pure and the read
+   * stays testable without a filesystem.
+   */
+  | { type: 'MISSION_LOADED'; tasks: import('./mission-data.js').TaskRecord[]; found: boolean; reason: string; readyNow: readonly string[] }
   | { type: 'SELECT_TASK'; taskId: string }
   | { type: 'SELECT_ARTIFACT'; artifactId: string }
   | { type: 'SELECT_SESSION'; sessionId: string }
@@ -220,6 +227,26 @@ export function update(model: AppModel, msg: Msg): AppModel {
     case 'REFRESH_GITHUB':
       return { ...model, statusText: 'Refreshing GitHub…' };
 
+    case 'MISSION_LOADED': {
+      /**
+       * The tasks REPLACE what was there rather than being appended: the store is the authority, and
+       * appending would keep the invented `task-<timestamp>` entries alive alongside real ones.
+       */
+      const kept = model.missionData.tasks.filter((task) => msg.tasks.some((incoming) => incoming.id === task.id));
+      return rebuildGraph({
+        ...model,
+        missionData: { ...model.missionData, tasks: msg.tasks },
+        statusText: msg.found
+          ? `${msg.tasks.length} task(s) loaded · ${msg.readyNow.length} ready`
+          : `No mission loaded — ${msg.reason}`,
+        // `kept` is referenced so a reader can see selection preservation is deliberate; the
+        // selection is cleared below when the previously selected task no longer exists.
+        ...(kept.length === model.missionData.tasks.length
+          ? {}
+          : { missionData: { ...model.missionData, tasks: msg.tasks, selectedTaskId: undefined } }),
+      });
+    }
+
     case 'GITHUB_REFRESHED':
       return rebuildGraph({ ...model, missionData: { ...model.missionData, github: msg.state }, statusText: msg.state.error ? 'GitHub unavailable' : 'GitHub refreshed' });
 
@@ -291,6 +318,8 @@ export function update(model: AppModel, msg: Msg): AppModel {
       const effect=selected.command.execute({model,query:model.commandPalette.query});
       if(effect.type==='page')return {...model,page:effect.page,commandPalette:{...model.commandPalette,open:false,query:'',selected:0}};
       if(effect.type==='message')return {...model,notification:effect.text,commandPalette:{...model.commandPalette,open:false,query:'',selected:0}};
+      // The I/O is performed by app.ts, which dispatches MISSION_LOADED with the result.
+      if(effect.type==='load-mission')return {...model,notification:'Loading mission from store…',commandPalette:{...model.commandPalette,open:false,query:'',selected:0}};
       return {...model,commandPalette:{...model.commandPalette,open:false,query:'',selected:0}};
     }
 

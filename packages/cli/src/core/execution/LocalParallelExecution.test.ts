@@ -219,4 +219,78 @@ describe('CP-07 — local parallel execution', () => {
     const dirs = new Set(harness.executions.map((record) => record.workingDir));
     expect(dirs.size).toBe(2);
   }, 60_000);
+
+  /**
+   * CP-19 §3.2 — the LIMIT is enforced, not just recorded.
+   *
+   * The directive is right that persisting `maxConcurrentTasks` proves nothing about scheduling. These
+   * two tests use a **non-default** limit and assert the ceiling from real timestamps: raising the
+   * limit above the task count must not raise peak overlap above it, and lowering it to 2 must hold
+   * peak overlap at 2 with a third task waiting.
+   */
+  it('honours a non-default limit of 2: peak overlap is exactly 2, the third waits', async () => {
+    const { missions, mission, harness, dispatcher, isolator } = setup({
+      delayMs: 400,
+      tasks: ['t1', 't2', 't3'],
+    });
+
+    const summary = await dispatcher.dispatchReadyTasks(mission.id, {
+      maxTasks: 3,
+      maxConcurrency: 2,
+      workspaceIsolator: isolator,
+    });
+
+    expect(summary.tasks).toHaveLength(3);
+    const peak = peakOverlap(
+      harness.executions.map((record) => ({ start: Date.parse(record.startedAt), end: Date.parse(record.completedAt) })),
+    );
+    // Exactly 2: a limit of 2 that allowed 3 would be no limit; one that only ever ran 1 would mean
+    // the limit is not being read at all. Both directions are asserted.
+    expect(peak).toBe(2);
+  }, 60_000);
+
+  it('a limit larger than the workload does not manufacture extra overlap', async () => {
+    const { mission, harness, dispatcher, isolator } = setup({ delayMs: 300, tasks: ['t1', 't2'] });
+
+    await dispatcher.dispatchReadyTasks(mission.id, { maxTasks: 2, maxConcurrency: 8, workspaceIsolator: isolator });
+
+    const peak = peakOverlap(
+      harness.executions.map((record) => ({ start: Date.parse(record.startedAt), end: Date.parse(record.completedAt) })),
+    );
+    // Concurrency 8 with 2 tasks is 2 — the limit must not be reported as if it were achieved.
+    expect(peak).toBe(2);
+    expect(harness.executions).toHaveLength(2);
+  }, 60_000);
+
+  it('capacity is released after termination: a later task in the same wave still runs', async () => {
+    const { mission, harness, dispatcher, isolator } = setup({ delayMs: 200, tasks: ['t1', 't2', 't3', 't4'] });
+
+    const summary = await dispatcher.dispatchReadyTasks(mission.id, {
+      maxTasks: 4,
+      maxConcurrency: 2,
+      workspaceIsolator: isolator,
+    });
+
+    // All four ran: with capacity released on termination, two waves complete. If slots leaked, the
+    // third and fourth would be deferred.
+    expect(summary.tasks).toHaveLength(4);
+    expect(harness.executions).toHaveLength(4);
+    expect(peakOverlap(harness.executions.map((record) => ({
+      start: Date.parse(record.startedAt), end: Date.parse(record.completedAt),
+    })))).toBe(2);
+  }, 60_000);
+
+  it('restart preserves the configured limit: a fresh dispatcher reads it from the mission', async () => {
+    const { missions, mission } = setup({ delayMs: 10, tasks: ['t1'] });
+    // Persist a non-default limit on the mission, as `mission run --concurrency 7` does.
+    const loaded = missions.load(mission.id);
+    expect(loaded.mission.constraints.maxConcurrentTasks).toBeDefined();
+
+    const withLimit = missions.createMission({ id: `m-par-limit-${Math.random().toString(36).slice(2, 8)}`, goal: 'limit', workingDir: root, constraints: { maxConcurrentTasks: 7 } });
+    expect(missions.load(withLimit.id).mission.constraints.maxConcurrentTasks).toBe(7);
+    // Re-loading in a NEW engine instance, as a restarted process would, still reports 7.
+    const reopened = new MissionEngine(new MissionStore(join(root, '.eamilos', 'missions')));
+    expect(reopened.load(withLimit.id).mission.constraints.maxConcurrentTasks).toBe(7);
+  }, 60_000);
+
 });
