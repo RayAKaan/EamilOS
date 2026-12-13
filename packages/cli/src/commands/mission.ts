@@ -14,7 +14,7 @@ import {
   recordAssociation,
   type TerminalAssociation,
 } from '../core/mission-interface/TerminalAssociation.js';
-import { observeAttemptLiveness } from '../core/mission/ProcessLiveness.js';
+import { observeAttemptLiveness, readProcessIdentity } from '../core/mission/ProcessLiveness.js';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
 import { EngineeringMemoryStore } from '../core/continuity/EngineeringMemory.js';
 import { selectCollaborativeMemory } from '../core/continuity/CollaborativeMemoryContext.js';
@@ -240,6 +240,9 @@ export function registerMissionCommand(program: Command): void {
         missionId: identity.missionId,
         attemptId,
         entryPoint: 'mission_run',
+        // P07-D-12 — the identity of THIS process is recorded with the claim, so a later invocation can
+        // observe whether the holder actually ended instead of being told 'unknown' forever.
+        processIdentity: readProcessIdentity(process.pid),
         /*
          * EAM-P07 MD-012 (P07-D-12) — was `() => 'unknown'`, a constant.
          *

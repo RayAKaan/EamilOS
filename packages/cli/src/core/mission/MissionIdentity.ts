@@ -281,6 +281,15 @@ interface OwnershipRecord {
   entryPoint: ExecutionEntryPoint;
   attemptGeneration: number;
   claimedAt: string;
+  /**
+   * P07-D-12 — the identity of the process that took the claim.
+   *
+   * Without this the ownership record says *that* an attempt holds the mission but not *which process* is
+   * running it, so a later liveness observation has nothing to observe and answers `unknown` forever. That
+   * was the defect: the observation code was correct and the data it needed was never written. Absent for
+   * claims written by older builds, which correctly degrades to `unknown` rather than to a guess.
+   */
+  processIdentity?: { pid: number; startTime?: string; bootId?: string; host?: string };
   /** Set only on an observed end. There is no "assumed ended". */
   endedAt?: string;
   endReason?: 'observed' | 'cancelled';
@@ -332,7 +341,19 @@ export function claimMissionOwnership(input: {
   readonly missionId: string;
   readonly attemptId: string;
   readonly entryPoint: ExecutionEntryPoint;
-  readonly livenessOf: (previous: { attemptId: string; generation: number }) => 'live' | 'ended' | 'unknown';
+  readonly livenessOf: (previous: {
+    attemptId: string;
+    generation: number;
+    /** The identity recorded when the claim was taken. Absent means the holder cannot be observed. */
+    processIdentity?: { pid: number; startTime?: string; bootId?: string; host?: string };
+  }) => 'live' | 'ended' | 'unknown';
+  /**
+   * The identity of the process taking this claim, recorded so a later invocation can observe it.
+   *
+   * Supplied by the caller rather than read here: which process is executing is known at the entry point
+   * and inventing it here would be a second answer to the same question.
+   */
+  readonly processIdentity?: { pid: number; startTime?: string; bootId?: string; host?: string };
   readonly now?: string;
 }): OwnershipClaim & { readonly generation: number } {
   const workspaceRoot = resolve(input.workspaceRoot);
@@ -349,6 +370,7 @@ export function claimMissionOwnership(input: {
       entryPoint: input.entryPoint,
       attemptGeneration: nextGeneration,
       claimedAt: now,
+      ...(input.processIdentity === undefined ? {} : { processIdentity: input.processIdentity }),
     };
     index.generations[input.missionId] = nextGeneration;
     writeOwnership(workspaceRoot, index);
@@ -375,7 +397,11 @@ export function claimMissionOwnership(input: {
     };
   }
 
-  const liveness = input.livenessOf({ attemptId: existing.attemptId, generation: existing.attemptGeneration });
+  const liveness = input.livenessOf({
+    attemptId: existing.attemptId,
+    generation: existing.attemptGeneration,
+    ...(existing.processIdentity === undefined ? {} : { processIdentity: existing.processIdentity }),
+  });
 
   if (liveness === 'unknown') {
     return {
