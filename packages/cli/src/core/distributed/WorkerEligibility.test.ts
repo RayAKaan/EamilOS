@@ -46,7 +46,7 @@ async function enrol(dir: string, workerId: string) {
 }
 
 describe('WP-08 worker eligibility', () => {
-  it('an unadvertised worker is not eligible, because unknown is not yes', async () => {
+  it('an unadvertised worker is not eligible, because unknown is not yes', async () => {  // P07-AC-062 P07-AC-064
     const dir = scratch();
     const { auth } = await enrol(dir, 'worker-A');
     const coordinator = new CoordinatorTransport({ authenticator: auth, port: 0, onMessage: () => undefined });
@@ -57,7 +57,7 @@ describe('WP-08 worker eligibility', () => {
     expect(coordinator.advertisedHarnesses('worker-A')).toBeUndefined();
   });
 
-  it('a capability the worker did not advertise is refused, with no fallback to "try it anyway"', async () => {
+  it('a capability the worker did not advertise is refused, with no fallback to "try it anyway"', async () => {  // P07-AC-061 P07-AC-064
     const dir = scratch();
     const { auth } = await enrol(dir, 'worker-A');
     const coordinator = new CoordinatorTransport({ authenticator: auth, port: 0, onMessage: () => undefined });
@@ -73,7 +73,7 @@ describe('WP-08 worker eligibility', () => {
     expect(coordinator.canRun('worker-A', 'gpu-cluster')).toBe(false);
   });
 
-  it('a harness that was advertised but reported absent is not eligible', async () => {
+  it('a harness that was advertised but reported absent is not eligible', async () => {  // P07-AC-065
     const dir = scratch();
     const { auth } = await enrol(dir, 'worker-A');
     const coordinator = new CoordinatorTransport({ authenticator: auth, port: 0, onMessage: () => undefined });
@@ -86,7 +86,7 @@ describe('WP-08 worker eligibility', () => {
     expect(coordinator.canRun('worker-A', 'controlled')).toBe(false);
   });
 
-  it('a disconnecting worker loses its advertisement: stale capability is not availability', async () => {
+  it('a disconnecting worker loses its advertisement: stale capability is not availability', async () => {  // P07-AC-061
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     const coordinator = new CoordinatorTransport({ authenticator: auth, port: 0, onMessage: () => undefined });
@@ -113,7 +113,7 @@ describe('WP-08 worker eligibility', () => {
     await coordinator.close();
   });
 
-  it('the advertisement is read from the wire, not assumed', async () => {
+  it('the advertisement is read from the wire, not assumed', async () => {  // P07-AC-064 P07-AC-075
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     const coordinator = new CoordinatorTransport({
@@ -158,7 +158,7 @@ describe('WP-08 worker eligibility', () => {
     await coordinator.close();
   });
 
-  it('ranking among eligible candidates is deterministic for equivalent inputs', () => {
+  it('ranking among eligible candidates is deterministic for equivalent inputs', () => {  // P07-AC-069 P07-AC-070
     // The coordinator's tie-break: equal eligibility resolves by worker id, so two runs place identically.
     const eligible = ['worker-B', 'worker-A'];
     const rank = (workers: string[]) => [...workers].sort((a, b) => a.localeCompare(b));

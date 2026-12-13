@@ -58,7 +58,7 @@ async function enrol(dir: string, workerId: string, missions = ['m-5']) {
 }
 
 describe('WP-05 transport confidentiality', () => {
-  it('runs the same authenticated protocol over TLS', { timeout: 60_000 }, async () => {
+  it('runs the same authenticated protocol over TLS', { timeout: 60_000 }, async () => {  // P07-AC-185
     if (unavailable || tls === undefined) return expect(unavailable).toBe(true);
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
@@ -87,7 +87,7 @@ describe('WP-05 transport confidentiality', () => {
     await coordinator.close();
   });
 
-  it('a worker that does not trust the coordinator certificate is refused, not silently downgraded', { timeout: 60_000 }, async () => {
+  it('a worker that does not trust the coordinator certificate is refused, not silently downgraded', { timeout: 60_000 }, async () => {  // P07-AC-185
     if (unavailable || tls === undefined) return expect(unavailable).toBe(true);
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
@@ -112,7 +112,7 @@ describe('WP-05 transport confidentiality', () => {
     await coordinator.close();
   });
 
-  it('a plaintext worker cannot speak to a TLS coordinator', { timeout: 60_000 }, async () => {
+  it('a plaintext worker cannot speak to a TLS coordinator', { timeout: 60_000 }, async () => {  // P07-AC-185
     if (unavailable || tls === undefined) return expect(unavailable).toBe(true);
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
@@ -130,7 +130,7 @@ describe('WP-05 transport confidentiality', () => {
     await coordinator.close();
   });
 
-  it('plaintext remains the default when no certificate is configured', { timeout: 60_000 }, async () => {
+  it('plaintext remains the default when no certificate is configured', { timeout: 60_000 }, async () => {  // P07-AC-185
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     const received: string[] = [];

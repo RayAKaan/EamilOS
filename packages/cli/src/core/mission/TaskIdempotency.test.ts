@@ -37,7 +37,7 @@ function mission(e: MissionEngine) {
 }
 
 describe('WP-07 task idempotency', () => {
-  it('returns the existing task for a repeated key rather than creating a second one', () => {
+  it('returns the existing task for a repeated key rather than creating a second one', () => {  // P07-AC-032
     const e = engine();
     const m = mission(e);
     const key = `direct:${m.id}`;
@@ -51,7 +51,7 @@ describe('WP-07 task idempotency', () => {
     expect(second.idempotencyDivergence).toBeUndefined();
   });
 
-  it('reports a divergence instead of silently discarding a different request under the same key', () => {
+  it('reports a divergence instead of silently discarding a different request under the same key', () => {  // P07-AC-032
     const e = engine();
     const m = mission(e);
     const key = `direct:${m.id}`;
@@ -67,7 +67,7 @@ describe('WP-07 task idempotency', () => {
     expect(conflicting.idempotencyDivergence).toContain('Second title');
   });
 
-  it('does not create two tasks from one key inside a single batched call', () => {
+  it('does not create two tasks from one key inside a single batched call', () => {  // P07-AC-032
     const e = engine();
     const m = mission(e);
     const key = `batch:${m.id}`;
@@ -116,7 +116,7 @@ describe('WP-07 task idempotency', () => {
     expect(viaBatch[1]?.id).toBe(viaBatch[0]?.id);
   });
 
-  it('two DIFFERENT tasks that happen to share a title are both created', () => {
+  it('two DIFFERENT tasks that happen to share a title are both created', () => {  // P07-AC-032
     const e = engine();
     const m = mission(e);
     // A shared title is not an identity collision: only the key decides identity.

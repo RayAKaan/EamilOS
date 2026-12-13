@@ -27,7 +27,7 @@ afterEach(() => {
 const owner = (attemptId: string, generation = 1) => ({ workerId: 'worker-A', attemptId, generation });
 
 describe('WP-06 durable shared-pool reservation', () => {
-  it('refuses to reserve against unknown capacity — unknown is not unlimited', () => {
+  it('refuses to reserve against unknown capacity — unknown is not unlimited', () => {  // P07-AC-080
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     const outcome = ledger.reserve({ ledgerKey: 'pool/shared', amount: 1, owner: owner('att-1'), ttlMs: 60_000 });
@@ -37,7 +37,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(outcome.detail).toMatch(/not unlimited/);
   });
 
-  it('refuses an overcommit within one process and records why', () => {
+  it('refuses an overcommit within one process and records why', () => {  // P07-AC-079
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/shared', 2);
@@ -55,7 +55,7 @@ describe('WP-06 durable shared-pool reservation', () => {
    * THE test for P07-AC-79/-90: two real processes, one shared pool with a single unit left. Exactly one may
    * win. Before this module both would have won, because each had its own ledger.
    */
-  it('two separate processes cannot both take the last unit', { timeout: 60_000 }, () => {
+  it('two separate processes cannot both take the last unit', { timeout: 60_000 }, () => {  // P07-AC-079 P07-AC-090
     const dir = scratch();
     new DurableReservationLedger(dir).declareCapacity('pool/last', 1);
 
@@ -80,7 +80,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(losers[0]?.code).toBe('insufficient_capacity');
   });
 
-  it('capacity is not re-opened by releasing a reservation you do not own', () => {
+  it('capacity is not re-opened by releasing a reservation you do not own', () => {  // P07-AC-095
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/owned', 1);
@@ -100,7 +100,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(ledger.reserve({ ledgerKey: 'pool/owned', amount: 1, owner: owner('att-other'), ttlMs: 60_000 }).ok).toBe(false);
   });
 
-  it('an obsolete generation cannot release another attempt\u2019s reservation', () => {
+  it('an obsolete generation cannot release another attempt\u2019s reservation', () => {  // P07-AC-095
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/x', 2);
@@ -116,7 +116,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(result.code).toBe('not_owner');
   });
 
-  it('ownership DOES release its own reservation, freeing capacity for another', () => {
+  it('ownership DOES release its own reservation, freeing capacity for another', () => {  // P07-AC-095
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/y', 1);
@@ -128,7 +128,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(ledger.reserve({ ledgerKey: 'pool/y', amount: 1, owner: owner('att-2'), ttlMs: 60_000 }).ok).toBe(true);
   });
 
-  it('an expired reservation is swept rather than permanently reducing capacity', () => {
+  it('an expired reservation is swept rather than permanently reducing capacity', () => {  // P07-AC-089
     const dir = scratch();
     let now = Date.parse('2026-12-10T00:00:00.000Z');
     const ledger = new DurableReservationLedger(dir, { now: () => now });
@@ -144,7 +144,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(ledger.inspect('pool/ttl').reservations.some((r) => r.state === 'expired')).toBe(true);
   });
 
-  it('consumption reduces capacity permanently and is charged to the right attempt', () => {
+  it('consumption reduces capacity permanently and is charged to the right attempt', () => {  // P07-AC-076
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/consume', 2);
@@ -160,7 +160,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(ledger.reserve({ ledgerKey: 'pool/consume', amount: 2, owner: owner('att-next'), ttlMs: 60_000 }).ok).toBe(false);
   });
 
-  it('a corrupt ledger is refused rather than read as empty', () => {
+  it('a corrupt ledger is refused rather than read as empty', () => {  // P07-AC-080
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/corrupt', 1);
@@ -175,7 +175,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(outcome.code).toBe('capacity_unknown');
   });
 
-  it('refuses to widen capacity at runtime', () => {
+  it('refuses to widen capacity at runtime', () => {  // P07-AC-082
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/w', 5);
@@ -185,7 +185,7 @@ describe('WP-06 durable shared-pool reservation', () => {
     expect(() => ledger.declareCapacity('pool/w', 2)).not.toThrow();
   });
 
-  it('records a durable reservation that a fresh process can read', () => {
+  it('records a durable reservation that a fresh process can read', () => {  // P07-AC-089
     const dir = scratch();
     const ledger = new DurableReservationLedger(dir);
     ledger.declareCapacity('pool/durable', 3);

@@ -71,7 +71,7 @@ const candidate = (over: Partial<ResourceCandidate> & { harness?: string } = {})
 const freeEvidence = { strength: 'provider_documented' as const, source: 'https://example.com' };
 
 describe('eligibility filtering', () => {
-  it('checks capability before policy so the user fixes the right thing', () => {
+  it('checks capability before policy so the user fixes the right thing', () => {  // P07-AC-061 P07-AC-068
     const result = filterEligible({
       policy: 'free_only',
       requiredCapabilities: ['webResearch'],
@@ -81,7 +81,7 @@ describe('eligibility filtering', () => {
     expect(result.rejected[0].decision.reasons.join(' ')).toMatch(/missing capabilities/);
   });
 
-  it('records exclusion separately from policy rejection', () => {
+  it('records exclusion separately from policy rejection', () => {  // P07-AC-071
     const c = candidate({ harness: 'tried' });
     const result = filterEligible({
       policy: 'best_available',
@@ -92,7 +92,7 @@ describe('eligibility filtering', () => {
     expect(result.rejected[0].stage).toBe('excluded');
   });
 
-  it('produces a non-empty reason for every rejection (V.23)', () => {
+  it('produces a non-empty reason for every rejection (V.23)', () => {  // P07-AC-071
     const result = filterEligible({
       policy: 'free_only',
       requiredCapabilities: [],
@@ -110,7 +110,7 @@ describe('eligibility filtering', () => {
 });
 
 describe('deterministic ranking (V.21)', () => {
-  it('produces an identical order across repeated runs and input permutations', () => {
+  it('produces an identical order across repeated runs and input permutations', () => {  // P07-AC-069 P07-AC-070
     const candidates = [
       candidate({ harness: 'zulu' }),
       candidate({ harness: 'alpha' }),
@@ -169,7 +169,7 @@ describe('deterministic ranking (V.21)', () => {
     expect(result[0].candidate.displayName).toBe('healthy');
   });
 
-  it('exposes the comparison tuple so a report can explain itself', () => {
+  it('exposes the comparison tuple so a report can explain itself', () => {  // P07-AC-072
     const [first] = rank([candidate()]);
     expect(first.tuple).toEqual({
       billingRank: BILLING_RANK.free,
@@ -191,7 +191,7 @@ describe('deterministic ranking (V.21)', () => {
 });
 
 describe('selection', () => {
-  it('returns null with an explanation when nothing is eligible', () => {
+  it('returns null with an explanation when nothing is eligible', () => {  // P07-AC-074
     const result = selectResource({
       policy: 'free_only',
       requiredCapabilities: [],

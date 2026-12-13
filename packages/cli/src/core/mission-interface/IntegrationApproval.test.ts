@@ -57,7 +57,7 @@ async function control(root: string) {
 }
 
 describe('WP-07 integration approval', () => {
-  it('refuses integration and integrates nothing when PUSH requires approval', async () => {
+  it('refuses integration and integrates nothing when PUSH requires approval', async () => {  // P07-AC-249
     const root = scratch();
     const repo = repository(root);
     const { value } = await control(root);
@@ -79,7 +79,7 @@ describe('WP-07 integration approval', () => {
     expect(git(repo, ['status', '--porcelain'])).toBe('');
   });
 
-  it('proceeds once the approval is resolved, and consumes it rather than leaving it usable forever', async () => {
+  it('proceeds once the approval is resolved, and consumes it rather than leaving it usable forever', async () => {  // P07-AC-249
     const root = scratch();
     const repo = repository(root);
     const { value, approvals } = await control(root);
@@ -99,7 +99,7 @@ describe('WP-07 integration approval', () => {
     expect('approvalRequired' in again).toBe(true);
   });
 
-  it('does not gate integration when the policy does not require it', async () => {
+  it('does not gate integration when the policy does not require it', async () => {  // P07-AC-249
     const root = scratch();
     const repo = repository(root);
     const { value } = await control(root);

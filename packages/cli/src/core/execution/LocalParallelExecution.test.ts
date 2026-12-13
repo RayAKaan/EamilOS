@@ -84,7 +84,7 @@ function peakOverlap(intervals: ReadonlyArray<{ start: number; end: number }>): 
 }
 
 describe('CP-07 — local parallel execution', () => {
-  it('runs genuinely independent tasks CONCURRENTLY when allowed to', async () => {
+  it('runs genuinely independent tasks CONCURRENTLY when allowed to', async () => {  // P07-AC-092 P07-AC-104
     const { missions, mission, harness, dispatcher, isolator } = setup({
       delayMs: 400,
       tasks: ['t1', 't2', 't3'],
@@ -125,7 +125,7 @@ describe('CP-07 — local parallel execution', () => {
     for (const dir of dirs) expect(dir).not.toBe(root);
   }, 60_000);
 
-  it('THE COUNTERFACTUAL: with the sequential default the same workload does NOT overlap', async () => {
+  it('THE COUNTERFACTUAL: with the sequential default the same workload does NOT overlap', async () => {  // P07-AC-091
     const { mission, harness, dispatcher, isolator } = setup({
       delayMs: 400,
       tasks: ['t1', 't2', 't3'],
@@ -148,7 +148,7 @@ describe('CP-07 — local parallel execution', () => {
     expect(elapsed).toBeGreaterThanOrEqual(1200);
   }, 60_000);
 
-  it('bounds concurrency to the configured limit', async () => {
+  it('bounds concurrency to the configured limit', async () => {  // P07-AC-098 P07-AC-082
     const { mission, harness, dispatcher, isolator } = setup({
       delayMs: 300,
       tasks: ['t1', 't2', 't3', 't4'],
@@ -172,7 +172,7 @@ describe('CP-07 — local parallel execution', () => {
     expect(harness.executions).toHaveLength(4);
   }, 60_000);
 
-  it('respects dependencies: a dependent task does not run in the same wave as its prerequisite', async () => {
+  it('respects dependencies: a dependent task does not run in the same wave as its prerequisite', async () => {  // P07-AC-093
     const missions = new MissionEngine(new MissionStore(join(root, '.eamilos', 'missions', 'dep')));
     const mission = missions.createMission({ id: `m-dep-${short}`, goal: 'deps', workingDir: root });
     missions.addTask(mission.id, { id: 'a', title: 'a', description: 'a', acceptanceCriteria: ['x'] });
@@ -199,7 +199,7 @@ describe('CP-07 — local parallel execution', () => {
     expect(harness.executions.map((record) => record.taskId)).toEqual(['a']);
   }, 60_000);
 
-  it('cancelling one attempt does not disturb another (attempt independence)', async () => {
+  it('cancelling one attempt does not disturb another (attempt independence)', async () => {  // P07-AC-101 P07-AC-094
     const { mission, harness, dispatcher, isolator } = setup({
       delayMs: 200,
       tasks: ['t1', 't2'],
@@ -228,7 +228,7 @@ describe('CP-07 — local parallel execution', () => {
    * limit above the task count must not raise peak overlap above it, and lowering it to 2 must hold
    * peak overlap at 2 with a third task waiting.
    */
-  it('honours a non-default limit of 2: peak overlap is exactly 2, the third waits', async () => {
+  it('honours a non-default limit of 2: peak overlap is exactly 2, the third waits', async () => {  // P07-AC-098
     const { missions, mission, harness, dispatcher, isolator } = setup({
       delayMs: 400,
       tasks: ['t1', 't2', 't3'],
@@ -249,7 +249,7 @@ describe('CP-07 — local parallel execution', () => {
     expect(peak).toBe(2);
   }, 60_000);
 
-  it('a limit larger than the workload does not manufacture extra overlap', async () => {
+  it('a limit larger than the workload does not manufacture extra overlap', async () => {  // P07-AC-098
     const { mission, harness, dispatcher, isolator } = setup({ delayMs: 300, tasks: ['t1', 't2'] });
 
     await dispatcher.dispatchReadyTasks(mission.id, { maxTasks: 2, maxConcurrency: 8, workspaceIsolator: isolator });
@@ -262,7 +262,7 @@ describe('CP-07 — local parallel execution', () => {
     expect(harness.executions).toHaveLength(2);
   }, 60_000);
 
-  it('capacity is released after termination: a later task in the same wave still runs', async () => {
+  it('capacity is released after termination: a later task in the same wave still runs', async () => {  // P07-AC-103
     const { mission, harness, dispatcher, isolator } = setup({ delayMs: 200, tasks: ['t1', 't2', 't3', 't4'] });
 
     const summary = await dispatcher.dispatchReadyTasks(mission.id, {

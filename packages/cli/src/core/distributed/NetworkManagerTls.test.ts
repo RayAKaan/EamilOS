@@ -100,7 +100,7 @@ async function freePort(): Promise<number> {
 }
 
 describe('WP-07 NetworkManager', () => {
-  it('refuses ws:// with the explainable error, not a ReferenceError from require()', async () => {
+  it('refuses ws:// with the explainable error, not a ReferenceError from require()', async () => {  // P07-AC-185
     const controller = new NetworkManager('controller', identity('controller'), config({ requireTLS: true }));
     const failure = await controller.connectToWorker('ws://127.0.0.1:1').then(
       () => undefined,
@@ -114,7 +114,7 @@ describe('WP-07 NetworkManager', () => {
     expect(String((failure as Error).message)).not.toMatch(/require is not defined/);
   });
 
-  it('a controller actually listens, so a worker can reach it', async () => {
+  it('a controller actually listens, so a worker can reach it', async () => {  // P07-AC-075
     const port = await freePort();
     const controller = new NetworkManager('controller', identity('controller'), config());
     await controller.startController(port);

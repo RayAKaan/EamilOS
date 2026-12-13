@@ -39,7 +39,7 @@ async function enrol(dir: string, workerId: string, missions: string[] = ['m-5']
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('WP-05 acknowledgement and replay', () => {
-  it('an acknowledged message is NOT replayed — the pending set is empty after the ack', async () => {
+  it('an acknowledged message is NOT replayed — the pending set is empty after the ack', async () => {  // P07-AC-191
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     const received: string[] = [];
@@ -63,7 +63,7 @@ describe('WP-05 acknowledgement and replay', () => {
     await coordinator.close();
   });
 
-  it('an unacknowledged message survives a reconnect and is delivered on the new connection', { timeout: 60_000 }, async () => {
+  it('an unacknowledged message survives a reconnect and is delivered on the new connection', { timeout: 60_000 }, async () => {  // P07-AC-191 P07-AC-290
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     const received: string[] = [];
@@ -104,7 +104,7 @@ describe('WP-05 acknowledgement and replay', () => {
     await coordinator.close();
   });
 
-  it('the same envelope replayed twice is applied once', async () => {
+  it('the same envelope replayed twice is applied once', async () => {  // P07-AC-191
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     let applied = 0;
@@ -141,7 +141,7 @@ describe('WP-05 acknowledgement and replay', () => {
     await coordinator.close();
   });
 
-  it('one authority per incarnation: a second connection on the same incarnation supersedes the first', async () => {
+  it('one authority per incarnation: a second connection on the same incarnation supersedes the first', async () => {  // P07-AC-290
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     const coordinator = new CoordinatorTransport({ authenticator: auth, port: 0, onMessage: () => undefined });
@@ -164,7 +164,7 @@ describe('WP-05 acknowledgement and replay', () => {
     await coordinator.close();
   });
 
-  it('a stale protocol version is refused, so an old worker cannot silently interoperate', async () => {
+  it('a stale protocol version is refused, so an old worker cannot silently interoperate', async () => {  // P07-AC-185
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
     const refusals: string[] = [];
@@ -197,7 +197,7 @@ describe('WP-05 acknowledgement and replay', () => {
     await coordinator.close();
   });
 
-  it('an unauthorized mission is refused even on a replayed terminal', async () => {
+  it('an unauthorized mission is refused even on a replayed terminal', async () => {  // P07-AC-211
     const dir = scratch();
     // Enrolled for m-5 only.
     const { auth, credential } = await enrol(dir, 'worker-A', ['m-5']);
@@ -223,7 +223,7 @@ describe('WP-05 acknowledgement and replay', () => {
     await coordinator.close();
   });
 
-  it('the daemon reconnects on its own and re-publishes capabilities', { timeout: 90_000 }, async () => {
+  it('the daemon reconnects on its own and re-publishes capabilities', { timeout: 90_000 }, async () => {  // P07-AC-191
     const dir = scratch();
     const { auth, credential } = await enrol(dir, 'worker-A');
 
