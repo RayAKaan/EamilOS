@@ -6,6 +6,7 @@ import type { AvailabilityAxes } from './AvailabilityState.js';
 import { deriveStatus } from './AvailabilityState.js';
 import type { PolicyContext, PolicyDecision, PolicyId } from './ResourcePolicy.js';
 import { POLICIES } from './ResourcePolicy.js';
+import { CAPABILITY_ALIASES as CAPABILITY_ALIASES_TYPED } from '../execution/CapabilityAliases.js';
 
 /**
  * EAM-P04 CP-07 (P04-AC §W.6, V.20, V.21, V.22, V.23) — eligibility and deterministic ranking.
@@ -88,25 +89,6 @@ export interface EligibilityResult {
   summary: string[];
 }
 
-/** Capability aliases, identical to `CandidateSelector`'s so the two cannot disagree. */
-const CAPABILITY_ALIASES: Record<string, string> = {
-  code: 'codeGeneration',
-  codeGeneration: 'codeGeneration',
-  file: 'fileEditing',
-  fileEditing: 'fileEditing',
-  shell: 'commandExecution',
-  commandExecution: 'commandExecution',
-  research: 'webResearch',
-  webResearch: 'webResearch',
-  communication: 'communication',
-  execution: 'execution',
-  streaming: 'streaming',
-  cancellation: 'cancellation',
-  checkpointResume: 'checkpointResume',
-  workspaceIsolation: 'workspaceIsolation',
-  multimodal: 'multimodal',
-  longContext: 'longContext',
-};
 
 /**
  * Build the policy context for a candidate under the policy in force.
@@ -168,7 +150,7 @@ export function filterEligible(request: EligibilityRequest): EligibilityResult {
     }
 
     const missing = request.requiredCapabilities.filter((required) => {
-      const flag = CAPABILITY_ALIASES[required] ?? required;
+      const flag = CAPABILITY_ALIASES_TYPED[required] ?? required;
       return candidate.capabilities[flag] !== true;
     });
 

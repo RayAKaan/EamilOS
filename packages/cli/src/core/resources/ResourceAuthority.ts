@@ -39,6 +39,8 @@ import { resourceKeyString, asHarnessId, asProviderId, asAccountId, asModelId, t
  * that do not exist, which is worse than being plainly ungated — it is being ungated *quietly*.
  */
 
+import { HarnessRegistry } from '../execution/HarnessRegistry.js';
+
 const STATE_DIR = '.eamilos';
 const REGISTRY_FILE = 'resource-registry.json';
 
@@ -252,6 +254,27 @@ export function loadResourceAuthority(options: ResourceAuthorityOptions = {}): A
   });
 
   const facts: ResourceFactSource = {
+    /**
+     * Capability flags for a bound harness, taken from the registry's OWN descriptor.
+     *
+     * This source was previously absent, and `ResourceRouter.capabilitiesFor()` then returned `{}` —
+     * so `EligibilityAndRanking` evaluated every requirement against `undefined`, found it `!== true`,
+     * and rejected the candidate as `[capability]: missing capabilities: <every requirement>`. Because
+     * a rejection by either gate is fatal, ANY task with a capability requirement was undispatchable
+     * through the resource path, however healthy the harness. Found by running the installed binary
+     * with a discoverable, resource-bound, self-policing harness: `mission run` still failed with
+     * SKIPPED_DISPATCH_ERROR / exit 8 after the capability tables had been consolidated.
+     *
+     * The flags are read from `HarnessRegistry`, the single authority for what a harness can do, and
+     * not restated here: a second opinion about a harness's capabilities is exactly the divergence
+     * that made this bug possible in the first place. An unknown harness yields `{}` — still a
+     * rejection, which is the correct answer for a resource nothing has described.
+     */
+    capabilitiesFor: (key) => {
+      const descriptor = new HarnessRegistry().list().find((entry) => entry.id === key.harnessId);
+      if (descriptor === undefined) return {};
+      return descriptor.capabilities as unknown as Record<string, boolean>;
+    },
     axesFor: (key) => {
       const keyString = resourceKeyString(key);
       const base = unknownAxes();

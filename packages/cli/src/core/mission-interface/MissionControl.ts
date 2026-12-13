@@ -9,6 +9,7 @@ import { MissionReadinessClassifier } from '../runtime/MissionReadinessClassifie
 import { recoverInterruptedMissions, type StartupRecoveryReport } from '../continuity/StartupRecovery.js';
 import { loadResourceAuthority } from '../resources/ResourceAuthority.js';
 import { GitWorkspaceIsolator } from '../workspace/GitWorkspaceIsolator.js';
+import type { HarnessDiscoverySignal } from '../resources/ResourceReadiness.js';
 import type { AutonomousLoopEngine, LoopInterpretation } from '../loop/index.js';
 import { LoopStateStore } from '../loop/LoopStateStore.js';
 import { LoopEventLog } from '../loop/LoopEventLog.js';
@@ -111,7 +112,19 @@ export class MissionControl {
       const driver = new MissionRuntimeDriver(this.missions, this.dispatcherFor());
       driver.setMaxConcurrency(this.concurrencyLimit);
       if (workspaceRoot !== undefined) {
-        const handoff = this.handoffAuthorityFor(workspaceRoot);
+        /**
+         * P07-AC-011 / FD-006 §5 — the attached discovery signals must actually reach the authority.
+         *
+         * `mission run` collects them with `collectDiscoverySignals()` and stores them through
+         * `attachDiscoverySignals()`, but this call never passed them on: `this.discoverySignals` was
+         * written and never read. The authority was therefore composed with no facts, left
+         * `authentication` at `not_probed`, and refused EVERY resource with "authentication has not
+         * been probed" — so no discovered harness could be dispatched, however healthy.
+         *
+         * Found by running the installed binary: the capability stage passed once facts existed, and
+         * the rejection simply moved one stage later to the availability gate.
+         */
+        const handoff = this.handoffAuthorityFor(workspaceRoot, this.discoverySignals);
         if (handoff !== null) {
           driver.attachRecoveryHandoff(handoff.recoveryHandoff);
           driver.attachResourceGate(handoff.recoveryHandoff.resourceGate);
@@ -138,7 +151,7 @@ export class MissionControl {
    */
   private handoffAuthorityFor(
     workspaceRoot: string,
-    discovery?: ReadonlyArray<import('../resources/ResourceReadiness.js').HarnessDiscoverySignal>,
+    discovery?: ReadonlyArray<HarnessDiscoverySignal>,
   ): {
     recoveryHandoff: {
       backend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;

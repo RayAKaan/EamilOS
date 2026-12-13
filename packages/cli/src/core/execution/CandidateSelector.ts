@@ -1,5 +1,6 @@
 import type { TaskNode } from '../mission/types.js';
 import type { HarnessDescriptor } from './types.js';
+import { CAPABILITY_ALIASES } from './CapabilityAliases.js';
 
 export interface ExecutionCandidate {
   harnessId: string;
@@ -16,24 +17,6 @@ export interface CandidateSelectionInput {
   preferredHarnessId?: string;
 }
 
-const CAPABILITY_ALIASES: Record<string, keyof HarnessDescriptor['capabilities']> = {
-  code: 'codeGeneration',
-  codeGeneration: 'codeGeneration',
-  file: 'fileEditing',
-  fileEditing: 'fileEditing',
-  shell: 'commandExecution',
-  commandExecution: 'commandExecution',
-  research: 'webResearch',
-  webResearch: 'webResearch',
-  communication: 'communication',
-  execution: 'execution',
-  streaming: 'streaming',
-  cancellation: 'cancellation',
-  checkpointResume: 'checkpointResume',
-  workspaceIsolation: 'workspaceIsolation',
-  multimodal: 'multimodal',
-  longContext: 'longContext',
-};
 
 export class CandidateSelector {
   select(input: CandidateSelectionInput): ExecutionCandidate | null {

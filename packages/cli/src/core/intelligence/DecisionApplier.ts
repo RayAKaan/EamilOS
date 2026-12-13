@@ -91,10 +91,28 @@ export class DecisionApplier {
       const passed = execution.result?.validation?.passed === true;
       const validationNotRequired = !context.mission.constraints.requireValidation;
       if (passed || (validationNotRequired && execution.state === 'VALIDATING')) {
-        this.missions.recordEvidence(context.mission.id, { id: 'evidence_' + taskId + '_' + Date.now(), type: 'validation', description: passed ? 'Harness validation passed.' : 'Validation was not required by mission policy.', reference: execution.executionId, passed: true, metadata: { harnessId: execution.harnessId } });
-        this.missions.transitionTask(context.mission.id, taskId, 'COMPLETED');
+        /**
+         * A task that is ALREADY COMPLETED is not transitioned again.
+         *
+         * `transitionTask` rejects a self-transition, and this verification runs on every decision
+         * for the target tasks — so once a task had completed, the next INTEGRATE decision threw
+         * "Cannot transition task ... from COMPLETED to COMPLETED" and took the whole autonomous loop
+         * down with `terminationReason` set to that message. The work had succeeded and was verified;
+         * the mission was reported FAILED because the applier re-asserted a fact that was already
+         * true. Idempotence belongs here rather than in the engine: the engine must keep rejecting a
+         * *caller* that tries to rewrite a terminal state, because that is a real inconsistency. The
+         * applier is the one re-deriving state it has already applied, so it is the one that must
+         * recognise its own work.
+         */
+        const current = this.missions.snapshot(context.mission.id).tasks.find((task) => task.id === taskId);
+        if (current?.state !== 'COMPLETED') {
+          this.missions.recordEvidence(context.mission.id, { id: 'evidence_' + taskId + '_' + Date.now(), type: 'validation', description: passed ? 'Harness validation passed.' : 'Validation was not required by mission policy.', reference: execution.executionId, passed: true, metadata: { harnessId: execution.harnessId } });
+          this.missions.transitionTask(context.mission.id, taskId, 'COMPLETED');
+          messages.push('Verified ' + taskId + '.');
+        } else {
+          messages.push('Already completed ' + taskId + '.');
+        }
         progress = true;
-        messages.push('Verified ' + taskId + '.');
       } else {
         const hasValidation = execution.result?.validation !== undefined;
         if (hasValidation) {
