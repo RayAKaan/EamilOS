@@ -112,6 +112,76 @@ export class TaskGraph {
     return task;
   }
 
+  /**
+   * Insert many tasks, paying each validation ONCE instead of once per insert.
+   *
+   * ## Why this exists
+   *
+   * `add()` runs `assertAcyclic()` and `refreshReadiness()` on every insertion. That is correct for a
+   * single insert and quadratic for a batch: building 1000 tasks performed 1000 acyclicity walks over a
+   * growing graph. A standalone benchmark (MD-012 K) measured 100 -> 1000 tasks at 303x.
+   *
+   * ## What is NOT skipped
+   *
+   * Duplicate ids and unknown dependencies are still checked per task (cheap, local). The acyclicity
+   * check and the readiness refresh are the expensive whole-graph passes, and they run ONCE over the
+   * final graph — which is strictly stronger than the incremental version, because an intermediate state
+   * cannot mask a cycle that the complete graph contains.
+   *
+   * On failure the graph is restored exactly: every task added by this call is removed, so a rejected
+   * batch leaves nothing behind.
+   */
+  addMany(inputs: ReadonlyArray<Parameters<TaskGraph['add']>[0]>): TaskNode[] {
+    const startLength = this.tasks.length;
+    const byId = new Map(this.tasks.map((task) => [task.id, task]));
+    const created: TaskNode[] = [];
+    const now = new Date().toISOString();
+
+    try {
+      for (const input of inputs) {
+        const id = input.id ?? `task_${randomUUID()}`;
+        if (byId.has(id)) throw new Error(`Task already exists: ${id}`);
+        const task: TaskNode = {
+          id,
+          missionId: input.missionId,
+          parentTaskId: input.parentTaskId,
+          title: input.title,
+          description: input.description,
+          state: 'PENDING',
+          priority: input.priority ?? 'MEDIUM',
+          dependencies: [...new Set(input.dependencies ?? [])],
+          requiredCapabilities: [...new Set(input.requiredCapabilities ?? [])],
+          acceptanceCriteria: [...input.acceptanceCriteria ?? []],
+          inputs: input.inputs ?? {},
+          outputs: {},
+          artifacts: [],
+          evidenceIds: [],
+          attempt: 0,
+          maxAttempts: input.maxAttempts ?? 3,
+          idempotencyKey: input.idempotencyKey ?? `${input.missionId}:${id}`,
+          graphRevision: this.currentRevision,
+          createdAt: now,
+          updatedAt: now,
+        };
+        for (const dependency of task.dependencies) {
+          if (!byId.has(dependency)) throw new Error(`Unknown task dependency: ${dependency}`);
+        }
+        this.tasks.push(task);
+        byId.set(id, task);
+        created.push(task);
+      }
+
+      // ONE whole-graph pass over the complete result.
+      this.assertAcyclic();
+      this.refreshReadiness();
+      return created;
+    } catch (error) {
+      // Restore exactly: a rejected batch must leave the graph as it was found.
+      this.tasks.length = startLength;
+      throw error;
+    }
+  }
+
   transition(id: string, to: TaskState): TaskNode {
     const task = this.require(id);
     const allowed = TRANSITIONS[task.state];
@@ -293,11 +363,21 @@ export class TaskGraph {
   private assertAcyclic(): void {
     const visiting = new Set<string>();
     const visited = new Set<string>();
+    /**
+     * EAM-P07 MD-012 Workstream K — a Map, not `this.get()`.
+     *
+     * `get()` is a linear `find`, so the walk below was O(N) per node and O(N x depth) overall. Called
+     * once per INSERT by `add()`, that made building an N-task graph quadratic — and a standalone
+     * benchmark measured it: 100 -> 1000 tasks grew 303x for 10x the work. The same build was reported as
+     * "3.6x, linear" in CP-21 because that measurement mixed persistence cost with graph cost and never
+     * exercised a batch large enough to expose it.
+     */
+    const byId = new Map(this.tasks.map((task) => [task.id, task]));
     const visit = (id: string): void => {
       if (visiting.has(id)) throw new Error(`Task dependency cycle detected at ${id}`);
       if (visited.has(id)) return;
       visiting.add(id);
-      const task = this.get(id);
+      const task = byId.get(id);
       if (!task) throw new Error(`Unknown dependency: ${id}`);
       for (const dep of task.dependencies) visit(dep);
       visiting.delete(id);

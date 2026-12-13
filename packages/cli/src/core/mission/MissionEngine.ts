@@ -179,6 +179,7 @@ export class MissionEngine {
     const snapshot = this.load(missionId);
     const graph = new TaskGraph(snapshot.tasks);
     const created: TaskNode[] = [];
+    const pending: Parameters<TaskGraph['add']>[0][] = [];
     for (const input of inputs) {
       const existing = input.idempotencyKey
         ? snapshot.tasks.find((candidate) => candidate.idempotencyKey === input.idempotencyKey)
@@ -189,7 +190,12 @@ export class MissionEngine {
         created.push(existing);
         continue;
       }
-      const task = graph.add({ missionId, ...input });
+      pending.push({ missionId, ...input });
+    }
+
+    // ONE whole-graph validation for the whole batch instead of one per task.
+    const added = graph.addMany(pending);
+    for (const task of added) {
       snapshot.mission.taskIds.push(task.id);
       created.push(task);
     }

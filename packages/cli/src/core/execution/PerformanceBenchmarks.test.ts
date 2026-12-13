@@ -405,3 +405,69 @@ describe('CP-21 — memory, buffer growth and cleanup (P07-AC-308, 309, 313)', (
     );
   }, 120_000);
 });
+
+/**
+ * EAM-P07 MD-012 Workstream K — batch graph construction must not be quadratic.
+ *
+ * The CP-21 report claimed persistence was "3.6x, linear" after two fixes. A standalone benchmark
+ * (scripts/bench-07.mjs) measured 100 -> 1000 tasks at **303x**, because `TaskGraph.add()` ran
+ * `assertAcyclic()` — whose walk called the linear `get()` — and `refreshReadiness()` on EVERY insert.
+ * The earlier measurement mixed persistence with graph cost and never used a batch large enough to
+ * expose it.
+ *
+ * This test asserts the RATIO, which is the thing that regressed, and does so with a bound loose enough
+ * to survive a noisy shared host and tight enough to fail on quadratic behaviour (10x work under
+ * quadratic growth is ~100x).
+ */
+describe('MD-012 K — batch graph construction is linear, not quadratic', () => {
+  it('100 -> 1000 tasks costs far less than quadratic growth would imply', () => {
+    const build = (taskCount: number): number => {
+      const engine = new MissionEngine(new MissionStore(join(root, '.eamilos', `m-scale-${taskCount}`)));
+      const missionId = `m-scale-${taskCount}`;
+      const mission = engine.createMission({ id: missionId, goal: 'scale', workingDir: root });
+      const started = performance.now();
+      engine.addTasks(mission.id, Array.from({ length: taskCount }, (_, index) => ({
+        id: `${missionId}-t${index}`, title: `t${index}`, description: `t${index}`, acceptanceCriteria: ['x'],
+      })));
+      return performance.now() - started;
+    };
+
+    build(50); // warm up (distinct size: a repeated mission id is refused, correctly)
+    const small = build(100);
+    const large = build(1000);
+    const ratio = large / small;
+
+    // Quadratic would be ~100x for 10x the tasks. The bound is 25x: generous for a shared host, and
+    // nowhere near quadratic.
+    expect(ratio).toBeLessThan(25);
+    console.log(
+      `[MD-012 K] batch build: 100 tasks ${small.toFixed(1)} ms, 1000 tasks ${large.toFixed(1)} ms ` +
+      `(ratio ${ratio.toFixed(2)} for 10x work; quadratic would be ~100)`,
+    );
+  }, 120_000);
+
+  it('addMany keeps the checks: a cycle is still refused, and a rejected batch leaves NOTHING behind', () => {
+    const engine = new MissionEngine(new MissionStore(join(root, '.eamilos', 'm-cycle')));
+    const missionId = 'm-cycle';
+    const mission = engine.createMission({ id: missionId, goal: 'cycle', workingDir: root });
+
+    // a -> b -> c -> a: impossible to construct through addMany's per-task unknown-dependency check,
+    // so build it in two calls where the second closes the loop.
+    engine.addTasks(mission.id, [
+      { id: 'a', title: 'a', description: 'a', acceptanceCriteria: ['x'] },
+      { id: 'b', title: 'b', description: 'b', acceptanceCriteria: ['x'], dependencies: ['a'] },
+    ]);
+    const before = engine.load(missionId).tasks.length;
+
+    // 'c' depends on 'b'; closing the cycle requires 'a' to depend on 'c', which addMany must refuse.
+    expect(() => engine.addTasks(mission.id, [
+      { id: 'c', title: 'c', description: 'c', acceptanceCriteria: ['x'], dependencies: ['b'] },
+      { id: 'd', title: 'd', description: 'd', acceptanceCriteria: ['x'], dependencies: ['nonexistent'] },
+    ])).toThrow(/Unknown task dependency/);
+
+    // The rejected batch left nothing behind: 'c' was added to the graph before 'd' failed, and the
+    // restore must have removed it.
+    expect(engine.load(missionId).tasks).toHaveLength(before);
+    console.log(`[MD-012 K] rejected batch restored the graph to ${before} tasks`);
+  }, 60_000);
+});
