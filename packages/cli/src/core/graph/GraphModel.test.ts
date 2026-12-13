@@ -26,14 +26,13 @@ const NOW = '2026-12-10T00:00:00.000Z';
 
 function node(overrides: Partial<NodeDefinition> & Pick<NodeDefinition, 'type'>): NodeDefinition {
   return {
-    id: overrides.id ?? newNodeId(),
-    type: overrides.type,
-    schemaVersion: overrides.schemaVersion ?? 1,
-    name: overrides.name ?? overrides.type,
-    configuration: overrides.configuration ?? {},
-    inputs: overrides.inputs ?? [],
-    outputs: overrides.outputs ?? [],
-    skills: overrides.skills ?? [],
+    id: newNodeId(),
+    schemaVersion: 1,
+    name: overrides.type,
+    configuration: {},
+    inputs: [],
+    outputs: [],
+    skills: [],
     ...overrides,
   };
 }
