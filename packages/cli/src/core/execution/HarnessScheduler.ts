@@ -50,6 +50,15 @@ export interface ScheduleExecutionOptions {
    * one. Omitted by callers that let the scheduler allocate the attempt itself.
    */
   attemptId?: string;
+  /**
+   * EAM-P07 CP-22 (P07-AC-322) — told of the attempt's identity the moment it exists.
+   *
+   * Exact cancellation ("cancel THIS task, leave the others running") needs the harness execution id,
+   * which is generated here and previously never left the scheduler. Without this hook the only
+   * cancellation reachable from outside was `MissionEngine.cancel()` — mission-wide, and therefore
+   * unable to preserve unrelated execution.
+   */
+  onExecution?: (info: { taskId: string; harnessId: string; executionId: string; attempt: number }) => void;
 }
 
 export interface ScheduleExecutionResult {
@@ -148,6 +157,8 @@ export class HarnessScheduler {
       if (!adapter) throw new Error(`Harness '${candidate.harnessId}' is not registered`);
 
       const executionId = `execution_${randomUUID()}`;
+      // Announce the attempt before it runs, so a caller can cancel exactly this one.
+      options.onExecution?.({ taskId, harnessId: candidate.harnessId, executionId, attempt });
       const owner = `execution:${executionId}`;
       const lease = this.missions.acquireLease(missionId, taskId, owner);
       let reservationId: string | undefined;

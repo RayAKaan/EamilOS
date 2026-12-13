@@ -92,7 +92,7 @@ export interface TaskDispatchRecord {
   /** Scheduler outcome for this task, when an attempt was made. */
   result?: ScheduleExecutionResult;
   /** Set when the task was not attempted. */
-  skipped?: 'NO_ELIGIBLE_HARNESS' | 'DISPATCH_ERROR' | 'LIMIT_REACHED';
+  skipped?: 'NO_ELIGIBLE_HARNESS' | 'DISPATCH_ERROR' | 'LIMIT_REACHED' | 'CANCELLED';
   error?: string;
 }
 
@@ -128,10 +128,71 @@ export class MissionTaskDispatcher {
    */
   private readonly scheduler: HarnessScheduler;
 
+  /**
+   * EAM-P07 CP-22 (P07-AC-322) — exact cancellation.
+   *
+   * Before this, the only cancellation available was `MissionEngine.cancel()`, which cancels the whole
+   * MISSION: every task in flight stops, including ones the caller never asked about. A requirement to
+   * "preserve unrelated execution" could not be satisfied by a mission-wide switch, so the test written
+   * against it passed while proving the opposite of what it claimed.
+   *
+   * `cancelledTasks` is keyed by `${missionId}\u0000${taskId}` so a task id that exists in two missions is
+   * not conflated. `inFlight` remembers the harness execution id of the attempt currently running, which
+   * is what `HarnessAdapter.cancel(executionId)` needs — cancelling by task id would be a guess.
+   */
+  private readonly cancelledTasks = new Set<string>();
+  private readonly inFlight = new Map<string, { harnessId: string; executionId: string }>();
+
+  /** Key that cannot collide across missions, unlike a bare task id. */
+  private key(missionId: string, taskId: string): string {
+    return `${missionId}\u0000${taskId}`;
+  }
+
+  /**
+   * Cancel exactly one task's in-flight attempt and no other.
+   *
+   * Returns what happened rather than a boolean, because "cancelled", "was not running" and "the
+   * harness refused" are different outcomes and a caller deciding whether work was preserved needs to
+   * tell them apart.
+   */
+  async cancelTask(missionId: string, taskId: string, reason = 'cancelled by caller'): Promise<{ cancelled: boolean; wasRunning: boolean; executionId?: string }> {
+    const key = this.key(missionId, taskId);
+    this.cancelledTasks.add(key);
+
+    const running = this.inFlight.get(key);
+    if (!running) return { cancelled: false, wasRunning: false };
+
+    const adapter = this.registry.get(running.harnessId);
+    if (!adapter) return { cancelled: false, wasRunning: true, executionId: running.executionId };
+
+    try {
+      await adapter.cancel(running.executionId);
+    } catch {
+      // A harness that cannot cancel has still been told to stop; the task remains marked cancelled so
+      // the result is not credited. Report accurately rather than pretending the process died.
+      return { cancelled: false, wasRunning: true, executionId: running.executionId };
+    }
+    void reason;
+    return { cancelled: true, wasRunning: true, executionId: running.executionId };
+  }
+
+  /** Whether this task has been cancelled, so a caller can explain why nothing ran. */
+  isCancelled(missionId: string, taskId: string): boolean {
+    return this.cancelledTasks.has(this.key(missionId, taskId));
+  }
+
+  /** Names of tasks in flight right now, for evidence that a cancellation was exact. */
+  inFlightTaskIds(): string[] {
+    return [...this.inFlight.keys()].map((key) => key.split('\u0000')[1] ?? key);
+  }
+
   /** Read-only access to the scheduler for features composed on top of dispatch (EAM-P07 CP-10). */
   get executionScheduler(): HarnessScheduler {
     return this.scheduler;
   }
+
+  /** Retained so exact cancellation can reach the harness that is running the attempt. */
+  private readonly registry: HarnessRegistry;
 
   constructor(
     private readonly missions: MissionEngine,
@@ -139,6 +200,7 @@ export class MissionTaskDispatcher {
     coordination: CoordinationEngine,
     scheduler?: HarnessScheduler,
   ) {
+    this.registry = registry;
     // Reuse the existing scheduler rather than reimplementing dispatch,
     // leasing, resource reservation, retry classification or transitions.
     this.scheduler = scheduler ?? new HarnessScheduler(missions, coordination, registry);
@@ -206,6 +268,11 @@ export class MissionTaskDispatcher {
     this.scheduler.beginDetectionWave();
 
     const dispatchOne = async (task: (typeof selected)[number]): Promise<TaskDispatchRecord> => {
+      // Cancelled before it started: do not launch a process we would immediately have to kill.
+      if (this.cancelledTasks.has(this.key(missionId, task.id))) {
+        return { taskId: task.id, skipped: 'CANCELLED', error: 'cancelled before dispatch' };
+      }
+      const key = this.key(missionId, task.id);
       try {
         const result = await this.scheduler.execute(missionId, task.id, {
           preferredHarnessId: options.preferredHarnessId,
@@ -214,9 +281,20 @@ export class MissionTaskDispatcher {
           onOutput: options.onOutput,
           resourceGate: options.resourceGate,
           workspaceIsolator: options.workspaceIsolator,
+          // The harness records which execution it started, so cancelTask() can address THAT attempt
+          // instead of guessing at a task id.
+          onExecution: (info) => {
+            this.inFlight.set(key, { harnessId: info.harnessId, executionId: info.executionId });
+          },
         });
+        this.inFlight.delete(key);
+        // A cancelled task's result must not be credited as completion, whatever the harness reported.
+        if (this.cancelledTasks.has(key)) {
+          return { taskId: task.id, skipped: 'CANCELLED', error: 'cancelled during execution' };
+        }
         return { taskId: task.id, result };
       } catch (error) {
+        this.inFlight.delete(this.key(missionId, task.id));
         const message = error instanceof Error ? error.message : String(error);
         const noHarness = /No compatible harness/i.test(message);
         if (noHarness) blockedReason = message;
