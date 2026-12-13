@@ -33,6 +33,8 @@ import {
   verifyCheckpointChain,
   type DurableAssignment,
 } from './DistributedRecovery.js';
+import { authoriseWorker } from './testAuth.js';
+import { buildRegistration } from './WorkerRegistry.js';
 
 const short = Math.random().toString(36).slice(2, 8);
 let root = '';
@@ -61,8 +63,7 @@ function registerWorker(registry: WorkerRegistry, workerId: string, overrides: R
     capabilities: [{ name: 'code.edit', evidence: 'verified' }],
     capacity: { taskSlots: 2, usedSlots: 0 },
     resource: { poolId: 'local-pool' },
-    authorizedMissions: ['m-cp16'],
-    authenticated: true,
+    authentication: authoriseWorker(workerId, { missions: ['m-cp16'], incarnationId: `inc-${workerId}-1` }).verdict,
     ...overrides,
   });
 }

@@ -2,6 +2,7 @@ import type { Command } from 'commander';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cpus, hostname } from 'node:os';
+import { WorkerAuthenticator, WorkerCredential } from '../core/distributed/WorkerIdentity.js';
 import { WorkerRegistry, buildRegistration } from '../core/distributed/WorkerRegistry.js';
 import { statePath } from '../core/stateRoot.js';
 import { buildExecutionView, type ExecutionView } from '../core/mission-interface/ExecutionView.js';
@@ -424,7 +425,8 @@ export function registerMissionCommand(program: Command): void {
     .option('--harness <id>', 'Harness this worker declares (repeatable)')
     .option('--task-slots <n>', 'Concurrent task slots', '1')
     .option('--json', 'Output JSON')
-    .action((options: { workerId?: string; mission?: string | string[]; harness?: string | string[]; taskSlots: string; json?: boolean }) => {
+    .option('--credential-dir <path>', 'Directory holding this worker\'s private key')
+    .action(async (options: { workerId?: string; mission?: string | string[]; harness?: string | string[]; taskSlots: string; json?: boolean; credentialDir?: string }) => {
       const workerId = options.workerId ?? `local-${hostname()}`;
       const slots = Number(options.taskSlots);
       if (!Number.isInteger(slots) || slots < 1) {
@@ -432,15 +434,58 @@ export function registerMissionCommand(program: Command): void {
         process.exitCode = 1;
         return;
       }
-      const missions = options.mission === undefined ? [] : ([] as string[]).concat(options.mission);
       const harnesses = options.harness === undefined ? [] : ([] as string[]).concat(options.harness);
+
+      // MD-013 §5 — registration now requires an authenticated handshake.
+      //
+      // The previous version passed `authenticated: true` with the comment that "registration from the
+      // local CLI is authenticated by virtue of being the same user on the same machine". That is true
+      // of the FILE SYSTEM and false of the process: nothing verified that the caller was the enrolled
+      // worker, and any process able to run the CLI could claim any worker id. The handshake below
+      // establishes the worker's identity cryptographically; the mission scope still comes from
+      // enrolment on the coordinator side, because a worker may not widen its own authority.
+      const credentialDir = options.credentialDir ?? statePath('worker-credentials');
+      const credential = WorkerCredential.loadOrCreate(workerId, credentialDir);
+      const authenticator = new WorkerAuthenticator({
+        stateDir: statePath('worker-auth'),
+        coordinatorId: 'local-coordinator',
+      });
+
+      // Enrolment is the coordinator's act. If this worker already has an enrolment, the handshake
+      // proves possession of the key; if it does not, the operator is enrolling it now, and the
+      // authority comes from the flags on THIS invocation, recorded as an enrolment decision.
+      if (authenticator.credential(workerId) === undefined) {
+        authenticator.enrol({
+          workerId,
+          publicKeyPem: credential.publicKeyPem,
+          authorizedMissions: options.mission === undefined ? [] : ([] as string[]).concat(options.mission),
+          authorizedCapabilities: harnesses,
+          enrolledBy: `local-cli pid ${process.pid}`,
+        });
+      }
+
+      const incarnationId = `pid-${process.pid}-${Date.now()}`;
+      const challenge = authenticator.issueChallenge({
+        workerId,
+        incarnationId,
+        coordinatorId: authenticator.coordinatorId,
+      });
+      const verdict = authenticator.verify(credential.respond(challenge));
+
+      if (!verdict.authenticated) {
+        // Reported, not swallowed: a failed handshake is the difference between "not yet registered"
+        // and "not allowed to register", and the operator needs to know which.
+        console.error(`Authentication failed for '${workerId}': ${verdict.code} — ${verdict.detail}`);
+        process.exitCode = 1;
+        return;
+      }
 
       const registry = new WorkerRegistry({ stateDir: statePath('workers') });
       const result = registry.register(
         buildRegistration({
           workerId,
           // Derived from the process, so a restart is a new incarnation of the same worker.
-          incarnationId: `pid-${process.pid}-${Date.now()}`,
+          incarnationId,
           runtime: {
             nodeVersion: process.version,
             platform: process.platform,
@@ -450,19 +495,73 @@ export function registerMissionCommand(program: Command): void {
           terminalBackends: [{ kind: 'pty', available: process.platform !== 'win32' }],
           harnesses,
           resource: { poolId: 'local', nodeId: `pid-${process.pid}` },
-          authorizedMissions: missions,
-          // Registration from the local CLI is authenticated by virtue of being the same user on
-          // the same machine; there is no remote credential to present here.
-          authenticated: true,
           taskSlots: slots,
+          authentication: verdict,
         }),
       );
       if (options.json) return output(result, true);
+      if (!result.ok) {
+        console.error(`Registration refused: ${result.refusal.code} — ${result.refusal.detail}`);
+        process.exitCode = 1;
+        return;
+      }
       console.log(`Registered ${result.registration.workerId} (incarnation ${result.registration.incarnationId})`);
       if (result.restarted) console.log(`  replaced incarnation ${result.previousIncarnationId}`);
+      console.log(`  authenticated with credential ${result.registration.authentication?.keyId ?? '(unknown)'}`);
       console.log(`  platform ${result.registration.runtime.platform}/${result.registration.runtime.arch}, node ${result.registration.runtime.nodeVersion}`);
       console.log(`  authorised missions: ${result.registration.authorizedMissions.join(', ') || '(none)'}`);
       console.log(`  declared harnesses: ${result.registration.harnesses.map((harness) => harness.harnessId).join(', ') || '(none)'}`);
+    });
+
+  workers
+    .command('enrol')
+    .description('Authorise a worker key and its mission scope (coordinator side)')
+    .option('--worker-id <id>', 'Worker to authorise')
+    .option('--public-key <path>', 'Public key file the worker supplied')
+    .option('--mission <missionId>', 'Mission scope to authorise (repeatable)')
+    .option('--capability <name>', 'Capability to authorise (repeatable)')
+    .option('--expires-in <ms>', 'Credential lifetime in milliseconds')
+    .option('--json', 'Output JSON')
+    .action((options: { workerId?: string; publicKey?: string; mission?: string | string[]; capability?: string | string[]; expiresIn?: string; json?: boolean }) => {
+      if (options.workerId === undefined || options.publicKey === undefined) {
+        console.error('--worker-id and --public-key are required');
+        process.exitCode = 1;
+        return;
+      }
+      const authenticator = new WorkerAuthenticator({ stateDir: statePath('worker-auth'), coordinatorId: 'local-coordinator' });
+      const record = authenticator.enrol({
+        workerId: options.workerId,
+        publicKeyPem: readFileSync(options.publicKey, 'utf8'),
+        authorizedMissions: options.mission === undefined ? [] : ([] as string[]).concat(options.mission),
+        authorizedCapabilities: options.capability === undefined ? [] : ([] as string[]).concat(options.capability),
+        expiresAt: options.expiresIn === undefined ? null : Date.now() + Number(options.expiresIn),
+        enrolledBy: `eamilos workers enrol (pid ${process.pid})`,
+      });
+      if (options.json) return output(record, true);
+      console.log(`Enrolled ${record.workerId} (credential ${record.keyId})`);
+      console.log(`  authorised missions: ${record.authorizedMissions.join(', ') || '(none)'}`);
+      console.log(`  expires: ${record.expiresAt ?? 'never (recorded as a founder decision)'}`);
+    });
+
+  workers
+    .command('revoke')
+    .description('Remove a worker\'s authority')
+    .option('--worker-id <id>', 'Worker to revoke')
+    .option('--reason <text>', 'Why authority is being removed', 'revoked by operator')
+    .action((options: { workerId?: string; reason: string }) => {
+      if (options.workerId === undefined) {
+        console.error('--worker-id is required');
+        process.exitCode = 1;
+        return;
+      }
+      const authenticator = new WorkerAuthenticator({ stateDir: statePath('worker-auth'), coordinatorId: 'local-coordinator' });
+      const result = authenticator.revoke(options.workerId, options.reason);
+      if (!result.ok) {
+        console.error(result.detail);
+        process.exitCode = 1;
+        return;
+      }
+      console.log(result.detail);
     });
 
   workers

@@ -25,6 +25,7 @@ import {
   buildRegistration,
   type WorkerRegistration,
 } from './WorkerRegistry.js';
+import { authoriseWorker } from './testAuth.js';
 
 const short = Math.random().toString(36).slice(2, 8);
 let root = '';
@@ -41,21 +42,39 @@ const RUNTIME = { nodeVersion: process.version, platform: process.platform, arch
 
 function register(
   registry: WorkerRegistry,
-  overrides: Partial<Parameters<WorkerRegistry['register']>[0]> & { workerId?: string } = {},
+  overrides: Partial<Parameters<WorkerRegistry['register']>[0]> & {
+    workerId?: string;
+    /** Convenience for tests about identity/incarnation: a credential established for this worker. */
+    authorizedMissions?: readonly string[];
+  } = {},
 ) {
-  return registry.register({
+  const workerId = overrides.workerId ?? 'worker-a';
+  const incarnationId = overrides.incarnationId ?? 'inc-1';
+  // A real handshake, not an asserted boolean: registration now requires a verified verdict.
+  const { verdict } = authoriseWorker(workerId, {
+    missions: overrides.authorizedMissions ?? ['m-1'],
+    capabilities: ['harness-1'],
+    incarnationId,
+    coordinatorId: 'test-coordinator',
+  });
+  const { workerId: _w, authorizedMissions: _m, ...rest } = overrides;
+  // Narrowed to the success branch: every call site in this file registers a legitimately
+  // authenticated worker, and the refusal path is covered by its own tests which call
+  // `registry.register` directly.
+  const result = registry.register({
     ...buildRegistration({
-      workerId: overrides.workerId ?? 'worker-a',
-      incarnationId: overrides.incarnationId ?? 'inc-1',
+      workerId,
+      incarnationId,
       runtime: RUNTIME,
       terminalBackends: [{ kind: 'pty', available: true }],
       harnesses: ['harness-1'],
       resource: { poolId: 'pool-1', nodeId: 'node-1' },
-      authorizedMissions: ['m-1'],
-      authenticated: true,
+      authentication: verdict,
     }),
-    ...overrides,
-  });
+    ...rest,
+  } as Parameters<WorkerRegistry['register']>[0]);
+  if (!result.ok) throw new Error(`fixture registration refused: ${result.refusal.code} ${result.refusal.detail}`);
+  return result;
 }
 
 describe('CP-12 — identity and incarnation', () => {
@@ -129,12 +148,50 @@ describe('CP-12 — identity and incarnation', () => {
 describe('CP-12 — authority is gated', () => {
   it('refuses an unauthenticated worker (P07-AC-168)', () => {
     const registry = new WorkerRegistry();
-    register(registry, { workerId: 'w1', authenticated: false });
+    // MD-013 §5.4: the refusal moved EARLIER. An unauthenticated worker is no longer stored as a
+    // registration that later fails eligibility — it cannot register at all, so there is no window in
+    // which a trusted-looking record exists for a worker that never proved who it was.
+    const refused = registry.register({
+      ...buildRegistration({
+        workerId: 'w1',
+        incarnationId: 'inc-1',
+        runtime: RUNTIME,
+        terminalBackends: [{ kind: 'pty', available: true }],
+        harnesses: ['harness-1'],
+        resource: { poolId: 'pool-1', nodeId: 'node-1' },
+        authentication: { authenticated: false, code: 'signature_invalid', detail: 'signature does not verify' },
+      }),
+    });
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error('unreachable');
+    expect(refused.refusal.code).toBe('signature_invalid');
 
+    // And nothing was stored, so it can never be selected.
+    expect(registry.get('w1')).toBeUndefined();
     const verdict = registry.canAccept('w1', 'm-1');
     expect(verdict.accepted).toBe(false);
     if (verdict.accepted) throw new Error('unreachable');
     expect(verdict.refusal.code).toBe('not_authenticated');
+  });
+
+  it('refuses a valid verdict presented for a different worker identity', () => {
+    const registry = new WorkerRegistry();
+    // A genuine verdict for worker-a cannot be used to register worker-b.
+    const { verdict } = authoriseWorker('worker-a', { missions: ['m-1'] });
+    const refused = registry.register({
+      ...buildRegistration({
+        workerId: 'worker-b',
+        incarnationId: 'inc-1',
+        runtime: RUNTIME,
+        terminalBackends: [{ kind: 'pty', available: true }],
+        harnesses: [],
+        resource: { poolId: 'pool-1', nodeId: 'node-1' },
+        authentication: verdict,
+      }),
+    });
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error('unreachable');
+    expect(refused.refusal.code).toBe('identity_mismatch');
   });
 
   it('scopes authorization to a mission (P07-AC-169)', () => {
@@ -296,6 +353,10 @@ describe('CP-12 — registration by an actual worker process', () => {
     };
 
     const registry = new WorkerRegistry({ stateDir: join(root, 'reported') });
+    const verdict = authoriseWorker(`process-${reported.pid}`, {
+      missions: ['m-real'],
+      incarnationId: `inc-${reported.pid}-${reported.nodeVersion}`,
+    }).verdict;
     const result = registry.register(
       buildRegistration({
         workerId: `process-${reported.pid}`,
@@ -309,12 +370,12 @@ describe('CP-12 — registration by an actual worker process', () => {
         terminalBackends: [{ kind: 'pty', available: false }],
         harnesses: ['process-harness'],
         resource: { poolId: 'local', nodeId: `pid-${reported.pid}` },
-        authorizedMissions: ['m-real'],
-        authenticated: true,
+        authentication: verdict,
       }),
     );
 
     expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('unreachable');
     expect(result.registration.runtime.platform).toBe(reported.platform);
     expect(result.registration.runtime.nodeVersion).toBe(reported.nodeVersion);
     // The recorded node id is derived from the REAL pid of the process that reported it.
@@ -339,6 +400,10 @@ describe('CP-12 — registration by an actual worker process', () => {
 
     let clock = 1_000_000;
     const registry = new WorkerRegistry({ livenessWindowMs: 500, now: () => clock });
+    const verdict = authoriseWorker(`gone-${reported.pid}`, {
+      missions: ['m-1'],
+      incarnationId: `inc-${reported.pid}`,
+    }).verdict;
     registry.register(
       buildRegistration({
         workerId: `gone-${reported.pid}`,
@@ -347,8 +412,7 @@ describe('CP-12 — registration by an actual worker process', () => {
         terminalBackends: [],
         harnesses: [],
         resource: { poolId: 'local' },
-        authorizedMissions: ['m-1'],
-        authenticated: true,
+        authentication: verdict,
       }),
     );
 

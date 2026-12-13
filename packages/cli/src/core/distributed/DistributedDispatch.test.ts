@@ -41,6 +41,8 @@ import {
   type AssignmentObservation,
 } from './DistributedDispatch.js';
 import type { TaskNode } from '../mission/types.js';
+import { authoriseWorker } from './testAuth.js';
+import { buildRegistration } from './WorkerRegistry.js';
 
 const short = Math.random().toString(36).slice(2, 8);
 let root = '';
@@ -72,8 +74,11 @@ function registerWorker(
     capabilities: [{ name: 'code.edit', evidence: 'verified' }],
     capacity: { taskSlots: 2, usedSlots: 0 },
     resource: { poolId: 'local-pool' },
-    authorizedMissions: ['m-cp15'],
-    authenticated: true,
+    // MD-013 §5.4 — a real handshake. `authenticated` is no longer an input: an unauthenticated
+    // worker is now expressed by passing a FAILED verdict, which is what the registry refuses on.
+    authentication:
+      overrides.authentication ??
+      authoriseWorker(overrides.workerId, { missions: ['m-cp15'], incarnationId: `inc-${overrides.workerId}-1` }).verdict,
     ...overrides,
   });
 }
@@ -152,8 +157,10 @@ export async function executeAssignment({ request, pid }) {
 describe('CP-15 — the coordinator selects only authorised, eligible workers', () => {
   it('P07-AC-211: an unauthorised worker is never selected, and the refusal names the reason', () => {
     const registry = new WorkerRegistry({ stateDir });
-    // Correct capabilities, correct harness — but not authorised for THIS mission.
-    registerWorker(registry, { workerId: 'w-unauth', authorizedMissions: ['some-other-mission'] });
+    // Correct capabilities, correct harness — but not authorised for THIS mission. The scope comes
+    // from ENROLMENT now, so the worker is enrolled for a different mission rather than asserting one.
+    const enrolledElsewhere = authoriseWorker('w-unauth', { missions: ['some-other-mission'], incarnationId: 'inc-w-unauth-1' }).verdict;
+    registerWorker(registry, { workerId: 'w-unauth', authentication: enrolledElsewhere });
 
     const task = makeTask({ id: 't-211' });
     const outcome = placeTask({
@@ -177,7 +184,19 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
 
   it('P07-AC-211: an unauthenticated worker is refused; a disabled one is refused', () => {
     const registry = new WorkerRegistry({ stateDir });
-    registerWorker(registry, { workerId: 'w-noauth', authenticated: false });
+    // An unauthenticated worker now cannot even register; the refusal is at the door.
+    const unauth = registry.register({
+      ...buildRegistration({
+        workerId: 'w-noauth',
+        incarnationId: 'inc-w-noauth-1',
+        runtime,
+        terminalBackends: [],
+        harnesses: [],
+        resource: { poolId: 'local-pool' },
+        authentication: { authenticated: false, code: 'signature_invalid', detail: 'signature does not verify' },
+      }),
+    });
+    expect(unauth.ok).toBe(false);
     registerWorker(registry, { workerId: 'w-disabled' });
     registry.setState('w-disabled', 'DISABLED');
 
@@ -195,7 +214,12 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     if (outcome.ok) throw new Error('unreachable');
     if (outcome.refusal.code !== 'no_authorized_worker') throw new Error('unreachable');
     const codes = outcome.refusal.refused.map((entry) => entry.refusal.code).sort();
-    expect(codes).toEqual(['not_authenticated', 'worker_disabled']);
+    // MD-013 §5.4 moved the unauthenticated case one gate earlier: the worker never became a
+    // registration, so it is not "refused at placement" — it is absent. The disabled worker is the
+    // only refusal placement has to report. Keeping 'not_authenticated' in this list would require
+    // storing a worker that failed authentication, which is precisely what must not happen.
+    expect(codes).toEqual(['worker_disabled']);
+    expect(registry.get('w-noauth')).toBeUndefined();
   });
 
   it('P07-AC-212: a capability the worker only DECLARED is not enough to place work', () => {
@@ -898,7 +922,9 @@ describe('CP-15 — the end-to-end mission run', () => {
 
   it('P07-AC-211: executeMission reports a refusal per task rather than failing the whole run', async () => {
     const registry = new WorkerRegistry({ stateDir });
-    registerWorker(registry, { workerId: 'w-partial', authorizedMissions: ['m-other'] });
+    // Enrolled for a different mission — the scope is the enrolment's, not the caller's claim.
+    const elsewhere = authoriseWorker('w-partial', { missions: ['m-other'], incarnationId: 'inc-w-partial-1' }).verdict;
+    registerWorker(registry, { workerId: 'w-partial', authentication: elsewhere });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
 
     const coordinator = new DistributedCoordinator({ missionId: 'm-cp15', stateDir, registry, ownership });

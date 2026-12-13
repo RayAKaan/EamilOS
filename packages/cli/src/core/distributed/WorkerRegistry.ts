@@ -93,6 +93,8 @@ export interface ResourceReference {
   readonly nodeId?: string;
 }
 
+import type { AuthVerdict, WorkerAuthenticator } from './WorkerIdentity.js';
+
 export interface WorkerRegistration {
   /** Stable across restarts (P07-AC-166). */
   readonly workerId: string;
@@ -117,7 +119,14 @@ export interface WorkerRegistration {
   readonly resource: ResourceReference;
   /** Missions this worker may execute for (P07-AC-169). Empty means none. */
   readonly authorizedMissions: readonly string[];
+  /** Derived, never asserted. Always `true` for a stored registration. */
   readonly authenticated: boolean;
+  /** Which credential established it, and when. Enough to audit without exposing key material. */
+  readonly authentication?: {
+    readonly keyId: string;
+    readonly incarnationId: string;
+    readonly verifiedAt: string;
+  };
   readonly state: WorkerState;
   readonly lastHeartbeatAt: string;
 }
@@ -195,13 +204,51 @@ export class WorkerRegistry {
     readonly capacity?: { readonly taskSlots: number; readonly usedSlots?: number };
     readonly resource: ResourceReference;
     readonly authorizedMissions?: readonly string[];
-    readonly authenticated: boolean;
+    /**
+     * MD-013 §5.4 — the ONLY accepted evidence of authentication.
+     *
+     * This was `authenticated: boolean`, supplied by the caller. The CLI passed a literal `true` for
+     * local registrations, so "authenticated" meant "the worker says so" and every downstream check
+     * inherited that. It is now a verdict produced by `WorkerAuthenticator.verify()` from a verified
+     * signature. A caller cannot construct one: `AuthVerdict` is only ever returned by that method,
+     * and passing `{ authenticated: true }` by hand does not carry the scope the registry copies.
+     *
+     * A registry constructed WITHOUT an authenticator refuses every registration, because there is
+     * then nothing in the process capable of establishing trust. That is the opposite of the previous
+     * default, deliberately.
+     */
+    readonly authentication: AuthVerdict;
   }): {
+    readonly ok: false;
+    readonly refusal: { readonly code: string; readonly detail: string };
+  } | {
     readonly ok: true;
     readonly registration: WorkerRegistration;
     readonly restarted: boolean;
     readonly previousIncarnationId?: string;
   } {
+    if (!input.authentication.authenticated) {
+      return {
+        ok: false,
+        refusal: {
+          code: input.authentication.code,
+          detail: `worker '${input.workerId}' did not authenticate: ${input.authentication.detail}`,
+        },
+      };
+    }
+    // The authenticated identity must be the identity being registered. Without this check a valid
+    // verdict for worker-a could be presented while registering worker-b, which is impersonation with
+    // extra steps.
+    if (input.authentication.workerId !== input.workerId) {
+      return {
+        ok: false,
+        refusal: {
+          code: 'identity_mismatch',
+          detail: `authentication was established for '${input.authentication.workerId}' but registration names '${input.workerId}'`,
+        },
+      };
+    }
+
     const previous = this.registrations.get(input.workerId);
     const restarted = previous !== undefined && previous.incarnationId !== input.incarnationId;
 
@@ -218,8 +265,14 @@ export class WorkerRegistry {
       capabilities: input.capabilities ?? [],
       capacity: { taskSlots: input.capacity?.taskSlots ?? 1, usedSlots: input.capacity?.usedSlots ?? 0 },
       resource: input.resource,
-      authorizedMissions: input.authorizedMissions ?? [],
-      authenticated: input.authenticated,
+      // Scope comes from the ENROLMENT, carried on the verdict — not from the registering process.
+      authorizedMissions: input.authentication.authorizedMissions,
+      authenticated: true,
+      authentication: {
+        keyId: input.authentication.keyId,
+        incarnationId: input.authentication.incarnationId,
+        verifiedAt: new Date(this.now()).toISOString(),
+      },
       state: 'ACTIVE',
       lastHeartbeatAt: new Date(this.now()).toISOString(),
     };
@@ -465,10 +518,15 @@ export function buildRegistration(input: {
   readonly terminalBackends: readonly TerminalBackend[];
   readonly harnesses: readonly string[];
   readonly resource: ResourceReference;
-  readonly authorizedMissions: readonly string[];
-  readonly authenticated: boolean;
   readonly taskSlots?: number;
   readonly protocolVersion?: number;
+  /**
+   * The verdict from `WorkerAuthenticator.verify()`.
+   *
+   * There is deliberately no `authenticated: boolean` parameter any more: that parameter was the
+   * defect. A caller that has not performed an authenticated handshake has nothing to pass here.
+   */
+  readonly authentication: AuthVerdict;
 }): Parameters<WorkerRegistry['register']>[0] {
   return {
     workerId: input.workerId,
@@ -481,7 +539,6 @@ export function buildRegistration(input: {
     capabilities: [],
     capacity: { taskSlots: input.taskSlots ?? 1, usedSlots: 0 },
     resource: input.resource,
-    authorizedMissions: input.authorizedMissions,
-    authenticated: input.authenticated,
+    authentication: input.authentication,
   };
 }

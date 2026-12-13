@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnershipRegistry } from './FencedOwnership.js';
 import { WorkerRegistry, buildRegistration } from './WorkerRegistry.js';
 import { EVENT_PROTOCOL_VERSION, MAX_LINE_BYTES, LineTransport, validateEnvelope } from './EventProtocol.js';
+import { authoriseWorker } from './testAuth.js';
 
 let root = '';
 
@@ -50,8 +51,12 @@ function registration(overrides: {
     terminalBackends: [{ kind: 'pty', available: true }],
     harnesses: [],
     resource: { poolId: 'local', nodeId: 'n1' },
-    authorizedMissions: overrides.missions ?? ['m-1'],
-    authenticated: overrides.authenticated ?? true,
+    // A caller can no longer assert authentication; the helper performs the handshake. `authenticated:
+    // false` in the old signature is expressed by passing a failed verdict explicitly.
+    authentication:
+      overrides.authenticated === false
+        ? { authenticated: false, code: 'signature_invalid', detail: 'signature does not verify' }
+        : authoriseWorker(overrides.workerId ?? 'worker-a', { missions: overrides.missions ?? ['m-1'], incarnationId: 'inc-1' }).verdict,
     taskSlots: overrides.taskSlots ?? 2,
     ...(overrides.protocolVersion === undefined ? {} : { protocolVersion: overrides.protocolVersion }),
   });
