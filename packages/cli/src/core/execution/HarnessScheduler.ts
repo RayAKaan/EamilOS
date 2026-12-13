@@ -360,7 +360,16 @@ export class HarnessScheduler {
         executions.push(updatedRecord);
 
         if (result.status === 'COMPLETED') {
-          this.missions.transitionTask(missionId, taskId, 'VALIDATING');
+          /**
+           * The AUTHORITATIVE transition is `finalState`, not a literal.
+           *
+           * This previously hardcoded 'VALIDATING' while `finalState` — computed above and recorded on the
+           * execution record — independently said the same thing. Two sources of truth that happened to
+           * agree, which is why the counterfactual (change `finalState` to 'COMPLETED') stayed GREEN: the
+           * state the mission actually moved to came from the literal and was unaffected. A protection a
+           * test cannot distinguish from its absence is not being tested.
+           */
+          this.missions.transitionTask(missionId, taskId, finalState);
           this.missions.releaseLease(missionId, lease.id);
           if (reservationId) {
             this.coordination.releaseReservation(missionId, reservationId);
