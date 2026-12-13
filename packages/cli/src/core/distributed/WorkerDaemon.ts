@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { WorkerClient, type Envelope } from './WorkerTransport.js';
 import type { AuthChallenge, AuthStatement } from './WorkerIdentity.js';
+import { recordTerminal } from './ReplicationLedger.js';
 
 /** A harness this worker is configured to run. */
 export interface WorkerHarnessConfig {
@@ -311,6 +312,33 @@ export class WorkerDaemon {
     }, { missionId, taskId, attemptId, generation });
 
     if (assignment !== undefined) assignment.state = 'terminal';
+
+    // MD-013 §8 — the worker's own durable account of what it ran, committed BEFORE the terminal message
+    // is relied upon. If the coordinator never receives the message, this record is what a restarted worker
+    // replays; if it receives it twice, `recordTerminal` returns the original rather than a recomputation.
+    const replicated = recordTerminal(this.options.stateDir, {
+      attemptId,
+      missionId,
+      taskId,
+      generation,
+      workerId: this.options.workerId,
+      incarnationId: this.incarnationId,
+      harnessId: harness.harnessId,
+      status: result.status,
+      exitCode: result.exitCode,
+      signal: 'signal' in result ? result.signal : null,
+      harnessPid: result.pid,
+      durationMs: result.durationMs,
+      output: result.output,
+      artifacts: listWorkspaceArtifacts(cwd),
+      host: hostname(),
+    });
+    this.appendJournal({
+      event: 'replicated',
+      attemptId,
+      status: replicated.status,
+      path: replicated.path,
+    });
     this.appendJournal({
       event: 'terminal',
       missionId, taskId, attemptId, generation,
