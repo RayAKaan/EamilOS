@@ -1,4 +1,4 @@
-import * as nodePty from 'node-pty';
+import { createRequire } from 'node:module';
 import type {
   PtyBackend,
   PtyBackendSession,
@@ -90,7 +90,17 @@ class NodePtyBackendSession implements PtyBackendSession {
 export class NodePtyBackend implements PtyBackend {
   private readonly sessions = new Map<string, NodePtyProcessLike>();
 
-  constructor(private readonly pty: NodePtyModuleLike = nodePty) {}
+  /**
+   * MD-014 WP-09 — the native module is required LAZILY.
+   *
+   * `import * as nodePty from 'node-pty'` runs at module load, and node-pty loads its native addon there. The
+   * published package ships no `prebuilds/linux-x64`, so in an installed environment the import throws and
+   * takes the whole CLI down — `eamilos --version` included — before any command can decide whether it needs
+   * a PTY. The backend is optional for most commands, so the failure is deferred to the point of use and
+   * reported as `backend_unavailable`, which is the same honest degradation the terminal layer already uses
+   * when no backend is present.
+   */
+  constructor(private readonly pty?: NodePtyModuleLike) {}
 
   async create(request: PtySessionRequest): Promise<PtyBackendSession> {
     if (this.sessions.has(request.sessionId)) {
@@ -103,7 +113,11 @@ export class NodePtyBackend implements PtyBackend {
       ...(request.env ?? {}),
     } as Record<string, string>;
 
-    const ptyProcess = this.pty.spawn(request.command, request.args, {
+    const pty = this.pty;
+    if (pty === undefined) {
+      throw new Error('node-pty is unavailable on this install; no PTY can be created');
+    }
+    const ptyProcess = pty.spawn(request.command, request.args, {
       name: 'xterm-256color',
       cols: dimensions.cols,
       rows: dimensions.rows,
@@ -127,6 +141,30 @@ export class NodePtyBackend implements PtyBackend {
   }
 }
 
+/**
+ * Load node-pty, or explain why it could not be loaded.
+ *
+ * Returns the reason rather than throwing: a caller that needs a PTY must decide what to do about the absence,
+ * and every other caller should be able to run without one.
+ */
+export function loadNodePtyModule(): { module: NodePtyModuleLike } | { unavailable: string } {
+  try {
+    /**
+     * `createRequire`, not a bare `require`: this file is an ES module, where `require` is not defined. The
+     * earlier NetworkManager defect in this phase was exactly that mistake — the failure path threw
+     * `ReferenceError: require is not defined` and reported nothing useful.
+     */
+    const loaded = createRequire(import.meta.url)('node-pty') as NodePtyModuleLike;
+    return { module: loaded };
+  } catch (error) {
+    return { unavailable: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export function createNodePtyBackend(): NodePtyBackend {
-  return new NodePtyBackend();
+  const loaded = loadNodePtyModule();
+  if ('unavailable' in loaded) {
+    throw new Error(`node-pty is unavailable on this install: ${loaded.unavailable}`);
+  }
+  return new NodePtyBackend(loaded.module);
 }
