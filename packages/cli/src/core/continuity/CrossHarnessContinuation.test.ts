@@ -14,6 +14,16 @@ import { planCrossHarnessContinuation, interpretCrossHarnessOutcome } from './Cr
 import { planCrossWorkerContinuation, readContinuationPackage } from '../distributed/DistributedContinuation.js';
 import { recordTerminal, readReplicatedTerminals } from '../distributed/ReplicationLedger.js';
 import { runHarnessOnce } from '../distributed/WorkerDaemon.js';
+import { unknownCapabilities } from '../execution/UniversalAdapterContract.js';
+
+/** Capabilities from the contract's own default, then the two fields under test. */
+function caps(support: 'supported' | 'unsupported') {
+  return {
+    ...unknownCapabilities(),
+    nativeSessionResume: { support, evidence: support === 'supported' ? ('real_harness' as const) : ('documentation' as const) },
+    nativeSessionIdentifiers: { support, evidence: support === 'supported' ? ('real_harness' as const) : ('documentation' as const) },
+  };
+}
 
 const dirs: string[] = [];
 function scratch(): string {
@@ -118,10 +128,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath,
       target: {
         harnessId: 'harness-B',
-        capabilities: {
-          nativeSessionResume: { support: 'unsupported', evidence: 'documentation' },
-          nativeSessionIdentifiers: { support: 'unsupported', evidence: 'documentation' },
-        },
+        capabilities: caps('unsupported'),
         workspaceId: ws,
       },
       policy: { resourceAllowed: true },
@@ -166,10 +173,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath,
       target: {
         harnessId: 'harness-A',
-        capabilities: {
-          nativeSessionResume: { support: 'unsupported', evidence: 'documentation' },
-          nativeSessionIdentifiers: { support: 'unsupported', evidence: 'documentation' },
-        },
+        capabilities: caps('unsupported'),
         workspaceId: '/ws',
       },
       policy: { resourceAllowed: true },
@@ -190,7 +194,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath,
       target: {
         harnessId: 'harness-B',
-        capabilities: { nativeSessionResume: { support: 'unsupported', evidence: 'documentation' }, nativeSessionIdentifiers: { support: 'unsupported', evidence: 'documentation' } },
+        capabilities: caps('unsupported'),
         workspaceId: '/ws',
       },
       policy: { resourceAllowed: true },
@@ -211,7 +215,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath,
       target: {
         harnessId: 'harness-B',
-        capabilities: { nativeSessionResume: { support: 'supported', evidence: 'real_harness' }, nativeSessionIdentifiers: { support: 'supported', evidence: 'real_harness' } },
+        capabilities: caps('supported'),
         workspaceId: '/ws',
       },
       policy: { resourceAllowed: true },
@@ -235,7 +239,7 @@ describe('WP-03 cross-harness continuation', () => {
       // Same harness and same observable account: the precondition for a native resume.
       target: {
         harnessId: 'harness-A',
-        capabilities: { nativeSessionResume: { support: 'supported', evidence: 'real_harness' }, nativeSessionIdentifiers: { support: 'supported', evidence: 'real_harness' } },
+        capabilities: caps('supported'),
         workspaceId: '/ws',
         accountRef: 'acct-1',
       },
@@ -261,7 +265,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath,
       target: {
         harnessId: 'harness-A',
-        capabilities: { nativeSessionResume: { support: 'supported', evidence: 'real_harness' }, nativeSessionIdentifiers: { support: 'supported', evidence: 'real_harness' } },
+        capabilities: caps('supported'),
         workspaceId: '/ws',
         accountRef: 'acct-1',
       },
@@ -295,7 +299,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath,
       target: {
         harnessId: 'harness-B',
-        capabilities: { nativeSessionResume: { support: 'unsupported', evidence: 'documentation' }, nativeSessionIdentifiers: { support: 'unsupported', evidence: 'documentation' } },
+        capabilities: caps('unsupported'),
         workspaceId: '/ws',
       },
       policy: { resourceAllowed: true },
@@ -317,7 +321,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath,
       target: {
         harnessId: 'harness-A',
-        capabilities: { nativeSessionResume: { support: 'supported', evidence: 'real_harness' }, nativeSessionIdentifiers: { support: 'supported', evidence: 'real_harness' } },
+        capabilities: caps('supported'),
         workspaceId: '/ws',
         accountRef: 'acct-1',
       },
@@ -340,7 +344,7 @@ describe('WP-03 cross-harness continuation', () => {
       packagePath: join(dir, 'does-not-exist.json'),
       target: {
         harnessId: 'harness-B',
-        capabilities: { nativeSessionResume: { support: 'unsupported', evidence: 'documentation' }, nativeSessionIdentifiers: { support: 'unsupported', evidence: 'documentation' } },
+        capabilities: caps('unsupported'),
         workspaceId: '/ws',
       },
       policy: { resourceAllowed: true },
