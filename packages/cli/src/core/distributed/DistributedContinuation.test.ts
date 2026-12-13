@@ -93,7 +93,8 @@ describe('§11 cross-worker continuation', () => {
     expect(plan.code).toBe('source_termination_unknown');
     // A continuation of work that might still be running puts two processes on one task.
     expect(plan.detail).toMatch(/cannot be contacted|not that its process has ended/);
-    expect(plan.resolvesWith.length).toBeGreaterThan(0);
+    // Naming what would resolve the block is only guaranteed on the termination-unknown refusal.
+    if (plan.code === 'source_termination_unknown') expect(plan.resolvesWith.length).toBeGreaterThan(0);
   });
 
   it('refuses a "continuation" onto the same worker and incarnation', () => {
@@ -139,7 +140,10 @@ describe('§11 cross-worker continuation', () => {
     expect(pkg.sourceAttemptId).toBe(SOURCE);
     expect(pkg.sourceWorkerId).toBe('worker-A');
     expect(pkg.artifacts).toEqual([{ path: 'partial.txt', bytes: 42 }]);
-    expect(pkg.replacementAttemptId).toBeUndefined();
+    // The package describes the SOURCE. The replacement's identity lives in the plan and its own ledger
+    // record, so the package cannot be mistaken for the replacement's own account of itself.
+    expect(Object.keys(pkg)).not.toContain('replacementAttemptId');
+    expect(pkg.version).toBe(1);
   });
 
   it('keeps harness claims advisory rather than promoting them on copy', () => {
