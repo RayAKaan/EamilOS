@@ -182,6 +182,77 @@ export class WorkerDaemon {
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
       onMessage: (message) => { void this.onMessage(message); },
+      onDisconnect: (reason) => { this.scheduleReconnect(reason); },
+    });
+  }
+
+  /**
+   * MD-014 WP-05 — reconnection.
+   *
+   * The client could replay unacknowledged messages but the daemon never reconnected, so in production the
+   * replay path was unreachable: a dropped connection ended the worker's participation and an in-flight
+   * terminal was lost with it. Reconnecting is bounded and backs off, because an unbounded retry loop against
+   * a coordinator that is gone is a busy-wait, and a silent give-up strands an attempt with no terminal.
+   */
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private reconnectAttempts = 0;
+  private readonly maxReconnects = 10;
+
+  private scheduleReconnect(reason: string): void {
+    if (this.stopped || this.reconnectTimer !== undefined) return;
+    if (this.reconnectAttempts >= this.maxReconnects) {
+      this.appendJournal({
+        event: 'reconnect_exhausted',
+        workerId: this.options.workerId,
+        incarnationId: this.incarnationId,
+        attempts: this.reconnectAttempts,
+        reason,
+      });
+      return;
+    }
+    const delay = Math.min(250 * 2 ** this.reconnectAttempts, 8_000);
+    this.reconnectAttempts += 1;
+    this.appendJournal({
+      event: 'disconnected',
+      workerId: this.options.workerId,
+      incarnationId: this.incarnationId,
+      reason,
+      retryInMs: delay,
+    });
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      void this.reconnect();
+    }, delay);
+    this.reconnectTimer.unref?.();
+  }
+
+  private async reconnect(): Promise<void> {
+    if (this.stopped) return;
+    // A reconnection re-authenticates from scratch; it does not resume as the old connection. The pending
+    // set, which survives in the client, is replayed once authentication succeeds.
+    const result = await this.client.connect();
+    this.appendJournal({
+      event: result.authenticated ? 'reconnected' : 'reconnect_refused',
+      workerId: this.options.workerId,
+      incarnationId: this.incarnationId,
+      detail: result.detail,
+    });
+    if (!result.authenticated) {
+      this.scheduleReconnect(result.detail);
+      return;
+    }
+    this.reconnectAttempts = 0;
+    // Capabilities are re-published: the coordinator has a new connection and no memory of the old one's.
+    this.client.send('worker:capabilities', {
+      host: hostname(),
+      harnesses: this.options.harnesses.map((harness) => ({
+        harnessId: harness.harnessId,
+        executable: harness.command,
+        present: isExecutableUsable(harness.command),
+      })),
+      platform: process.platform,
+      arch: process.arch,
+      pid: process.pid,
     });
   }
 
@@ -221,6 +292,8 @@ export class WorkerDaemon {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     await this.client.close();
   }
 

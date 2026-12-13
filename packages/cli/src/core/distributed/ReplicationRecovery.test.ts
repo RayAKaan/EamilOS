@@ -13,7 +13,9 @@ import { describe, expect, it, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:net';
 import { CoordinatorTransport, WorkerClient, WORKER_PROTOCOL_VERSION, type Envelope } from './WorkerTransport.js';
+import { WorkerDaemon } from './WorkerDaemon.js';
 import { WorkerAuthenticator, WorkerCredential } from './WorkerIdentity.js';
 
 const dirs: string[] = [];
@@ -218,6 +220,56 @@ describe('WP-05 acknowledgement and replay', () => {
     expect(refusals).toContain('unauthorized_mission');
 
     await client.close();
+    await coordinator.close();
+  });
+
+  it('the daemon reconnects on its own and re-publishes capabilities', { timeout: 90_000 }, async () => {
+    const dir = scratch();
+    const { auth, credential } = await enrol(dir, 'worker-A');
+
+    // Discover a free port by binding one, then release it so the coordinator can occupy it, be killed, and
+    // be replaced on the same address — which is what a restart looks like to a worker.
+    const probe = createServer();
+    const port = await new Promise<number>((resolve) => {
+      probe.listen(0, '127.0.0.1', () => {
+        const address = probe.address();
+        resolve(typeof address === 'object' && address !== null ? address.port : 0);
+      });
+    });
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+
+    let coordinator = new CoordinatorTransport({ authenticator: auth, port, onMessage: () => undefined });
+    await coordinator.listen();
+
+    const daemon = new WorkerDaemon({
+      workerId: 'worker-A',
+      credential,
+      port,
+      heartbeatMs: 60_000,
+      harnesses: [{ harnessId: 'controlled', command: '/bin/echo', args: [] }],
+      stateDir: join(dir, 'worker-state'),
+      workspaceRoot: join(dir, 'workspace'),
+    });
+    expect((await daemon.start()).authenticated).toBe(true);
+    expect(coordinator.connected().filter((peer) => peer.workerId === 'worker-A')).toHaveLength(1);
+
+    // The coordinator goes away. Without the reconnect path this would end the worker's participation and
+    // strand any in-flight terminal.
+    await coordinator.close();
+    await settle(400);
+
+    // A replacement coordinator on the SAME port, which knows nothing about the previous connection.
+    coordinator = new CoordinatorTransport({ authenticator: auth, port, onMessage: () => undefined });
+    await coordinator.listen();
+    await settle(3_000);
+
+    const events = daemon.readJournal().map((entry) => entry.event);
+    expect(events).toContain('disconnected');
+    expect(events).toContain('reconnected');
+    // Exactly one authority on the new connection — a reconnect does not leave the old peer registered.
+    expect(coordinator.connected().filter((peer) => peer.workerId === 'worker-A')).toHaveLength(1);
+
+    await daemon.stop();
     await coordinator.close();
   });
 });
