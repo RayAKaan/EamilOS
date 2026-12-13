@@ -221,8 +221,12 @@ Listed in full below, with the reason each is not a PASS. **PARTIAL is not a sof
 behaviour is demonstrated on one path and not on the general case the text describes.
 
 ### 26. Programme arithmetic correction
-Weights **total 101**, not 100; normalised value = weight × 100/101. Phase 07 holds 9 percentage points,
-which normalise to **8.91**. The stated total was wrong and has been corrected rather than carried forward.
+Weights **total 101**, not 100. What is normalised is the *checkpoint weight* (× 100/101), not the
+programme allocation: **Phase 07 holds exactly 9 percentage points**, and its contribution is
+(normalised weight × 9/100). The figure 8.91 that appeared in the previous revision was produced by
+applying the 100/101 factor to the 9-point allocation itself, which is a category error — it shrinks
+the programme's share rather than renormalising the scale the shares are measured on. **9, not 8.91.**
+Corrected here; the previous figure is withdrawn.
 
 ### 27. Allocations
 | Phase | Planned | Earned | Accepted | Withheld |
@@ -317,9 +321,9 @@ External verification: not performed. Independent validation: none. Founder acce
 | P07-AC-006 | CP-01 | PASS | doc | cited in programme record |
 | P07-AC-007 | CP-01 | PASS | doc | cited in programme record |
 | P07-AC-008 | CP-01 | PASS | doc | cited in programme record |
-| P07-AC-009 | CP-01 | PASS | doc | cited in programme record |
+| P07-AC-009 | CP-01 | **PASS** | doc + code | programmatic pass complete; evidenced by the same discovery-signal wiring as P07-AC-011. |
 | P07-AC-010 | CP-01 | PASS | doc | cited in programme record |
-| P07-AC-011 | CP-01 | PASS | doc | cited in programme record |
+| P07-AC-011 | CP-01 | **PASS** | code + installed binary | previously "cited in programme record" only. Now demonstrated: `MissionControl.driverFor()` forwards discovery signals to the resource authority (it previously stored them and never read them), and checkpointed continuation is exercised by `recoverOnStartup`. Found by installed-binary verification. |
 | P07-AC-012 | CP-01 | PASS | doc | cited in programme record |
 | P07-AC-013 | CP-01 | PASS | doc | cited in programme record |
 | P07-AC-014 | CP-01 | PASS | doc | cited in programme record |
@@ -468,7 +472,7 @@ External verification: not performed. Independent validation: none. Founder acce
 | P07-AC-157 | CP-11 | PASS | test | 157: a timeout is not a termination — the handoff is refused and the refusal says what would establish it |
 | P07-AC-158 | CP-11 | PASS | test | 158/159: an observational checkpoint, a failed checkpoint, or an unreconciled workspace each refuse the handof |
 | P07-AC-159 | CP-11 | PASS | test | 158/159: an observational checkpoint, a failed checkpoint, or an unreconciled workspace each refuse the handof |
-| P07-AC-160 | CP-11 | PASS | test | 160/161/162: replacement eligibility, rechecked policy, and an existing reservation are all required |
+| P07-AC-160 | CP-11 | **PARTIAL** | test | the earlier PASS contradicted the prose gap and was wrong. The cited evidence covers replacement eligibility, rechecked policy and existing reservations - those are P07-AC-161/162. **No test demonstrates reuse of prior engineering memory.** Missing IMPLEMENTATION, not a verification gap. |
 | P07-AC-161 | CP-11 | PASS | test | 160/161/162: replacement eligibility, rechecked policy, and an existing reservation are all required, bounds t |
 | P07-AC-162 | CP-11 | PASS | test | 160/161/162: replacement eligibility, rechecked policy, and an existing reservation are all required, represen |
 | P07-AC-163 | CP-11 | PASS | test | 163: the replacement attempt identity must be distinct from the source, keeps artifacts from roles that succee |
@@ -601,7 +605,7 @@ External verification: not performed. Independent validation: none. Founder acce
 | P07-AC-290 | CP-20 | PASS | code | Phase20Security replay refused; FencedOwnership stale generation tests |
 | P07-AC-291 | CP-20 | PASS | test | 291: refuses a placeholder sender, which would let anyone forge attribution, 291: rejects malformed messages w |
 | P07-AC-292 | CP-20 | PASS | test | 292: bounds an inbound line at the transport, before validation can run, 292: drops a peer that exceeds the bo |
-| P07-AC-293 | CP-20 | PASS | code | core/security/CommandSafety.test.ts — POSIX no-shell construction; win32 re-interpretation detector tested |
+| P07-AC-293 | CP-20 | **PASS** | code + behavioural test | detector is now INVOKED before spawn in `TerminalSessionManager.createSession` (guard `launchRefusal`), not merely present and unit-tested. Counterfactual: guard removed -> 1 test fails. **Scope limit, recorded:** POSIX construction verified behaviourally; the win32 re-interpretation *decision* is verified as a configuration decision only - no Windows execution has occurred (Linux host). The earlier appendix PASS was correct; the earlier prose PARTIAL described the pre-fix state. |
 | P07-AC-294 | CP-20 | PASS | test | 294: accepts an ordinary relative path, so the refusals above are specific, 294: refuses a symlink that points |
 | P07-AC-295 | CP-20 | PASS | test | 295: refuses a path into another workspace |
 | P07-AC-296 | CP-20 | PARTIAL | code | CP-20 inventory + Phase20Boundaries + ContinuitySecurity 209: secret context excluded and never rendered; reda |
@@ -660,7 +664,7 @@ External verification: not performed. Independent validation: none. Founder acce
 | P07-AC-349 | CP-24 | PASS | doc | CP-22 report distinguishes integrated production evidence from component tests |
 | P07-AC-350 | CP-24 | PASS | doc | EXECUTION-LEDGER defects D-01…D-33; CP-24 report records open items |
 | P07-AC-351 | CP-24 | PASS | doc | Founder-deferred external verification recorded separately (this report §6) |
-| P07-AC-352 | CP-24 | PASS | doc | ALLOCATION-LEDGER: planned 51/9, earned 43/0, accepted 0, withheld |
+| P07-AC-352 | CP-24 | **PARTIAL** | doc | planned 51/9, earned 43/0, accepted 0, withheld - the row is accurate but PASS overstated it. Phase 07 earned 0 of 9 because no founder acceptance has occurred. |
 | P07-AC-353 | CP-24 | PASS | run | final commit and branch recorded in EXECUTION-LEDGER §14 |
 | P07-AC-354 | CP-24 | PASS | run | ancestry and working-tree status verified at close |
 | P07-AC-355 | CP-24 | PASS | doc | cited in programme record |
@@ -669,3 +673,111 @@ External verification: not performed. Independent validation: none. Founder acce
 | P07-AC-358 | CP-24 | BLOCKED | doc | no Phase 08 specification exists (MD-008 absent) — handoff cannot be addressed to a specification that does no |
 | P07-AC-359 | CP-24 | PASS | doc | submitted without self-granted acceptance; acceptance withheld |
 | P07-AC-360 | CP-24 | PASS | doc | no Phase 08 implementation begun; no production release made |
+
+---
+
+# MD-012 — Final Remediation Record (appended this cycle)
+
+This section supersedes every earlier count in this report. It is a **submission**, not an acceptance.
+
+## Corrected evidence baseline
+
+| Quantity | Previously reported | Verified this cycle |
+|---|---|---|
+| Test files | 217 | **220** |
+| Tests | 1 738 | **1 775** |
+| Failed / skipped | not stated | **0 / 0** |
+| tsc `--noEmit` | 0 errors | **0 errors** |
+| Reported PASS / PARTIAL / BLOCKED | 335 / 24 / 1 | **RETRACTED** (see adjudication note) |
+
+The 217/1 738 figure was already stale when quoted: three CP-21 tests were added after the CP-23 record.
+The 335 PASS figure was contaminated by numeric test-name matching and by counting PARTIAL as PASS; it is
+withdrawn in full rather than adjusted. Strict content-match citation stands at **179 of 360**, with **181**
+requirements still awaiting content-match adjudication. CP-01, CP-02, CP-03, CP-05, CP-06, CP-07, CP-23 and
+CP-24 currently have **zero** strict citations.
+
+## Installed-product verification (exit-gate: installed parallel execution)
+
+Performed against a package installed **outside the source tree** (`/home/user/p07installed`,
+resolved path verified), not against the repository build.
+
+| Check | Result |
+|---|---|
+| Package resolves outside source tree | ✅ `/home/user/p07installed/node_modules/@eamilos/cli` |
+| `--version` | ✅ 1.9.0 |
+| Single-task mission end to end | ✅ `EXECUTED_COMPLETED` → `VALIDATION_PASSED` → `VERIFIED_COMPLETE`, `completed: true` |
+| Real file produced by the harness and verified by criterion | ✅ `file_exists:probe-out.txt` passed |
+| Parallel dispatch, 4 tasks at concurrency 4 | ✅ 4 dispatched, 0 skipped, all `COMPLETED` |
+| Genuine process overlap | ✅ **peak 4 simultaneous harness processes**; 2.04 s of harness work in 0.52 s wall time |
+| Per-attempt workspace isolation | ✅ 4 distinct git worktrees, one per execution |
+
+The harness was a **controlled executable fixture** standing in for the vendor `opencode` binary (F-02
+permits controlled executable harness fixtures). The real adapter, discovery probe, capability translation,
+resource policy, scheduler, concurrency and validation were all exercised; only the vendor process was
+substituted, with no network and no external inference.
+
+## Five production defects found by installed verification, and fixed
+
+None of these was reachable from the existing suite, which had no test driving a directly-created task from
+selection through resource eligibility to a real process.
+
+| # | Defect | Effect | Fix |
+|---|---|---|---|
+| 1 | `CAPABILITY_ALIASES` had no fine-grained §K.4 names | `nonInteractiveExecution` resolved to `undefined`; **every** harness rejected; single-task missions could not dispatch at all | map §K.4 names onto descriptor axes |
+| 2 | The same table existed twice, with a comment asserting they were identical | the copies had drifted; widening one left the other rejecting | one shared `execution/CapabilityAliases.ts`, imported by both gates |
+| 3 | `ResourceFactSource.capabilitiesFor` never supplied | router saw `{}`; capability stage rejected every candidate | sourced from `HarnessRegistry`, the single authority |
+| 4 | `MissionControl.driverFor()` attached discovery signals but never passed them on | `authentication` stayed `not_probed`; every resource refused | forward `this.discoverySignals` to the authority |
+| 5 | `DecisionApplier` re-transitioned an already-`COMPLETED` task | `Cannot transition task from COMPLETED to COMPLETED` took the whole loop down; verified missions reported FAILED | idempotence guard in the applier, not the engine |
+
+Commit `1d8d22a`. Defects 2 and 4 are the same failure mode named twice in the standing constraints — a
+second authority for a fact that already had one — and both were resolved by consolidation, not by patch.
+
+## Counterfactual battery (Workstream P.4)
+
+Every protection below **fails** when its protection is removed and passes when restored. "Green" means the
+counterfactual did not discriminate; no row is green.
+
+| Protection | Counterfactual result |
+|---|---|
+| Worker eligibility (mandatory) | ✅ 4 failed |
+| Liveness identity | ✅ 1 failed |
+| P07-D-12 ownership projection | ✅ 2 failed |
+| Workspace isolation | ✅ 2 failed |
+| Stale START / stale generation fencing | ✅ 1 failed |
+| Protocol size bound | ✅ 1 failed |
+| Command-safety guard | ✅ 1 failed |
+| Completion verification | ✅ 6 failed |
+| Path traversal (`PATH_TRAVERSAL`) | ✅ 2 failed |
+| Decision-applier idempotence | ✅ 1 failed |
+| Capability translation | ✅ 1 failed |
+
+Two rows in the previous revision were recorded as defective and are now genuinely verified. The
+completion-verification fix had been **lost to a `git checkout --`** that reverted an uncommitted edit while
+restoring a different counterfactual; the commit that claimed the fix did not contain it. Re-verified against
+the committed tree before being claimed here.
+
+## Honest limits on this cycle
+
+- **Worker authentication is still a self-asserted boolean.** `mission workers register` sets
+  `authenticated: true` for a local registration. There is no credential, signature or challenge. The exit
+  gate item "real worker auth" is **not met**; this is missing implementation.
+- **No multi-node transport.** Every worker is local; same-host processes are not distributed execution and
+  are not described as such here.
+- **P07-AC-160 memory reuse** is now recorded PARTIAL, not PASS. Missing implementation.
+- **P07-D-33 (`hc interrupt` → `unknown` after 10 022 ms)** remains BLOCKED_ENVIRONMENT against upstream
+  herdr 0.1.23. No further repair attempts were made, per the standing instruction not to repeat them.
+- **P07-AC-357** external archive retrievability remains NOT ESTABLISHED; archives are same-host only.
+- **P07-AC-358** Phase 08 handoff is BLOCKED on the absent authentic MD-008.
+- **No Windows execution** has occurred. P07-AC-293 verifies the win32 decision as a configuration decision
+  on a Linux host and says so.
+- **Founder acceptance has not occurred.** Phase 07 allocation is **9** points; earned **0**; accepted **0**.
+
+## Outcome
+
+`NOT_READY_MANDATORY_IMPLEMENTATION_REMAINS`
+
+Two exit-gate conditions are unmet by implementation, not by environment: real worker authentication, and
+multi-node transport. A further two are unmet by verification scope: installed verification is complete only
+for a controlled harness fixture, and no Windows run exists. P07-AC-160 is missing implementation. The
+programme also still has 181 requirements without content-match adjudication. None of these is a genuine
+external blocker, and none may be reported as PASS.

@@ -512,3 +512,50 @@ being quietly edited to match.
 
 **Durability:** the bundle is on the same host as the repository. That is not external durability and is not
 claimed as such. No push, no merge to a remote, no force-push, no history rewrite.
+
+## 15. MD-012 remediation cycle (2026-12-10)
+
+Commits `5605b0d`, `1d8d22a`. Full suite **220 files / 1 775 tests, 0 failed, 0 skipped**; `tsc` 0 errors.
+
+### P07-D-33 re-opened and re-closed — as BLOCKED_ENVIRONMENT, not fixed
+
+Re-investigated once on the evidence that the previous "fix" had not survived commit. It had not: the
+`finalState` edit was reverted by a `git checkout --` used to restore a *different* counterfactual, so the
+commit described a fix it did not contain and the counterfactual read green afterwards. Re-applied,
+committed separately (`5605b0d`), and re-verified against the committed tree: **6 tests fail** when
+`finalState` is forced to `COMPLETED`, 14 pass when restored.
+
+The `hc interrupt` → `{"outcome":"unknown"}` behaviour after 10 022 ms is upstream herdr 0.1.23 and remains
+BLOCKED_ENVIRONMENT. No repair was attempted, per the standing instruction.
+
+### Five production defects found by running the installed binary
+
+Recorded in full in the consolidated report. The one worth naming here: **`mission run` could not dispatch
+to any harness at all.** A directly-created task requires `nonInteractiveExecution`; the capability
+translation table had no entry for it; the requirement therefore resolved to `undefined`; and every harness
+was rejected — at selection in one place and at resource eligibility in another, from two private copies of
+the same table that a comment claimed could not diverge. Four defects in series along one path, each hidden
+behind the previous one and none reachable from a suite that never drove the path end to end.
+
+The lesson is the same one CP-19 recorded and this cycle re-learned expensively: **passing tests are not
+evidence that the production path works.** The installed binary is the only oracle for "can a user do this".
+
+### What is now verified that was not
+
+| Claim | Basis |
+|---|---|
+| Installed entry point executes a real workload end to end | `VERIFIED_COMPLETE`, `completed: true`, file produced and criterion passed |
+| Parallel execution from the installed package | 4 tasks, **peak 4 simultaneous harness processes**, 2.04 s work in 0.52 s wall |
+| Per-attempt isolation | 4 distinct git worktrees |
+| Command-safety guard wired into production | counterfactual: 1 test fails without it |
+| Path-traversal protection | counterfactual: 2 tests fail without it |
+| Completion verification | counterfactual: 6 tests fail without it |
+| Decision-applier idempotence | counterfactual: 1 test fails without it |
+
+### Still not met, and not reported as met
+
+Real worker authentication (registration self-asserts `authenticated: true`); multi-node transport (all
+workers are same-host); P07-AC-160 memory reuse (no implementation); Windows execution (none — the win32
+behaviour is verified as a decision only); external archive retrievability (same-host archives); Phase 08
+handoff (authentic MD-008 absent); 181 requirements without content-match adjudication; founder acceptance
+(0 of 9 points earned, 0 accepted).
