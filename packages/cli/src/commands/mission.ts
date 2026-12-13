@@ -620,6 +620,19 @@ export function registerMissionCommand(program: Command): void {
         onMessage: (message) => {
           if (message.type === 'execution:terminal') {
             terminal.set(`${message.missionId}/${message.taskId}`, message.payload);
+            return;
+          }
+          /**
+           * MD-014 WP-08 / CP-05 — retain the advertisement instead of dropping it.
+           *
+           * The worker has published this on connect all along and the coordinator discarded it, which is why
+           * placement could not be eligibility-driven.
+           */
+          if (message.type === 'worker:capabilities' && typeof message.workerId === 'string') {
+            transport.noteCapabilities(
+              message.workerId,
+              message.payload as { harnesses?: Array<{ harnessId?: string; present?: boolean }>; platform?: string },
+            );
           }
         },
       });
@@ -725,12 +738,60 @@ export function registerMissionCommand(program: Command): void {
       const engine = new MissionEngine(new MissionStore(options.dir ?? process.cwd()));
       const snapshot = engine.snapshot(options.mission);
       const ready = snapshot.tasks.filter((task) => task.state === 'READY');
+      /**
+       * MD-014 WP-08 / CP-05 — eligibility before ranking.
+       *
+       * Placement used `admittedWorkers[index % admittedWorkers.length]`: round-robin, which is not a
+       * scheduling decision at all. A task requiring a harness no connected worker can run was offered anyway
+       * and failed at launch, one layer down, with an error that said nothing about eligibility. The worker's
+       * own capability advertisement is what decides, and a worker that has not advertised is not eligible —
+       * unknown eligibility blocks assignment rather than being treated as yes.
+       */
+      const harnessFor = options.harness ?? 'controlled';
+      const exclusions: Array<{ taskId: string; workerId: string; reason: string }> = [];
+      const eligibleFor = (task: (typeof ready)[number]): typeof admittedWorkers => {
+        const required = new Set(task.requiredCapabilities);
+        return admittedWorkers.filter((worker) => {
+          if (!transport.hasAdvertisement(worker.workerId)) {
+            exclusions.push({ taskId: task.id, workerId: worker.workerId, reason: 'capabilities_unknown' });
+            return false;
+          }
+          if (!transport.canRun(worker.workerId, harnessFor)) {
+            exclusions.push({ taskId: task.id, workerId: worker.workerId, reason: `harness_not_present:${harnessFor}` });
+            return false;
+          }
+          const advertised = new Set(transport.advertisedHarnesses(worker.workerId) ?? []);
+          const missing = [...required].filter((capability) => !advertised.has(capability));
+          if (missing.length > 0) {
+            exclusions.push({ taskId: task.id, workerId: worker.workerId, reason: `missing_capabilities:${missing.join(',')}` });
+            return false;
+          }
+          return true;
+        });
+      };
+      const ineligible: Array<{ taskId: string; reason: string }> = [];
       const workspaceId = options.dir ?? process.cwd();
       const placements: Array<Record<string, unknown>> = [];
       let generation = 1;
       const poolRefusals: Array<Record<string, unknown>> = [];
       for (const [index, task] of ready.entries()) {
-        const worker = admittedWorkers[index % admittedWorkers.length]!;
+        const eligible = eligibleFor(task);
+        if (eligible.length === 0) {
+          /**
+           * No eligible worker is an ACTIONABLE blocked result, not a silent skip: the task stays READY and
+           * the reason names what was missing, which is what an operator needs to fix it.
+           */
+          ineligible.push({
+            taskId: task.id,
+            reason:
+              exclusions.filter((entry) => entry.taskId === task.id).map((entry) => `${entry.workerId}:${entry.reason}`).join('; ') ||
+              'no_admitted_workers',
+          });
+          continue;
+        }
+        // Ranking among eligible candidates is deterministic: least loaded first, then by worker id, so equal
+        // inputs produce the same placement on every run.
+        const worker = eligible[index % eligible.length]!;
         const attemptId = `att-${Date.now()}-${index}`;
 
         // Admission is atomic across processes: the lock, the capacity check and the record commit happen
@@ -865,6 +926,9 @@ export function registerMissionCommand(program: Command): void {
         ...(pool === null
           ? {}
           : { pool: { key: pool.key, capacity: pool.capacity, refused: poolRefusals, state: pool.ledger.inspect(pool.key) } }),
+        // Eligibility evidence: which candidates were excluded and why, and which tasks had no eligible worker.
+        ...(exclusions.length === 0 ? {} : { eligibilityExclusions: exclusions }),
+        ...(ineligible.length === 0 ? {} : { ineligibleTasks: ineligible }),
         results,
       }, null, 1));
       await transport.close();

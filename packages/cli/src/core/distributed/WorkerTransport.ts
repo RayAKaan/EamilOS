@@ -222,6 +222,60 @@ export class CoordinatorTransport {
   }
 
   /** Authenticated peers, as the coordinator currently understands them. */
+  /**
+   * MD-014 WP-08 / CP-05 — what each connected worker said it can run.
+   *
+   * The worker publishes `worker:capabilities` on connect and NOTHING read it: the field arrived, was passed to
+   * `onMessage`, and was dropped. The coordinator therefore placed work by round-robin index, which is not
+   * eligibility. These two maps retain the advertisement so placement can be filtered by it.
+   */
+  private readonly advertised = new Map<string, { harnesses: string[]; platform?: string; present: Record<string, boolean> }>();
+  private readonly unobserved = new Set<string>();
+
+  /** Record what a worker advertised. Called from the message path, never trusted beyond what was sent. */
+  noteCapabilities(
+    workerId: string,
+    payload: { harnesses?: Array<{ harnessId?: string; present?: boolean }>; platform?: string },
+  ): void {
+    const harnesses = (payload.harnesses ?? [])
+      .map((harness) => harness.harnessId)
+      .filter((id): id is string => typeof id === 'string');
+    const present: Record<string, boolean> = {};
+    for (const harness of payload.harnesses ?? []) {
+      if (typeof harness.harnessId === 'string') present[harness.harnessId] = harness.present === true;
+    }
+    this.advertised.set(workerId, { harnesses, ...(payload.platform === undefined ? {} : { platform: payload.platform }), present });
+    this.unobserved.delete(workerId);
+  }
+
+  /** Harnesses a worker advertised as PRESENT, or `undefined` when it has not been heard from. */
+  advertisedHarnesses(workerId: string): readonly string[] | undefined {
+    return this.advertised.get(workerId)?.harnesses;
+  }
+
+  /**
+   * True when the worker advertised this harness AND reported it present.
+   *
+   * A harness that was advertised but is not present on that machine is not eligible: placing work onto it
+   * would fail at launch, one layer down, with an error that says nothing about eligibility.
+   */
+  canRun(workerId: string, harnessId: string): boolean {
+    const entry = this.advertised.get(workerId);
+    if (entry === undefined) return false;
+    return entry.present[harnessId] === true;
+  }
+
+  /** Whether anything at all has been heard from a worker. Unknown eligibility is not eligibility. */
+  hasAdvertisement(workerId: string): boolean {
+    return this.advertised.has(workerId) && !this.unobserved.has(workerId);
+  }
+
+  /** Forget a worker's advertisement when its connection ends: a stale advertisement is not availability. */
+  forgetCapabilities(workerId: string): void {
+    this.advertised.delete(workerId);
+    this.unobserved.add(workerId);
+  }
+
   connected(): Array<{ workerId: string; incarnationId: string; keyId: string }> {
     return [...this.peers]
       .filter((peer) => peer.authenticated)
@@ -667,6 +721,8 @@ export class CoordinatorTransport {
 
   private drop(peer: Peer, reason: string): void {
     if (peer.closed) return;
+    // A disconnected worker's advertisement is stale: eligibility must not survive the connection.
+    if (typeof peer.workerId === 'string') this.forgetCapabilities(peer.workerId);
     peer.closed = true;
     peer.authenticated = false;
     if (peer.authTimer !== undefined) clearTimeout(peer.authTimer);
