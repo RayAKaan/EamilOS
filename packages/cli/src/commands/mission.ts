@@ -20,6 +20,7 @@ import { EngineeringMemoryStore } from '../core/continuity/EngineeringMemory.js'
 import { selectCollaborativeMemory } from '../core/continuity/CollaborativeMemoryContext.js';
 import { buildCollaborativePrompt } from '../core/continuity/CollaborativePrompt.js';
 import { admitWorkersUnderFreeOnly } from '../core/distributed/FreeOnlyDispatch.js';
+import { DurableReservationLedger } from '../core/resources/DurableReservations.js';
 import { MissionStore } from '../core/mission/MissionStore.js';
 import {
   claimMissionOwnership,
@@ -585,6 +586,8 @@ export function registerMissionCommand(program: Command): void {
     .option('--dispatch', 'Dispatch ready tasks once workers are connected')
     .option('--memory-dir <dir>', 'reuse engineering memory from this state directory (P07-AC-160)')
     .option('--free-only', 'admit only workers the Free Only policy permits (MD-013 §10)')
+    .option('--pool-capacity <n>', 'enforce a SHARED resource pool of this capacity across workers (WP-06)')
+    .option('--pool-key <key>', 'ledger key for the shared pool', 'shared/workers')
     .option('--json', 'Output JSON')
     .action(async (options: {
       mission?: string;
@@ -595,6 +598,8 @@ export function registerMissionCommand(program: Command): void {
       dispatch?: boolean;
       memoryDir?: string;
       freeOnly?: boolean;
+      poolCapacity?: string;
+      poolKey?: string;
       json?: boolean;
     }) => {
       if (options.mission === undefined) {
@@ -704,15 +709,47 @@ export function registerMissionCommand(program: Command): void {
           return;
         }
       }
+      // MD-014 WP-06 — a SHARED pool, enforced across processes. Each worker used to hold its own
+      // in-memory ledger and therefore its own opinion about the last unit. When a capacity is
+      // configured, admission goes through the durable ledger so exactly one contender can win.
+      const pool = options.poolCapacity === undefined
+        ? null
+        : (() => {
+            const ledger = new DurableReservationLedger(statePath('resources'));
+            const key = options.poolKey ?? 'shared/workers';
+            ledger.declareCapacity(key, Number(options.poolCapacity));
+            return { ledger, key, capacity: Number(options.poolCapacity) };
+          })();
+
       const engine = new MissionEngine(new MissionStore(options.dir ?? process.cwd()));
       const snapshot = engine.snapshot(options.mission);
       const ready = snapshot.tasks.filter((task) => task.state === 'READY');
       const workspaceId = options.dir ?? process.cwd();
       const placements: Array<Record<string, unknown>> = [];
       let generation = 1;
+      const poolRefusals: Array<Record<string, unknown>> = [];
       for (const [index, task] of ready.entries()) {
         const worker = admittedWorkers[index % admittedWorkers.length]!;
         const attemptId = `att-${Date.now()}-${index}`;
+
+        // Admission is atomic across processes: the lock, the capacity check and the record commit happen
+        // inside one critical section, so two workers cannot both observe the last unit as free.
+        let reservationId: string | null = null;
+        if (pool !== null) {
+          const admission = pool.ledger.reserve({
+            ledgerKey: pool.key,
+            amount: 1,
+            owner: { workerId: worker.workerId, attemptId, generation },
+            ttlMs: 120_000,
+          });
+          if (!admission.ok) {
+            // Refused admission prevents launch (P07-AC-87), and the refusal is reported rather than the
+            // task being dispatched anyway.
+            poolRefusals.push({ taskId: task.id, workerId: worker.workerId, code: admission.code, detail: admission.detail });
+            continue;
+          }
+          reservationId = admission.reservation.reservationId;
+        }
         const memoryText = memorySelector === null
           ? ''
           : selectCollaborativeMemory({
@@ -743,6 +780,7 @@ export function registerMissionCommand(program: Command): void {
         });
         placements.push({
           taskId: task.id,
+          reservationId,
           // Observability for P07-AC-160: the operator can see that memory was carried rather than
           // having to trust that it was.
           memoryChars: memoryText.length,
@@ -754,6 +792,23 @@ export function registerMissionCommand(program: Command): void {
           offered: offer.ok,
         });
         generation += 1;
+      }
+
+      // Release the pool capacity these attempts held, so a later dispatch is not blocked by stale holds.
+      if (pool !== null) {
+        for (const placement of placements) {
+          if (typeof placement.reservationId === 'string') {
+            pool.ledger.release({
+              ledgerKey: pool.key,
+              reservationId: placement.reservationId,
+              owner: {
+                workerId: String(placement.workerId),
+                attemptId: String(placement.attemptId),
+                generation: Number(placement.generation),
+              },
+            });
+          }
+        }
       }
 
       // Wait for every offered attempt to reach a terminal state, then report what was observed.
@@ -772,6 +827,9 @@ export function registerMissionCommand(program: Command): void {
         ...(freeOnlyPlan === null
           ? {}
           : { freeOnly: { policy: freeOnlyPlan.policy, admitted: freeOnlyPlan.admitted, refused: freeOnlyPlan.refused } }),
+        ...(pool === null
+          ? {}
+          : { pool: { key: pool.key, capacity: pool.capacity, refused: poolRefusals, state: pool.ledger.inspect(pool.key) } }),
         results,
       }, null, 1));
       await transport.close();
