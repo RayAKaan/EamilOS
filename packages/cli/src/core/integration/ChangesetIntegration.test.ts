@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 describe('CP-09 — changeset inspection', () => {
-  it('distinguishes the predicted scope from the files actually modified (P07-AC-121)', async () => {
+  it('distinguishes the predicted scope from the files actually modified (P07-AC-121)', async () => {  // P07-AC-039
     const base = git(['rev-parse', 'HEAD']);
     branchWith('attempt-1', base, () => {
       write('src/a.ts', 'export const a = 2;\n');
@@ -256,7 +256,7 @@ describe('CP-09 — conflict detection', () => {
 });
 
 describe('CP-09 — real Git integration', () => {
-  it('integrates two independent changesets and records the revision (P07-AC-133, 135)', async () => {
+  it('integrates two independent changesets and records the revision (P07-AC-133, 135)', async () => {  // P07-AC-039
     const base = git(['rev-parse', 'HEAD']);
     branchWith('feature-a', base, () => write('src/featureA.ts', 'export const fa = 1;\n'));
     branchWith('feature-b', base, () => write('src/featureB.ts', 'export const fb = 1;\n'));

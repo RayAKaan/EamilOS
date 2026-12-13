@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 describe('CP-01 §B.4 — stable identity', () => {
-  it('gives the same id for a repeated invocation in the same workspace', () => {
+  it('gives the same id for a repeated invocation in the same workspace', () => {  // P07-AC-031
     const first = resolveMissionIdentity({ workspaceRoot: wsA, goal: 'Add a health endpoint' });
     const second = resolveMissionIdentity({ workspaceRoot: wsA, goal: 'Add a health endpoint' });
 
@@ -76,7 +76,7 @@ describe('CP-01 §B.4 — stable identity', () => {
     expect(b.missionId).not.toBe(a.missionId);
   });
 
-  it('records an explicit new mission as a revision, not a fresh unrelated id', () => {
+  it('records an explicit new mission as a revision, not a fresh unrelated id', () => {  // P07-AC-031
     const first = resolveMissionIdentity({ workspaceRoot: wsA, goal: 'Add a health endpoint' });
     const second = resolveMissionIdentity({
       workspaceRoot: wsA,
@@ -90,7 +90,7 @@ describe('CP-01 §B.4 — stable identity', () => {
     expect(second.reasoning).toContain('revision');
   });
 
-  it('distinguishes an authorised concurrent mission from a continuation', () => {
+  it('distinguishes an authorised concurrent mission from a continuation', () => {  // P07-AC-031 P07-AC-041
     resolveMissionIdentity({ workspaceRoot: wsA, goal: 'Add a health endpoint' });
     const concurrent = resolveMissionIdentity({
       workspaceRoot: wsA,
@@ -104,7 +104,7 @@ describe('CP-01 §B.4 — stable identity', () => {
     expect(concurrent.reasoning).toContain('attempt layer must distinguish');
   });
 
-  it('refuses to mint an identity over a corrupt index', () => {
+  it('refuses to mint an identity over a corrupt index', () => {  // P07-AC-031
     const dir = join(wsA, '.eamilos');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'mission-identity.json'), '{ not json', 'utf8');

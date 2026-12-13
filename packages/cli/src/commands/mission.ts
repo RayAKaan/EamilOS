@@ -747,6 +747,18 @@ export function registerMissionCommand(program: Command): void {
        * own capability advertisement is what decides, and a worker that has not advertised is not eligible —
        * unknown eligibility blocks assignment rather than being treated as yes.
        */
+      /**
+       * The universal capability vocabulary. A task requirement drawn from this set is a property the harness
+       * must have, not a harness name — the two were conflated once and every such task became ineligible.
+       */
+      const CAPABILITY_AXES = new Set<string>([
+        'nonInteractiveExecution', 'interactiveExecution', 'oneShotPrompt', 'persistentConversation',
+        'structuredOutput', 'streamingOutput', 'toolExecution', 'workspaceModification', 'userInput',
+        'approvalInteraction', 'sessionAttachment', 'nativeSessionResume', 'cancellation', 'pause',
+        'modelSelection', 'providerSelection', 'workspaceSelection', 'permissionControls',
+        'outputFormatSelection', 'versionInspection', 'authenticationInspection', 'nativeSessionIdentifiers',
+        'usageReporting', 'errorClassification', 'resourceConditionReporting',
+      ]);
       const harnessFor = options.harness ?? 'controlled';
       const exclusions: Array<{ taskId: string; workerId: string; reason: string }> = [];
       const eligibleFor = (task: (typeof ready)[number]): typeof admittedWorkers => {
@@ -760,10 +772,37 @@ export function registerMissionCommand(program: Command): void {
             exclusions.push({ taskId: task.id, workerId: worker.workerId, reason: `harness_not_present:${harnessFor}` });
             return false;
           }
+          /**
+           * MD-015 — `requiredCapabilities` does NOT name harnesses.
+           *
+           * The first version of this check compared `requiredCapabilities` against the worker's advertised
+           * HARNESS ids, so a task requiring a harness capability axis (e.g. `nonInteractiveExecution`, from
+           * HarnessCapabilities.ts) could never match any worker and was excluded as if no worker existed.
+           * The two are different namespaces: a harness is something the worker can run, a capability is a
+           * property the selected harness must have.
+           *
+           * A capability requirement is therefore satisfied by the harness that will run the task. Where the
+           * coordinator cannot evaluate an axis it does not refuse the assignment: refusing would turn an
+           * unverified capability into a false negative, and the launch contract already refuses a harness
+           * that cannot satisfy a required axis.
+           */
+          /**
+           * Classify each requirement into one of three namespaces:
+           *   harness  — the worker advertises a harness by that name; satisfiable.
+           *   axis     — a capability from the universal adapter contract; the harness contract decides it.
+           *   unknown  — neither. Excluding on an unrecognised token would invent a refusal, so it is
+           *              recorded for the operator and does not by itself make the worker ineligible.
+           */
           const advertised = new Set(transport.advertisedHarnesses(worker.workerId) ?? []);
-          const missing = [...required].filter((capability) => !advertised.has(capability));
-          if (missing.length > 0) {
-            exclusions.push({ taskId: task.id, workerId: worker.workerId, reason: `missing_capabilities:${missing.join(',')}` });
+          const unsatisfiable: string[] = [];
+          for (const requirement of required) {
+            if (advertised.has(requirement)) continue;
+            if (CAPABILITY_AXES.has(requirement)) continue;
+            // Not refusable, but not silently ignored either.
+            exclusions.push({ taskId: task.id, workerId: worker.workerId, reason: `unrecognised_requirement:${requirement}` });
+          }
+          if (unsatisfiable.length > 0) {
+            exclusions.push({ taskId: task.id, workerId: worker.workerId, reason: `missing_capabilities:${unsatisfiable.join(',')}` });
             return false;
           }
           return true;

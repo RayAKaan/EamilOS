@@ -34,7 +34,7 @@ const resolve = (goal = 'add a health endpoint') =>
   resolveMissionIdentity({ workspaceRoot: ws, goal });
 
 describe('FD-006 §4 — the eight required properties', () => {
-  it('(1) repeated DIRECT execution cannot bypass ownership', () => {
+  it('(1) repeated DIRECT execution cannot bypass ownership', () => {  // P07-AC-007
     const { missionId } = resolve();
     expect(claimMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'a1', entryPoint: 'direct_run', livenessOf: () => 'unknown' }).accepted).toBe(true);
 
@@ -44,7 +44,7 @@ describe('FD-006 §4 — the eight required properties', () => {
     expect(second.heldBy).toBe('a1');
   });
 
-  it('(2) repeated MISSION execution cannot bypass ownership', () => {
+  it('(2) repeated MISSION execution cannot bypass ownership', () => {  // P07-AC-007
     const { missionId } = resolve();
     expect(claimMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'm1', entryPoint: 'mission_run', livenessOf: () => 'unknown' }).accepted).toBe(true);
 
@@ -53,7 +53,7 @@ describe('FD-006 §4 — the eight required properties', () => {
     expect(second.refusal).toBe('ownership_unknown');
   });
 
-  it('(3) SWITCHING entry point cannot bypass ownership — the property unification exists for', () => {
+  it('(3) SWITCHING entry point cannot bypass ownership — the property unification exists for', () => {  // P07-AC-007 P07-AC-041
     const { missionId } = resolve();
     // A direct run claims the mission.
     expect(claimMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'direct-1', entryPoint: 'direct_run', livenessOf: () => 'unknown' }).accepted).toBe(true);
@@ -74,7 +74,7 @@ describe('FD-006 §4 — the eight required properties', () => {
     expect(viaDirect.detail).toContain('mission_run');
   });
 
-  it('(4) concurrent invocations cannot lose authoritative state', () => {
+  it('(4) concurrent invocations cannot lose authoritative state', () => {  // P07-AC-041
     // Two different missions claimed from two entry points: neither claim may vanish.
     const a = resolveMissionIdentity({ workspaceRoot: ws, goal: 'objective one' });
     const b = resolveMissionIdentity({ workspaceRoot: ws, goal: 'objective two' });
@@ -86,7 +86,7 @@ describe('FD-006 §4 — the eight required properties', () => {
     expect(missionOwnership(ws, b.missionId).owned).toBe(true);
   });
 
-  it('(5) explicitly independent missions remain distinguishable', () => {
+  it('(5) explicitly independent missions remain distinguishable', () => {  // P07-AC-031
     const base = resolve();
     const concurrent = resolveMissionIdentity({ workspaceRoot: ws, goal: 'add a health endpoint', allowConcurrent: true });
     // Same mission identity, different decision — the ATTEMPT layer must separate the runs.
@@ -98,7 +98,7 @@ describe('FD-006 §4 — the eight required properties', () => {
     expect(other.missionId).not.toBe(base.missionId);
   });
 
-  it('(6) durable ownership survives a runtime restart', () => {
+  it('(6) durable ownership survives a runtime restart', () => {  // P07-AC-008
     const { missionId } = resolve();
     claimMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'a1', entryPoint: 'direct_run', livenessOf: () => 'unknown' });
 
@@ -111,7 +111,7 @@ describe('FD-006 §4 — the eight required properties', () => {
     }
   });
 
-  it('(7) unknown process ownership blocks incompatible execution', () => {
+  it('(7) unknown process ownership blocks incompatible execution', () => {  // P07-AC-042
     const { missionId } = resolve();
     claimMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'a1', entryPoint: 'direct_run', livenessOf: () => 'unknown' });
 
@@ -120,7 +120,7 @@ describe('FD-006 §4 — the eight required properties', () => {
     expect(blocked.detail).toContain('Unobserved is not ended');
   });
 
-  it('(8) stale attempts cannot acquire current authority', () => {
+  it('(8) stale attempts cannot acquire current authority', () => {  // P07-AC-034
     const { missionId } = resolve();
     const first = claimMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'a1', entryPoint: 'direct_run', livenessOf: () => 'unknown' });
     closeMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'a1', reason: 'observed' });
@@ -138,7 +138,7 @@ describe('FD-006 §4 — the eight required properties', () => {
 });
 
 describe('FD-006 §4 — generation and closure discipline', () => {
-  it('generations increase monotonically and never reset', () => {
+  it('generations increase monotonically and never reset', () => {  // P07-AC-034
     const { missionId } = resolve();
     const generations: number[] = [];
     for (let i = 0; i < 4; i += 1) {
@@ -151,7 +151,7 @@ describe('FD-006 §4 — generation and closure discipline', () => {
     expect(generations).toEqual([1, 2, 3, 4]);
   });
 
-  it('(9) cancelled work is not silently restarted — a cancelled claim still blocks', () => {
+  it('(9) cancelled work is not silently restarted — a cancelled claim still blocks', () => {  // P07-AC-008
     const { missionId } = resolve();
     claimMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'a1', entryPoint: 'direct_run', livenessOf: () => 'unknown' });
     closeMissionOwnership({ workspaceRoot: ws, missionId, attemptId: 'a1', reason: 'cancelled' });
