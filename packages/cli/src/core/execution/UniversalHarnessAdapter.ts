@@ -289,6 +289,9 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
       context.dependencies.length ? `DEPENDENCIES:\n${context.dependencies.map((item) => `- ${item}`).join('\n')}` : '',
       context.priorOutput ? `PRIOR OUTPUT:\n${context.priorOutput}` : '',
       context.checkpoint ? `RESUME CHECKPOINT:\n${context.checkpoint.output}` : '',
+      // P07-AC-160 — placed after the task's own context and before the closing instruction, so a harness
+      // reads what it is being asked to do first and then what earlier work established.
+      context.engineeringMemory ? context.engineeringMemory : '',
       `TASK:\n${request.prompt}`,
     ].filter(Boolean).join('\n\n');
   }

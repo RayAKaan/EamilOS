@@ -157,6 +157,14 @@ export const ExecutionRequestSchema = z.object({
     dependencies: z.array(z.string()).default([]),
     priorOutput: z.string().optional(),
     checkpoint: ExecutionCheckpointSchema.optional(),
+    /**
+     * P07-AC-160 (MD-013 §12) — prior engineering memory, retrieved from the Phase 05 store.
+     *
+     * Carried in the request so it reaches the harness through the SAME prompt path as every other piece
+     * of context. A separate channel would be a second way for a harness to be briefed, and the two would
+     * eventually disagree.
+     */
+    engineeringMemory: z.string().optional(),
   }),
   resources: z.object({
     readSet: z.array(ResourceRefSchema),

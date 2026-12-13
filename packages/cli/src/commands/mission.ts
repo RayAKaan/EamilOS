@@ -16,6 +16,9 @@ import {
 } from '../core/mission-interface/TerminalAssociation.js';
 import { observeAttemptLiveness } from '../core/mission/ProcessLiveness.js';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
+import { EngineeringMemoryStore } from '../core/continuity/EngineeringMemory.js';
+import { selectCollaborativeMemory } from '../core/continuity/CollaborativeMemoryContext.js';
+import { buildCollaborativePrompt } from '../core/continuity/CollaborativePrompt.js';
 import { MissionStore } from '../core/mission/MissionStore.js';
 import {
   claimMissionOwnership,
@@ -576,6 +579,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--port <n>', 'Transport port (0 = choose one)', '0')
     .option('--expect <n>', 'Wait for this many authenticated workers before dispatching')
     .option('--dispatch', 'Dispatch ready tasks once workers are connected')
+    .option('--memory-dir <dir>', 'reuse engineering memory from this state directory (P07-AC-160)')
     .option('--json', 'Output JSON')
     .action(async (options: {
       mission?: string;
@@ -584,6 +588,7 @@ export function registerMissionCommand(program: Command): void {
       port: string;
       expect?: string;
       dispatch?: boolean;
+      memoryDir?: string;
       json?: boolean;
     }) => {
       if (options.mission === undefined) {
@@ -656,16 +661,43 @@ export function registerMissionCommand(program: Command): void {
         return;
       }
 
+      // P07-AC-160 (MD-013 §12) — when a memory store is configured, each task's prompt carries the
+      // engineering memory earlier work on this mission established. Off by default: without
+      // --memory-dir the prompt is exactly what it was before, so nothing depends on a store existing.
+      const memorySelector = options.memoryDir === undefined
+        ? null
+        : (() => {
+            const store = EngineeringMemoryStore.openIn(options.memoryDir as string);
+            return { store };
+          })();
+
       // The authoritative task list is the mission engine's snapshot, not the status summary (which
       // counts). Reading it through the engine keeps one state owner rather than a projection.
       const engine = new MissionEngine(new MissionStore(options.dir ?? process.cwd()));
       const snapshot = engine.snapshot(options.mission);
       const ready = snapshot.tasks.filter((task) => task.state === 'READY');
+      const workspaceId = options.dir ?? process.cwd();
       const placements: Array<Record<string, unknown>> = [];
       let generation = 1;
       for (const [index, task] of ready.entries()) {
         const worker = connected[index % connected.length]!;
         const attemptId = `att-${Date.now()}-${index}`;
+        const memoryText = memorySelector === null
+          ? ''
+          : selectCollaborativeMemory({
+              store: memorySelector.store,
+              missionId: options.mission,
+              workspaceId,
+              taskId: task.id,
+            }).text;
+        const promptText = buildCollaborativePrompt({
+          task: {
+            title: task.title,
+            description: (task.description ?? '').length > 0 ? (task.description as string) : task.title,
+          },
+          missionGoal: snapshot.mission.goal,
+          memory: memoryText,
+        });
         const offer = transport.offer({
           missionId: options.mission,
           taskId: task.id,
@@ -675,11 +707,15 @@ export function registerMissionCommand(program: Command): void {
           generation,
           payload: {
             harnessId: options.harness ?? 'controlled',
-            prompt: (task.description ?? '').length > 0 ? (task.description as string) : task.title,
+            prompt: promptText,
           },
         });
         placements.push({
           taskId: task.id,
+          // Observability for P07-AC-160: the operator can see that memory was carried rather than
+          // having to trust that it was.
+          memoryChars: memoryText.length,
+          promptChars: promptText.length,
           workerId: worker.workerId,
           incarnationId: worker.incarnationId,
           attemptId,

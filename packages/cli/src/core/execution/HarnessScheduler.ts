@@ -78,6 +78,14 @@ export class HarnessScheduler {
     private readonly coordination: CoordinationEngine,
     private readonly registry: HarnessRegistry,
     private readonly store: ExecutionStore = new ExecutionStore(),
+    /**
+     * P07-AC-160 — the engineering memory authority, when one is configured.
+     *
+     * Optional so that a scheduler constructed without one behaves exactly as before: no memory is
+     * retrieved and the prompt is unchanged. A scheduler that invented a memory store would be a second
+     * authority for the same facts.
+     */
+    private readonly memory: { select(options: { missionId: string; workspaceId: string; taskId?: string }): { text: string } } | null = null,
   ) {}
 
   /** Begin a dispatch wave, so harness detection happens once for it (P07-D-18). */
@@ -272,6 +280,12 @@ export class HarnessScheduler {
           break;
         }
 
+        // Retrieval is scoped to (mission, workspace, task); `select()` enforces that, so a record from
+        // another mission is unreachable rather than filtered.
+        const memoryText = this.memory === null
+          ? ''
+          : this.memory.select({ missionId, workspaceId: workingDir, taskId }).text;
+
         const request: HarnessExecutionRequest = {
           executionId,
           missionId,
@@ -289,6 +303,10 @@ export class HarnessScheduler {
               : [],
             dependencies: task.dependencies,
             checkpoint,
+            // P07-AC-160 / MD-013 §12 — prior engineering memory reaches the harness through the same
+            // request as every other piece of context. Empty when nothing applies or no store is wired,
+            // in which case the prompt is exactly what it was before this change.
+            ...(memoryText.length === 0 ? {} : { engineeringMemory: memoryText }),
           },
           resources: {
             readSet: options.readSet ?? [],
