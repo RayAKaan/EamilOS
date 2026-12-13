@@ -124,8 +124,18 @@ export async function runHarnessOnce(input: {
     }
 
     const timer = input.timeoutMs === undefined ? undefined : setTimeout(() => {
-      // Reported as a failure with a signal, not as a completion: a timeout is not an exit.
-      child.kill('SIGKILL');
+      /**
+       * MD-014 WP-07 — a timeout kills the child, and the signal is platform-appropriate.
+       *
+       * `SIGKILL` does not exist on Windows: `child.kill('SIGKILL')` there terminates the process with
+       * `SIGTERM` semantics and reports `signal: 'SIGTERM'`, so a Linux-shaped assumption about the recorded
+       * signal would be wrong on every Windows worker. The termination is still reported as a failure with a
+       * signal rather than as a completion — a timeout is not an exit.
+       *
+       * Nothing here is exercised on Windows by these tests; what the code does is avoid asking for a signal
+       * the platform does not have.
+       */
+      child.kill(process.platform === 'win32' ? 'SIGTERM' : 'SIGKILL');
     }, input.timeoutMs);
     timer?.unref?.();
 

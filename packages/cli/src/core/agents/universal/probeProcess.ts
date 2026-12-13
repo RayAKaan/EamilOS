@@ -97,9 +97,23 @@ export function probeProcess(
         try { child.kill(); } catch { /* ignore */ }
         return;
       }
-      try { process.kill(-child.pid, 'SIGTERM'); } catch { /* group already gone */ }
+      /**
+       * MD-014 WP-07 — a process-GROUP kill is POSIX-only.
+       *
+       * `process.kill(-pid)` addresses the whole group on POSIX and throws `ESRCH`/`EINVAL` on Windows, where
+       * there are no process groups. The child is therefore killed directly there, so the call does something
+       * defined instead of silently failing inside a `catch`.
+       */
+      const groupKill = (signal: NodeJS.Signals) => {
+        if (process.platform === 'win32') {
+          try { child.kill(signal); } catch { /* already gone */ }
+          return;
+        }
+        try { process.kill(-child.pid!, signal); } catch { /* group already gone */ }
+      };
+      groupKill('SIGTERM');
       killTimer = setTimeout(() => {
-        try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already gone */ }
+        groupKill(process.platform === 'win32' ? 'SIGTERM' : 'SIGKILL');
       }, 250);
       killTimer.unref?.();
     };

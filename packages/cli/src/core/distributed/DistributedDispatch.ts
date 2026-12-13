@@ -865,7 +865,9 @@ export class DistributedCoordinator {
 
     const exited = await new Promise<number>((resolve) => {
       const timer = setTimeout(() => {
-        child.kill('SIGKILL');
+        // MD-014 WP-07: SIGKILL is POSIX-only; Windows has no such signal to ask for.
+        const signal = process.platform === 'win32' ? 'SIGTERM' : 'SIGKILL';
+        child.kill(signal);
         resolve(-9);
       }, this.workerTimeoutMs);
       child.on('exit', (code) => {
