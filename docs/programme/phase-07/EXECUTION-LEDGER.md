@@ -493,3 +493,22 @@ Weight correction: the programme weights **total 101**, not 100. Normalised = we
 - **Phase 08 is not specified.** MD-008 is absent; reconstruction was refused, not performed.
 - Ten of the mandated failure modes were genuinely *lived through* during this programme rather than
   enumerated after the fact; each is recorded with the wrong version that passed for the wrong reason.
+
+## Final close verification (executed after the CP-24 commit)
+
+| Check | Result |
+|---|---|
+| `tsc -p tsconfig.json --noEmit` | **exit 0** |
+| `tsc -p tsconfig.ui.json --noEmit` | **exit 0** |
+| `vitest run` | **217 files / 1738 tests, 0 failed, 0 skipped, 0 timed out** (178.39 s) |
+| final commit | `9ed30c121b9a21265717e5572cbbb5e3988cfcae` |
+| working tree | clean |
+| bundle | `eamilos-archive/eamilos-phase07-close-20261213-0025.bundle`, 3 854 223 bytes, `--all` |
+| bundle restore-verified | cloned and `rev-parse HEAD` matched `9ed30c1…` exactly |
+
+The test count moved 1735 → 1738 between the CP-23 record and this close: the three CP-21 memory/buffer/
+cleanup tests (308, 309, 313) were added afterwards. Both figures are recorded rather than the earlier one
+being quietly edited to match.
+
+**Durability:** the bundle is on the same host as the repository. That is not external durability and is not
+claimed as such. No push, no merge to a remote, no force-push, no history rewrite.
