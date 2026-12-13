@@ -27,6 +27,7 @@ import { registerMissionCommand } from './commands/mission.js';
 import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
+import { studioServe } from './commands/studio.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -458,6 +459,15 @@ program.addCommand(createMultiAgentCommands());
   graphCommand.command('why <missionId> <taskId>').option('--json', 'Output JSON').action(async (missionId: string, taskId: string, options: { json?: boolean }) => {
     try { await graphWhy(missionId, taskId, options); } catch (error) { handleFatalError(error); }
   });
+
+  program
+    .command('studio')
+    .description('Open the local EamilOS Studio graph and skill authoring surface')
+    .option('--port <port>', 'Port to bind on loopback', '4317')
+    .option('--json', 'Print the bound URL as JSON')
+    .action(async (options: { port?: string; json?: boolean }) => {
+      try { await studioServe(options); } catch (error) { handleFatalError(error); }
+    });
 
   program
     .command('connect [address]')
