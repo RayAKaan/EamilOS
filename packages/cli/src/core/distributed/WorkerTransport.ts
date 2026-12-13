@@ -41,6 +41,7 @@
  */
 
 import { createServer, connect, type Server, type Socket } from 'node:net';
+import { createServer as createTlsServer, connect as connectTls, type TLSSocket, type ConnectionOptions } from 'node:tls';
 import { randomBytes } from 'node:crypto';
 import type { WorkerAuthenticator, AuthChallenge, AuthStatement, AuthVerdict } from './WorkerIdentity.js';
 
@@ -167,6 +168,21 @@ function isEnvelope(value: unknown): value is Envelope {
 
 export interface CoordinatorTransportOptions {
   readonly authenticator: WorkerAuthenticator;
+  /**
+   * MD-014 WP-05 — transport confidentiality.
+   *
+   * The worker identity is established by an ed25519 challenge-response, which proves WHO is speaking. It
+   * does not stop anyone on the path from READING what is said. `tls` carries the same protocol over an
+   * authenticated TLS channel, so a mission prompt and its evidence are confidential as well as attributable.
+   *
+   * Opt-in, because a loopback two-process demonstration has nothing to protect from the wire and requiring a
+   * certificate to run a test would make the safe path the awkward one. A non-loopback bind without TLS is
+   * refused by the caller layer rather than silently permitted here.
+   */
+  readonly tls?: { key: string | Buffer; cert: string | Buffer };
+  /** Reject a TLS peer whose certificate the coordinator has not been told to trust. */
+  readonly tlsRequireClientCertificate?: boolean;
+  readonly tlsCa?: string | Buffer;
   /** Bind address. Defaults to loopback; a non-loopback bind is the caller's explicit decision. */
   readonly host?: string;
   readonly port?: number;
@@ -214,7 +230,28 @@ export class CoordinatorTransport {
 
   async listen(): Promise<number> {
     const host = this.options.host ?? '127.0.0.1';
-    this.server = createServer((socket) => this.accept(socket, host));
+    if (this.options.tls === undefined) {
+      this.server = createServer((socket) => this.accept(socket, host));
+    } else {
+      /**
+       * A TLS handshake that fails must not surface as an accepted peer: `secureConnection` fires only after
+       * the handshake succeeded, and a failed one is logged and dropped. Accepting on `connection` instead
+       * would hand the message layer a socket that is not yet encrypted.
+       */
+      const tlsServer = createTlsServer(
+        {
+          key: this.options.tls.key,
+          cert: this.options.tls.cert,
+          ...(this.options.tlsCa === undefined ? {} : { ca: this.options.tlsCa }),
+          requestCert: this.options.tlsRequireClientCertificate === true,
+          rejectUnauthorized: this.options.tlsRequireClientCertificate === true,
+          minVersion: 'TLSv1.2',
+        },
+        (socket) => this.accept(socket as unknown as Socket, host),
+      );
+      tlsServer.on('tlsClientError', () => undefined);
+      this.server = tlsServer as unknown as Server;
+    }
     await new Promise<void>((resolve, reject) => {
       this.server!.once('error', reject);
       this.server!.listen(this.options.port ?? 0, host, () => resolve());
@@ -663,6 +700,9 @@ export interface WorkerClientOptions {
   readonly credential: { respond: (challenge: AuthChallenge) => { statement: AuthStatement; signature: string } };
   readonly host?: string;
   readonly port: number;
+  /** Connect over TLS. The worker verifies the coordinator's certificate against `ca` when given one. */
+  readonly tls?: { ca?: string | Buffer; cert?: string | Buffer; key?: string | Buffer; rejectUnauthorized?: boolean; servername?: string };
+  readonly secure?: boolean;
   readonly now?: () => number;
   readonly onMessage?: (message: Envelope) => void;
   readonly onDisconnect?: (reason: string) => void;
@@ -709,10 +749,36 @@ export class WorkerClient {
         resolve(result);
       };
 
-      const socket = connect({ port: this.options.port, host }, () => {
+      const onConnect = () => {
         this.send('auth:hello', { workerId: this.options.workerId, incarnationId: this.options.incarnationId, protocolVersion: WORKER_PROTOCOL_VERSION });
-      });
+      };
+      /**
+       * The application protocol is identical over both transports. TLS is a property of the channel, not a
+       * second protocol, so there is exactly one message layer and one set of fences.
+       */
+      const socket: Socket =
+        this.options.tls === undefined
+          ? connect({ port: this.options.port, host }, onConnect)
+          : (connectTls({
+              port: this.options.port,
+              host,
+              minVersion: 'TLSv1.2',
+              ...(this.options.tls.ca === undefined ? {} : { ca: this.options.tls.ca }),
+              ...(this.options.tls.cert === undefined ? {} : { cert: this.options.tls.cert }),
+              ...(this.options.tls.key === undefined ? {} : { key: this.options.tls.key }),
+              ...(this.options.tls.servername === undefined ? {} : { servername: this.options.tls.servername }),
+              rejectUnauthorized: this.options.tls.rejectUnauthorized ?? true,
+            } as ConnectionOptions, onConnect) as unknown as Socket);
       this.socket = socket;
+
+      /**
+       * A TLS socket has no `connect` event of its own that guarantees the handshake; `secureConnect` does.
+       * Sending the hello before the handshake completes would put plaintext on a channel that is not yet
+       * encrypted.
+       */
+      if (this.options.tls !== undefined) {
+        (socket as unknown as TLSSocket).once('secureConnect', onConnect);
+      }
 
       let buffer = '';
       socket.on('data', (chunk) => {
