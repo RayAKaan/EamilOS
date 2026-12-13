@@ -292,6 +292,9 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
       // P07-AC-160 — placed after the task's own context and before the closing instruction, so a harness
       // reads what it is being asked to do first and then what earlier work established.
       context.engineeringMemory ? context.engineeringMemory : '',
+      // EAM-P08 CP-06 — assigned methodology, ahead of the task instruction so the harness reads what
+      // discipline to apply before what to produce.
+      context.assignedSkills ? context.assignedSkills : '',
       `TASK:\n${request.prompt}`,
     ].filter(Boolean).join('\n\n');
   }

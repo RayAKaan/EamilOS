@@ -167,6 +167,8 @@ export class AgentFactoryHarnessAdapter implements HarnessAdapter {
         ? `DEPENDENCIES:\n${request.context.dependencies.map((item) => `- ${item}`).join('\n')}`
         : '',
       priorOutput ? `PRIOR OUTPUT:\n${priorOutput}` : '',
+      // EAM-P08 CP-06 — assigned methodology, ahead of the task instruction.
+      request.context.assignedSkills ? request.context.assignedSkills : '',
       checkpoint
         ? `RESUME CHECKPOINT:\nCompleted: ${checkpoint.progress.completedSteps.join(', ') || 'none'}\nRemaining: ${checkpoint.progress.remainingSteps.join(', ') || 'none'}`
         : '',

@@ -20,6 +20,11 @@ import type {
 
 export interface ScheduleExecutionOptions {
   prompt?: string;
+  /**
+   * EAM-P08 CP-06 — rendered skill section for this attempt. Placed in the request context by the scheduler and
+   * emitted by each adapter ahead of the task instruction.
+   */
+  assignedSkills?: string;
   workingDir?: string;
   timeoutMs?: number;
   preferredHarnessId?: string;
@@ -307,6 +312,11 @@ export class HarnessScheduler {
             // request as every other piece of context. Empty when nothing applies or no store is wired,
             // in which case the prompt is exactly what it was before this change.
             ...(memoryText.length === 0 ? {} : { engineeringMemory: memoryText }),
+            // EAM-P08 CP-06 — assigned methodology travels with the request, not inside `prompt`, because the
+            // adapter rebuilds `prompt` from context. See the schema comment in types.ts.
+            ...(options.assignedSkills === undefined || options.assignedSkills.length === 0
+              ? {}
+              : { assignedSkills: options.assignedSkills }),
           },
           resources: {
             readSet: options.readSet ?? [],

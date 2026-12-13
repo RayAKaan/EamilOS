@@ -41,6 +41,26 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   /** EAM-P05 CP-01 — passed to every dispatch so mission tasks are routed like every other task. */
   private resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
   /**
+   * EAM-P08 CP-06 — per-task prompt provider.
+   *
+   * The dispatcher has always supported `prompt`; nothing populated it, so every harness received
+   * `task.description` verbatim. That was adequate while tasks were authored by hand and inadequate as soon as a
+   * task carries assigned methodology (skills) supplied by a graph node. This hook lets a caller compose the
+   * attempt's prompt without the driver itself knowing anything about graphs or skills — the driver stays a
+   * dispatcher, and the composition lives with the subsystem that owns the content.
+   *
+   * Absent, behaviour is byte-identical to before: `prompt` is omitted and the scheduler falls back to the task
+   * description. That is what keeps the inherited suite meaningful.
+   */
+  promptFor?: (taskId: string) => string | undefined;
+  /**
+   * EAM-P08 CP-06 — the rendered skill section for a task.
+   *
+   * Separate from `promptFor` because the adapter composes its final prompt from context and does not send
+   * `request.prompt` verbatim, so skills passed only as prompt text never reached the harness.
+   */
+  assignedSkillsFor?: (taskId: string) => string | undefined;
+  /**
    * EAM-P07 MD-012 (Workstream C) — the worker authority, consulted at EVERY production dispatch.
    *
    * Module-scope rather than a dispatch option because `drive()` builds the options; setting it once on
@@ -187,6 +207,9 @@ export class MissionRuntimeDriver implements RuntimeDriver {
       workspaceIsolator: this.workspaceIsolator,
       // EAM-P07 MD-012 — worker eligibility is checked before a harness is chosen.
       workerRegistry: this.workerRegistry,
+      // EAM-P08 CP-06 — the caller's composed prompt, when one is available for this task.
+      ...(this.promptFor === undefined ? {} : { prompt: this.promptFor(taskId) }),
+      ...(this.assignedSkillsFor === undefined ? {} : { assignedSkills: this.assignedSkillsFor(taskId) }),
     });
     // Only a record for the task that was asked for counts (P07-D-19).
     //

@@ -28,6 +28,7 @@ import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
 import { studioServe } from './commands/studio.js';
+import { workflowImport, workflowImportSkill, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -456,6 +457,67 @@ program.addCommand(createMultiAgentCommands());
   graphCommand.command('verify <missionId>').option('--json', 'Output JSON').action(async (missionId: string, options: { json?: boolean }) => {
     try { await graphVerify(missionId, options); } catch (error) { handleFatalError(error); }
   });
+  const workflowCommand = program
+    .command('workflow')
+    .description('Plan, run and inspect AUTHORED workflows (Phase 08). Not the same as `graph`, which projects mission state.');
+  workflowCommand
+    .command('import <file>')
+    .description('Store a graph document from a JSON file')
+    .option('--json', 'Output JSON')
+    .action(async (file: string, options: { json?: boolean }) => {
+      try { await workflowImport(file, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('validate <graphId>')
+    .description('Validate a stored graph')
+    .option('--json', 'Output JSON')
+    .action(async (graphId: string, options: { json?: boolean }) => {
+      try { await workflowValidate(graphId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('publish <graphId>')
+    .description('Publish an immutable, content-addressed revision')
+    .option('--json', 'Output JSON')
+    .action(async (graphId: string, options: { json?: boolean }) => {
+      try { await workflowPublish(graphId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('import-skill <locator>')
+    .description('Import a skill folder (digest-verified)')
+    .option('--json', 'Output JSON')
+    .action(async (locator: string, options: { json?: boolean }) => {
+      try { await workflowImportSkill(locator, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('plan <revisionId>')
+    .option('--json', 'Output JSON')
+    .action(async (revisionId: string, options: { json?: boolean }) => {
+      try { await workflowPlan(revisionId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('run')
+    .description('Start a pinned revision and drive it through the mission runtime')
+    .option('--revision <id>', 'Pinned graph revision (grev_…)')
+    .option('--key <key>', 'Idempotency key; the same key never starts a second mission')
+    .option('--workspace <dir>', 'Workspace root', process.cwd())
+    .option('--json', 'Output JSON')
+    .action(async (options: { revision?: string; key?: string; workspace?: string; json?: boolean }) => {
+      try { await workflowRun(options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('inspect <graphExecutionId>')
+    .description('Show a durable graph-execution record')
+    .option('--json', 'Output JSON')
+    .action(async (graphExecutionId: string, options: { json?: boolean }) => {
+      try { await workflowInspect(graphExecutionId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skills')
+    .option('--json', 'Output JSON')
+    .action(async (options: { json?: boolean }) => {
+      try { await workflowSkills(options); } catch (error) { handleFatalError(error); }
+    });
+
   graphCommand.command('why <missionId> <taskId>').option('--json', 'Output JSON').action(async (missionId: string, taskId: string, options: { json?: boolean }) => {
     try { await graphWhy(missionId, taskId, options); } catch (error) { handleFatalError(error); }
   });

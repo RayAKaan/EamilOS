@@ -1,0 +1,142 @@
+/**
+ * Durable graph execution identity.
+ *
+ * ## Why this record exists at all
+ *
+ * A graph execution is the join between an immutable intent (the pinned revision) and a mutable run (the mission).
+ * Every question recovery has to answer — which revision was running, which tasks belong to it, which skills were
+ * pinned, which branch was taken — is answerable only if those facts were written down *before* execution began.
+ * Anything reconstructed afterwards is a guess.
+ *
+ * ## What it deliberately does not hold
+ *
+ * No node status, no exit codes, no verification results. Those are the mission runtime's facts. This record holds
+ * the mapping and the pins; it must never be able to contradict the mission (MD-008 §8, §53). A projection reads
+ * `mission.tasks` for state and joins it through `nodeToTask`.
+ */
+import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { statePath } from '../../stateRoot.js';
+
+export type GraphExecutionState =
+  | 'ACCEPTED'
+  | 'RUNNING'
+  | 'WAITING'
+  | 'BLOCKED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'VERIFIED_COMPLETE';
+
+export interface SkillPin {
+  readonly nodeId: string;
+  readonly skillId: string;
+  readonly revision: string;
+  readonly activation: 'required' | 'optional';
+}
+
+export interface GraphExecutionRecord {
+  readonly id: string;
+  readonly graphId: string;
+  readonly revisionId: string;
+  /** Fingerprint of the compiled plan, so a recompile that would differ is detectable. */
+  readonly planFingerprint: string;
+  readonly missionId: string;
+  readonly nodeToTask: Readonly<Record<string, string>>;
+  readonly taskToNode: Readonly<Record<string, string>>;
+  readonly skillPins: readonly SkillPin[];
+  readonly resourcePolicy?: Readonly<Record<string, unknown>>;
+  readonly approvalRequired: boolean;
+  readonly createdAt: string;
+  updatedAt: string;
+  state: GraphExecutionState;
+  /** Why it is in its current state, in the words of the authority that decided it. */
+  reason?: string;
+  /**
+   * Idempotency: the key a caller supplied. Two starts with the same key must resolve to the same execution, and
+   * two genuinely different requests must not be collapsed. Both directions matter and only the key distinguishes
+   * them.
+   */
+  readonly idempotencyKey?: string;
+}
+
+export class GraphExecutionStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GraphExecutionStoreError';
+  }
+}
+
+function writeAtomic(path: string, content: string): void {
+  mkdirSync(join(path, '..'), { recursive: true });
+  const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(temp, content, 'utf8');
+  renameSync(temp, path);
+}
+
+export class GraphExecutionStore {
+  private readonly root: string;
+
+  constructor(options: { root?: string } = {}) {
+    this.root = options.root ?? statePath('graph-executions');
+  }
+
+  private path(id: string): string {
+    if (!/^gexec_[0-9a-fA-F-]{36}$/.test(id)) {
+      throw new GraphExecutionStoreError(`refusing unsafe graph execution id '${id}'`);
+    }
+    return join(this.root, `${id}.json`);
+  }
+
+  save(record: GraphExecutionRecord): void {
+    writeAtomic(this.path(record.id), JSON.stringify(record, null, 2));
+  }
+
+  get(id: string): GraphExecutionRecord | undefined {
+    const path = this.path(id);
+    if (!existsSync(path)) return undefined;
+    return JSON.parse(readFileSync(path, 'utf8')) as GraphExecutionRecord;
+  }
+
+  require(id: string): GraphExecutionRecord {
+    const record = this.get(id);
+    if (record === undefined) throw new GraphExecutionStoreError(`graph execution not found: ${id}`);
+    return record;
+  }
+
+  /** Look up by idempotency key. Returns the existing record so a repeated start cannot duplicate a mission. */
+  findByIdempotencyKey(key: string): GraphExecutionRecord | undefined {
+    return this.list().find((record) => record.idempotencyKey === key);
+  }
+
+  list(): GraphExecutionRecord[] {
+    if (!existsSync(this.root)) return [];
+    return readdirSync(this.root)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        try {
+          return JSON.parse(readFileSync(join(this.root, f), 'utf8')) as GraphExecutionRecord;
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((r): r is GraphExecutionRecord => r !== undefined)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  update(id: string, patch: Partial<Omit<GraphExecutionRecord, 'id'>>): GraphExecutionRecord {
+    const current = this.require(id);
+    const next = { ...current, ...patch, id, updatedAt: new Date().toISOString() };
+    writeAtomic(this.path(id), JSON.stringify(next, null, 2));
+    return next;
+  }
+
+  /** Remove an execution record whose mission was never created — used when start fails before committing. */
+  discard(id: string): void {
+    const path = this.path(id);
+    if (existsSync(path)) rmSync(path);
+  }
+
+  root_(): string {
+    return this.root;
+  }
+}

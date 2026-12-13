@@ -1,0 +1,199 @@
+/**
+ * `eamilos workflow` — author, run and inspect authored workflows.
+ *
+ * Separate from `eamilos graph`, which inspects the *cognitive* execution graph (a read-only projection of mission
+ * state). This command addresses the authored workflow graph from Phase 08. The names are close enough to be
+ * confused, so the help text says which is which.
+ */
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { GraphRuntime } from '../core/graph/execution/GraphRuntime.js';
+import { validateGraph } from '../core/graph/GraphValidator.js';
+import { importFolder } from '../core/graph/skills/SkillImporter.js';
+import type { GraphDocument } from '../core/graph/types.js';
+import { GraphStore } from '../core/graph/GraphStore.js';
+import { compileRevision, renderPlan } from '../core/graph/GraphCompiler.js';
+import { renderSkillSection, resolveSkills, describeDelivery } from '../core/graph/skills/SkillResolver.js';
+import { SkillStore } from '../core/graph/skills/SkillStore.js';
+
+export interface WorkflowCommandOptions {
+  json?: boolean;
+  workspace?: string;
+  key?: string;
+  revision?: string;
+}
+
+export async function workflowPlan(revisionId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const store = new GraphStore();
+  const revision = store.loadRevision(revisionId);
+  const plan = compileRevision(revision);
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+    return;
+  }
+  process.stdout.write(`${renderPlan(plan)}\n`);
+}
+
+export async function workflowRun(options: WorkflowCommandOptions = {}): Promise<void> {
+  const revisionId = options.revision;
+  if (revisionId === undefined) {
+    process.stderr.write('A pinned revision is required (--revision grev_…).\n');
+    process.exitCode = 1;
+    return;
+  }
+  if (options.key === undefined) {
+    // Refusing here rather than generating a key: a random key makes a retried start create a second mission,
+    // which is exactly what an idempotency key exists to prevent.
+    process.stderr.write('An idempotency key is required (--key <value>) so a repeated start cannot duplicate a mission.\n');
+    process.exitCode = 1;
+    return;
+  }
+
+  const workspace = options.workspace ?? process.cwd();
+  const runtime = new GraphRuntime();
+  const start = await runtime.start({ revisionId, idempotencyKey: options.key, workspaceRoot: workspace });
+
+  if (!start.accepted) {
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify(start, null, 2)}\n`);
+    } else {
+      process.stderr.write(`Refused to start: ${start.refusal?.reason}\n`);
+      for (const line of start.refusal?.detail ?? []) process.stderr.write(`  - ${line}\n`);
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  const summary = await runtime.run(start.graphExecutionId, { workingDir: workspace });
+
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify({ start, summary }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`Graph execution ${summary.graphExecutionId}\n`);
+    process.stdout.write(`Mission          ${summary.missionId}\n`);
+    process.stdout.write(`State            ${summary.state}\n`);
+    process.stdout.write(`Passes           ${summary.passes}\n\n`);
+    for (const task of summary.tasks) {
+      const delivered = summary.skillDeliveries[task.nodeId];
+      process.stdout.write(`  ${task.state.padEnd(18)} ${task.nodeId}\n`);
+      for (const skill of delivered ?? []) process.stdout.write(`      skill: ${skill}\n`);
+    }
+    if (summary.blockedReason !== undefined) process.stdout.write(`\nBlocked: ${summary.blockedReason}\n`);
+  }
+
+  if (summary.state !== 'VERIFIED_COMPLETE') process.exitCode = 1;
+}
+
+export async function workflowInspect(graphExecutionId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const runtime = new GraphRuntime();
+  const record = runtime.get(graphExecutionId);
+  if (record === undefined) {
+    process.stderr.write(`No graph execution '${graphExecutionId}'.\n`);
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
+}
+
+export async function workflowSkills(options: WorkflowCommandOptions = {}): Promise<void> {
+  const skills = new SkillStore();
+  const list = skills.listSkills();
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(list, null, 2)}\n`);
+    return;
+  }
+  if (list.length === 0) {
+    process.stdout.write('No skills imported.\n');
+    return;
+  }
+  for (const skill of list) {
+    process.stdout.write(`${skill.id}  ${skill.displayName}\n`);
+  }
+}
+
+export async function workflowImport(file: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const document = JSON.parse(readFileSync(file, 'utf8')) as GraphDocument;
+  const validation = validateGraph(document);
+  if (!validation.valid) {
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify(validation, null, 2)}\n`);
+    } else {
+      process.stderr.write(`Graph does not validate (${validation.errors} error(s)):\n`);
+      for (const d of validation.diagnostics.filter((x) => x.severity === 'error')) {
+        process.stderr.write(`  ${d.code} @ ${d.nodeId ?? '<graph>'}: ${d.message}\n`);
+      }
+    }
+    process.exitCode = 1;
+    return;
+  }
+  const store = new GraphStore();
+  store.saveDraft(document);
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify({ graphId: document.id, nodes: document.nodes.length, valid: true }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`Stored graph ${document.id} (${document.nodes.length} nodes).\n`);
+  }
+}
+
+export async function workflowValidate(graphId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const store = new GraphStore();
+  const draft = store.loadDraft(graphId);
+  if (draft === undefined) {
+    process.stderr.write(`No graph '${graphId}' in the store.\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const document = draft;
+  const validation = validateGraph(document);
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(validation, null, 2)}\n`);
+  } else {
+    process.stdout.write(`Graph ${graphId}: ${validation.valid ? 'valid' : 'INVALID'} (${validation.errors} error(s), ${validation.warnings} warning(s))\n`);
+    for (const d of validation.diagnostics) {
+      process.stdout.write(`  ${d.severity.toUpperCase()} ${d.code} @ ${d.nodeId ?? '<graph>'}: ${d.message}${d.corrective === undefined ? '' : `\n      fix: ${d.corrective}`}\n`);
+    }
+  }
+  if (!validation.valid) process.exitCode = 1;
+}
+
+export async function workflowPublish(graphId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const store = new GraphStore();
+  const draft = store.loadDraft(graphId);
+  if (draft === undefined) {
+    process.stderr.write(`No graph '${graphId}' in the store.\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const document = draft;
+  const validation = validateGraph(document);
+  if (!validation.valid) {
+    process.stderr.write(`Refusing to publish an invalid graph (${validation.errors} error(s)).\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const revision = store.publish(document);
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify({ revisionId: revision.id, graphId: revision.graphId, pinnedAt: revision.pinnedAt }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`Published ${revision.id}\n`);
+  }
+}
+
+export async function workflowImportSkill(locator: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const store = new SkillStore();
+  const imported = importFolder({ locator, importedAt: new Date().toISOString() });
+  const contents: Record<string, Buffer> = {};
+  for (const file of imported.files) contents[file.path] = readFileSync(join(locator, file.path));
+  const skillId = `skill_${randomUUID()}`;
+  const record = store.publish(skillId, imported, contents);
+  if (options.json) {
+    process.stdout.write(
+      `${JSON.stringify({ skillId: record.skill.id, revisionId: record.revision.id, files: imported.files.length }, null, 2)}\n`,
+    );
+  } else {
+    process.stdout.write(`Imported ${record.skill.id} @ ${record.revision.id}\n`);
+  }
+}
+
+export { resolveSkills, renderSkillSection, describeDelivery };

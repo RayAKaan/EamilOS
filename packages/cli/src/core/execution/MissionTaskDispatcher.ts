@@ -56,6 +56,16 @@ export interface DispatchOptions {
   /** Prefer a specific harness (e.g. a user selection). */
   preferredHarnessId?: string;
   /**
+   * EAM-P08 CP-06 — the composed prompt for this dispatch.
+   *
+   * The dispatcher has always been able to pass a prompt to the scheduler; nothing ever supplied one, so every
+   * attempt ran on `task.description`. Callers that compose a fuller brief (for example a graph node carrying
+   * assigned methodology) set it here. Omitted, behaviour is exactly as before.
+   */
+  prompt?: string;
+  /** EAM-P08 CP-06 — rendered skill section, forwarded to the scheduler's request context. */
+  assignedSkills?: string;
+  /**
    * EAM-P07 MD-012 (Workstream C) — the worker authority.
    *
    * `WorkerRegistry` participated in placement and leasing, but this dispatcher never consulted it, so
@@ -340,6 +350,8 @@ export class MissionTaskDispatcher {
           onOutput: options.onOutput,
           resourceGate: options.resourceGate,
           workspaceIsolator: options.workspaceIsolator,
+          ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
+          ...(options.assignedSkills === undefined ? {} : { assignedSkills: options.assignedSkills }),
           // The harness records which execution it started, so cancelTask() can address THAT attempt
           // instead of guessing at a task id.
           onExecution: (info) => {

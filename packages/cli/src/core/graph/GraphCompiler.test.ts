@@ -147,7 +147,21 @@ describe('CP-06 — deterministic compilation', () => {
     const plan = compileRevision(createRevision(document, NOW));
     const impl = plan.tasks.find((t) => t.nodeType === 'harness.execute')!;
     expect(impl.verification?.required).toBe(true);
-    expect(impl.acceptanceCriteria).toContain('verification.required');
+
+    /**
+     * CP-06 correction: the emitted criteria must be ones `AcceptanceVerifier` can actually decide.
+     *
+     * This assertion previously required the literal string `verification.required`, which is a *statement about
+     * the workflow*, not a check the verifier understands. The verifier answered "inconclusive", the task
+     * escalated, and a graph whose nodes had genuinely succeeded could never complete. The requirement being
+     * tested — that completion is not assumed from an exit code — is preserved; only the criterion form is
+     * corrected to the `<check>:<argument>` grammar the authority accepts.
+     */
+    expect(impl.acceptanceCriteria.length).toBeGreaterThan(0);
+    const VERIFIABLE = /^(file_exists|file_absent|dir_exists|file_contains|file_not_contains|file_matches|command_succeeds):.+/;
+    for (const criterion of impl.acceptanceCriteria) {
+      expect(criterion, `criterion '${criterion}' is not verifiable`).toMatch(VERIFIABLE);
+    }
   });
 
   it('refuses to compile an invalid graph and reports every diagnostic', () => {

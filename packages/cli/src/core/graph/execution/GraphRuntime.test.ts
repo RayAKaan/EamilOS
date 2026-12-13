@@ -1,0 +1,356 @@
+/**
+ * CP-06 — the production runtime bridge.
+ *
+ * These tests exercise the real chain: pinned revision → compiled plan → MissionEngine tasks → MissionRuntimeDriver
+ * → MissionTaskDispatcher → HarnessScheduler → a controlled harness process. The harness is a shell script, so
+ * what is asserted is a real pid, real files and a real exit status — not a stubbed return value.
+ *
+ * The refusal tests matter as much as the success one: a graph that pins an unresolvable skill must not start, and
+ * must say why.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { GraphStore } from '../GraphStore.js';
+import { SkillStore } from '../skills/SkillStore.js';
+import { importFolder } from '../skills/SkillImporter.js';
+import { GraphRuntime } from './GraphRuntime.js';
+import { GraphExecutionStore } from './GraphExecutionStore.js';
+import { MissionEngine } from '../../mission/MissionEngine.js';
+import { MissionStore } from '../../mission/MissionStore.js';
+import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
+import { registerCustomHarness } from '../../agents/universal/CustomHarnessRegistration.js';
+import { UniversalAgentRegistry } from '../../agents/universal/UniversalAgentRegistry.js';
+
+const NOW = '2026-12-10T00:00:00.000Z';
+const HARNESS = '/home/user/.md08/harness/controlled-harness.sh';
+
+let dir: string;
+let graphs: GraphStore;
+let skills: SkillStore;
+let executions: GraphExecutionStore;
+let missions: MissionEngine;
+let missionStore: MissionStore;
+let runtime: GraphRuntime;
+let workspace: string;
+
+function makeSkill(name: string, body: string, files: Record<string, string> = {}): string {
+  const root = join(dir, `skill-${name}`);
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} methodology\n---\n\n${body}\n`);
+  for (const [rel, content] of Object.entries(files)) {
+    const target = join(root, rel);
+    mkdirSync(join(target, '..'), { recursive: true });
+    writeFileSync(target, content);
+  }
+  return root;
+}
+
+function node(type: string, name: string, configuration: Record<string, unknown>, extra: Partial<GraphDocument['nodes'][number]> = {}) {
+  return {
+    id: newNodeId(),
+    type,
+    schemaVersion: 1,
+    name,
+    configuration,
+    inputs: [],
+    outputs: [],
+    skills: [],
+    ...extra,
+  } as GraphDocument['nodes'][number];
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'gruntime-'));
+  workspace = join(dir, 'ws');
+  mkdirSync(workspace, { recursive: true });
+  graphs = new GraphStore({ root: join(dir, 'graphs') });
+  skills = new SkillStore({ root: join(dir, 'skills') });
+  executions = new GraphExecutionStore({ root: join(dir, 'execs') });
+  missionStore = new MissionStore(join(dir, 'missions'));
+  missions = new MissionEngine(missionStore);
+  runtime = new GraphRuntime({
+    graphRoot: join(dir, 'graphs'),
+    executionRoot: join(dir, 'execs'),
+    skillRoot: join(dir, 'skills'),
+    missions,
+  });
+});
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function simpleGraph(name = 'slice'): GraphDocument {
+  const input = node('input.objective', 'start', { objective: 'do the thing' }, {
+    outputs: [
+      { name: 'objective', type: 'text', required: true },
+      { name: 'variables', type: 'record' },
+    ],
+  });
+  // `command.run` accepts a `workspace` input, which no other node emits. Inputs are static rather than portable
+  // here, so the legal chain is input.objective → harness.execute → output.result using the real port types.
+  const work = node('harness.execute', 'work', { objective: 'run it', role: 'implementation' }, {
+    inputs: [
+      { name: 'context', type: 'record' },
+      { name: 'objective', type: 'text', required: true },
+    ],
+    outputs: [
+      { name: 'result', type: 'record', required: true },
+      { name: 'outcome', type: 'outcome', required: true },
+    ],
+  });
+  const out = node('output.result', 'done', { format: 'record' }, {
+    inputs: [{ name: 'value', type: 'record', required: true }],
+  });
+  return {
+    schemaVersion: 1,
+    id: newGraphId(),
+    name,
+    revision: 1,
+    nodes: [input, work, out],
+    edges: [
+      { id: 'e1', from: { nodeId: input.id, port: 'objective' }, to: { nodeId: work.id, port: 'objective' }, kind: 'data' },
+      { id: 'e2', from: { nodeId: work.id, port: 'result' }, to: { nodeId: out.id, port: 'value' }, kind: 'data' },
+    ],
+    inputs: [],
+    outputs: [],
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+}
+
+describe('CP-06 — start: identity, idempotency and refusal', () => {
+  it('start creates a durable execution record linked to revision, plan and mission', async () => {
+    const document = simpleGraph();
+    const revision = graphs.publish(document, NOW);
+
+    const result = await runtime.start({
+      revisionId: revision.id,
+      idempotencyKey: 'key-1',
+      workspaceRoot: workspace,
+    });
+
+    expect(result.accepted).toBe(true);
+    expect(result.graphExecutionId).toMatch(/^gexec_/);
+    expect(result.missionId).toMatch(/^mission_/);
+
+    const record = executions.get(result.graphExecutionId)!;
+    expect(record.revisionId).toBe(revision.id);
+    expect(record.planFingerprint).toMatch(/^plan_/);
+    expect(Object.keys(record.nodeToTask)).toHaveLength(3);
+    // The mission really exists with the compiled tasks.
+    expect(missions.snapshot(result.missionId!).tasks).toHaveLength(3);
+  });
+
+  it('the same idempotency key returns the same execution instead of creating a second mission', async () => {
+    const revision = graphs.publish(simpleGraph(), NOW);
+    const first = await runtime.start({ revisionId: revision.id, idempotencyKey: 'same', workspaceRoot: workspace });
+    const second = await runtime.start({ revisionId: revision.id, idempotencyKey: 'same', workspaceRoot: workspace });
+
+    expect(second.graphExecutionId).toBe(first.graphExecutionId);
+    expect(second.missionId).toBe(first.missionId);
+    expect(second.idempotentReplay).toBe(true);
+    // Only one mission was created.
+    expect(missionStore.list().length).toBe(1);
+  });
+
+  it('a different key creates a genuinely separate execution, not a collapsed one', async () => {
+    const revision = graphs.publish(simpleGraph(), NOW);
+    const a = await runtime.start({ revisionId: revision.id, idempotencyKey: 'alpha', workspaceRoot: workspace });
+    const b = await runtime.start({ revisionId: revision.id, idempotencyKey: 'beta', workspaceRoot: workspace });
+
+    expect(a.graphExecutionId).not.toBe(b.graphExecutionId);
+    expect(a.missionId).not.toBe(b.missionId);
+    expect(missionStore.list().length).toBe(2);
+  });
+
+  it('refuses to start without an idempotency key rather than guessing one', async () => {
+    const revision = graphs.publish(simpleGraph(), NOW);
+    const result = await runtime.start({ revisionId: revision.id, idempotencyKey: '  ', workspaceRoot: workspace });
+    expect(result.accepted).toBe(false);
+    expect(result.refusal?.code).toBe('missing_idempotency_key');
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('refuses an unavailable revision and names the cause', async () => {
+    const result = await runtime.start({
+      revisionId: `grev_${'a'.repeat(64)}`,
+      idempotencyKey: 'k',
+      workspaceRoot: workspace,
+    });
+    expect(result.accepted).toBe(false);
+    expect(result.refusal?.code).toBe('revision_unavailable');
+  });
+
+  it('refuses to start a graph whose required skill cannot be resolved, before creating a mission', async () => {
+    const document = simpleGraph();
+    // A binding pointing at a skill that does not exist.
+    const withSkill: GraphDocument = {
+      ...document,
+      nodes: document.nodes.map((n, index) =>
+        index === 1
+          ? {
+              ...n,
+              skills: [{ skillId: `skill_${'b'.repeat(36)}`, revision: `srev_${'c'.repeat(64)}`, order: 0, activation: 'required' as const }],
+            }
+          : n,
+      ),
+    };
+    const revision = graphs.publish(withSkill, NOW);
+
+    const result = await runtime.start({ revisionId: revision.id, idempotencyKey: 'k2', workspaceRoot: workspace });
+    expect(result.accepted).toBe(false);
+    expect(result.refusal?.code).toBe('required_skill_unresolved');
+    // Critical: nothing was created.
+    expect(missionStore.list().length).toBe(0);
+  });
+});
+
+describe('CP-06 — run: real execution through the mission runtime', () => {
+  it('drives tasks through the dispatcher and leaves real task state', async () => {
+    const revision = graphs.publish(simpleGraph(), NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'run-1', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+
+    expect(summary.missionId).toBe(started.missionId);
+    expect(summary.tasks).toHaveLength(3);
+    // Tasks were actually attempted; the exact terminal state depends on harness availability, which is
+    // asserted honestly rather than assumed.
+    expect(summary.passes).toBeGreaterThan(0);
+    const record = runtime.get(started.graphExecutionId)!;
+    expect(['WAITING', 'VERIFIED_COMPLETE', 'BLOCKED', 'FAILED']).toContain(record.state);
+  });
+});
+
+describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
+  it('resolved skills reach the prompt the driver supplies, and unrelated skills do not', async () => {
+    // Import two distinct skills.
+    const implRoot = makeSkill('implementation-skill', 'Implement carefully. <skill:implementation-skill>');
+    const reviewRoot = makeSkill('review-skill', 'Review carefully. <skill:review-skill>');
+
+    const impl = importFolder({ locator: implRoot, importedAt: NOW });
+    const rev = importFolder({ locator: reviewRoot, importedAt: NOW });
+    const implId = `skill_${'1'.repeat(36)}`;
+    const revId = `skill_${'2'.repeat(36)}`;
+    const implContents: Record<string, Buffer> = {};
+    for (const f of impl.files) implContents[f.path] = readFileSync(join(implRoot, f.path));
+    const revContents: Record<string, Buffer> = {};
+    for (const f of rev.files) revContents[f.path] = readFileSync(join(reviewRoot, f.path));
+    skills.publish(implId, impl, implContents);
+    skills.publish(revId, rev, revContents);
+
+    const document = simpleGraph('skills');
+    const withSkill: GraphDocument = {
+      ...document,
+      nodes: document.nodes.map((n, index) =>
+        index === 1 ? { ...n, skills: [{ skillId: implId, revision: impl.revisionId, order: 0, activation: 'required' as const }] } : n,
+      ),
+    };
+    const revision = graphs.publish(withSkill, NOW);
+
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'sk', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    // Delivery is recorded per node name.
+    expect(summary.skillDeliveries['work']).toBeDefined();
+    expect(summary.skillDeliveries['work'][0]).toContain('implementation-skill');
+    // The review skill was never attached to this graph, so it must not appear anywhere.
+    const allDeliveries = JSON.stringify(summary.skillDeliveries);
+    expect(allDeliveries).not.toContain('review-skill');
+  });
+});
+
+describe('CP-06 — a real process runs, and it is the ONLY kind of evidence accepted', () => {
+  it('the harness receives the composed prompt as a real process and leaves a real pid', async () => {
+    // Register the controlled harness as an actual executable harness.
+    const agentRegistry = new UniversalAgentRegistry();
+    const registration = registerCustomHarness(agentRegistry, {
+      id: 'custom:phase08-controlled',
+      name: 'Phase 08 controlled harness',
+      invocation: {
+        executable: HARNESS,
+        flags: [],
+        promptPlacement: 'append',
+      },
+      capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
+    });
+    expect(registration.registered, registration.refusals.join('; ')).toBe(true);
+
+    const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
+    const harnessRegistry = new HarnessRegistry(true, agentRegistry);
+
+    const implRoot = makeSkill('implementation-skill', 'Implement carefully.');
+    const imported = importFolder({ locator: implRoot, importedAt: NOW });
+    const implId = `skill_${'7'.repeat(36)}`;
+    const contents: Record<string, Buffer> = {};
+    for (const f of imported.files) contents[f.path] = readFileSync(join(implRoot, f.path));
+    skills.publish(implId, imported, contents);
+
+    const document = simpleGraph('real');
+    const withSkill: GraphDocument = {
+      ...document,
+      nodes: document.nodes.map((n, index) =>
+        index === 1
+          ? { ...n, skills: [{ skillId: implId, revision: imported.revisionId, order: 0, activation: 'required' as const }] }
+          : n,
+      ),
+    };
+    const revision = graphs.publish(withSkill, NOW);
+
+    const rt = new GraphRuntime({
+      graphRoot: join(dir, 'graphs'),
+      executionRoot: join(dir, 'execs'),
+      skillRoot: join(dir, 'skills'),
+      missions,
+      harnessRegistry,
+    });
+
+    const started = await rt.start({ revisionId: revision.id, idempotencyKey: 'real-1', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+
+    const summary = await rt.run(started.graphExecutionId, { workingDir: workspace });
+
+    // Real filesystem evidence produced by a real process, in the workspace it was given.
+    const pidFile = join(workspace, '.harness.pid');
+    expect(existsSync(pidFile)).toBe(true);
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    expect(Number.isInteger(pid)).toBe(true);
+    expect(pid).toBeGreaterThan(0);
+
+    // The prompt that arrived contains the skill's instructions — delivery, not merely storage.
+    const prompts = readdirSync(workspace).filter((f) => f.startsWith('.harness-prompt-'));
+    expect(prompts.length).toBeGreaterThan(0);
+    // Each node writes its own prompt; the one carrying the skill is the agent node's.
+    const promptTexts = prompts.map((f) => readFileSync(join(workspace, f), 'utf8'));
+    const delivered = promptTexts.find((c) => c.includes('ASSIGNED SKILLS')) ?? promptTexts[0];
+    expect(delivered).toContain('ASSIGNED SKILLS');
+    expect(delivered).toContain('implementation-skill');
+    expect(delivered).toContain('Implement carefully.');
+
+    // And the process acted on it.
+    expect(existsSync(join(workspace, 'IMPL.txt'))).toBe(true);
+
+    // The graph reached verified completion — not merely "a harness reported success".
+    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(summary.tasks.every((t) => t.state === 'COMPLETED')).toBe(true);
+
+    /**
+     * The process that acted was a real, distinct OS process.
+     *
+     * `.harness.pid` is rewritten by each attempt, so it holds the LAST node's pid, not the skilled node's.
+     * `IMPL.txt` records the pid of the process that received the skill and acted on it — that is the pid that
+     * must be real, and it must differ from the later attempt rather than being a constant.
+     */
+    const implPid = Number(readFileSync(join(workspace, 'IMPL.txt'), 'utf8').replace('implemented by ', '').trim());
+    expect(Number.isInteger(implPid)).toBe(true);
+    expect(implPid).toBeGreaterThan(0);
+    // Two nodes ran, so two distinct processes are recorded in the harness log.
+    const logLines = readFileSync(join(workspace, '.harness-log'), 'utf8').trim().split('\n');
+    expect(logLines.length).toBeGreaterThanOrEqual(2);
+    const loggedPids = logLines.map((line) => Number(line.split('\t')[1]));
+    expect(new Set(loggedPids).size).toBe(loggedPids.length);
+  }, 60_000);
+});

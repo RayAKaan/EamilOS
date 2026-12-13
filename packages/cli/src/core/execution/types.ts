@@ -165,6 +165,15 @@ export const ExecutionRequestSchema = z.object({
      * eventually disagree.
      */
     engineeringMemory: z.string().optional(),
+    /**
+     * EAM-P08 CP-06 — methodology assigned to this attempt by the workflow author.
+     *
+     * Carried in the request, like `engineeringMemory`, so that every adapter can place it in the prompt it
+     * actually sends. The adapter composes the final prompt from context and does not use `request.prompt`
+     * verbatim; supplying skills only through `request.prompt` silently dropped them, which meant a node could
+     * report that it ran with an assigned methodology while the harness never saw it.
+     */
+    assignedSkills: z.string().optional(),
   }),
   resources: z.object({
     readSet: z.array(ResourceRefSchema),

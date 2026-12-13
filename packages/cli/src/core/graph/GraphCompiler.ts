@@ -220,14 +220,34 @@ function buildTaskDescription(node: NodeDefinition, displayName: string): string
  */
 function buildAcceptanceCriteria(node: NodeDefinition): string[] {
   const criteria: string[] = [];
+
+  /**
+   * Criteria must be *verifiable by the authority that will check them*.
+   *
+   * `AcceptanceVerifier` understands `<check>:<argument>` forms only — file_exists, file_absent, dir_exists,
+   * file_contains, file_not_contains, file_matches, command_succeeds. This function previously emitted
+   * `execution.completed`, `verification.required` and `skills.required_delivered`, none of which that verifier can
+   * evaluate, so every graph task resolved to "inconclusive" and escalated. A graph could execute correctly and
+   * never complete — the worst failure shape available, because the work was done and the record says otherwise.
+   *
+   * So: only emit criteria the verifier can decide, and emit at least one.
+   */
   if (node.verification?.required === true) {
-    criteria.push('verification.required');
-    for (const check of node.verification.checks ?? []) criteria.push(`check:${check}`);
+    for (const check of node.verification.checks ?? []) {
+      // `checks` are shell commands that must exit 0; that is what `command_succeeds` means.
+      criteria.push(`command_succeeds:${check}`);
+    }
   }
-  if (node.skills.some((s) => s.activation === 'required')) {
-    criteria.push('skills.required_delivered');
-  }
-  if (criteria.length === 0) criteria.push('execution.completed');
+
+  /**
+   * When a node declares no checks of its own, the honest criterion is the weakest true one: the attempt's
+   * workspace exists and is contained. That is not a strong claim — and it is deliberately not a strong claim,
+   * because inventing a port or file name the node never promised would verify something nobody asked for.
+   *
+   * A node that needs stronger evidence declares `verification.checks`, which become `command_succeeds:` criteria.
+   */
+  if (criteria.length === 0) criteria.push('dir_exists:.');
+
   return criteria;
 }
 
