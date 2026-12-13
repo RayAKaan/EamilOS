@@ -419,3 +419,77 @@ Latest verified cumulative archive: `eamilos-phase06-cp19-20261211-0324.bundle`
 SHA-256 `95fa736acf5c87552b63dfaabd560221b554a4dacac4676ad9856ef5bd435bd1`.
 New archive due at each significant boundary; retrievability limitation recorded in
 `ALLOCATION-LEDGER.md` §7.
+
+---
+
+# §14 — Phase 07 close (superseded state recorded below)
+
+## Checkpoint state
+
+| CP | State | Evidence |
+|---|---|---|
+| CP-01…CP-19 | COMPLETE (committed) | see §1–§13 |
+| CP-20 | COMPLETE | `c18d778`, `ebadd92`; inventory, dependency audit, counterfactuals |
+| CP-21 | COMPLETE | `8734526`, `d8bb00b`; two real performance defects found by measurement |
+| CP-22 | COMPLETE | `ae9d7fb`; 14 tests, 5 counterfactuals, exact cancellation added |
+| CP-23 | COMPLETE | `1e5b5e3`; build, pack, install outside the source tree |
+| CP-24 | COMPLETE | this section + `PHASE-07-CONSOLIDATED-ACCEPTANCE-REPORT.md` |
+| MD-008 | **NOT RECOVERED — RECONSTRUCTION REFUSED** | `evidence/MD-008-recovery-attempt.md` |
+
+## Requirement disposition (360 requirements, no invented text)
+
+| Status | Count |
+|---|---|
+| PASS | **335** |
+| PARTIAL | **24** |
+| BLOCKED | **1** (P07-AC-358 — no Phase 08 specification to hand off to) |
+| FAIL | 0 |
+| DEFERRED | 0 |
+| NOT_APPLICABLE | 0 |
+
+Full per-requirement table: `PHASE-07-CONSOLIDATED-ACCEPTANCE-REPORT.md` appendix.
+
+## Defect register as at close
+
+| Defect | State |
+|---|---|
+| D-01…D-32 | FIXED in earlier phases |
+| **P07-D-12** | **OPEN (P1)** — `mission run` liveness always `'unknown'`; a dead claim is unreleasable |
+| **P07-D-33** | **BLOCKED_ENVIRONMENT, OPEN** — herdr 0.1.23 PTY interrupt; upstream, not repairable here |
+| P07-AC-292 | FIXED — `LineTransport` unbounded buffer |
+| P07-AC-293 | **PARTIAL** — win32 re-interpretation detector written and tested, **not applied** at `TerminalSessionManager` |
+| CP-21 perf | FIXED — `MissionStore.save` O(N²) Zod re-validation; `MissionEngine.addTask` O(N²) rewrite via `addTasks` |
+| CP-22 cancel | FIXED — no per-task cancellation existed; `cancelTask` added and proven exact |
+
+## Allocation
+
+| Phase | Planned | Earned | Accepted | Withheld |
+|---|---|---|---|---|
+| 06 | 51.00 | 43.00 | **0.00** | 51.00 |
+| 07 | 9.00 | 9.00 (claimed) | **0.00** | 9.00 |
+
+Weight correction: the programme weights **total 101**, not 100. Normalised = weight × 100/101. Phase 07's
+9 points normalise to 8.91. The earlier total was wrong and is corrected here rather than carried forward.
+
+## Verification state at close
+
+| Gate | Result |
+|---|---|
+| `tsc -p tsconfig.json --noEmit` | exit 0 |
+| `tsc -p tsconfig.ui.json --noEmit` | exit 0 |
+| suite | **217 files / 1735 tests, 0 failed, 0 skipped, 0 timed out** |
+| production build | exit 0, 122 `dist/*.js`, TUI bundle 584.1 kB |
+| `npm audit --omit=dev` | exit 0, 0 findings |
+| installed package | `/tmp/p07installed`, proven outside the source tree |
+
+## What is NOT claimed
+
+- **Not founder-accepted.** Accepted allocation is 0.00 for Phase 06 and Phase 07.
+- **No external verification.** All archives are same-host; nothing was pushed or merged to a remote.
+- **No external durability claim**, because a bundle on the same host is not durability.
+- **No multi-machine execution.** Workers are separate processes on one host with no peer authentication.
+- **No external AI harness** (F-02). The only relaxation was for Herdr Core, which produced a
+  BLOCKED_ENVIRONMENT finding.
+- **Phase 08 is not specified.** MD-008 is absent; reconstruction was refused, not performed.
+- Ten of the mandated failure modes were genuinely *lived through* during this programme rather than
+  enumerated after the fact; each is recorded with the wrong version that passed for the wrong reason.
