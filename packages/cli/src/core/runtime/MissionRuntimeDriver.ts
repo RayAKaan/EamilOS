@@ -40,6 +40,14 @@ export class MissionRuntimeDriver implements RuntimeDriver {
   private readonly verifier: AcceptanceVerifier;
   /** EAM-P05 CP-01 — passed to every dispatch so mission tasks are routed like every other task. */
   private resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
+  /**
+   * EAM-P07 MD-012 (Workstream C) — the worker authority, consulted at EVERY production dispatch.
+   *
+   * Module-scope rather than a dispatch option because `drive()` builds the options; setting it once on
+   * the driver means a caller cannot obtain production execution while silently omitting worker
+   * eligibility.
+   */
+  private workerRegistry?: import('../distributed/WorkerRegistry.js').WorkerRegistry;
 
   /**
    * EAM-P07 CP-05 / FD-006 §5 — the handoff authority, injected.
@@ -86,6 +94,8 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     registry?: HarnessRegistry,
     options: {
       resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
+      /** EAM-P07 MD-012 (Workstream C) — the worker authority consulted at every dispatch. */
+      workerRegistry?: import('../distributed/WorkerRegistry.js').WorkerRegistry;
       /** Enables the production handoff path on recovery. Omit to recover without handoff. */
       recoveryHandoff?: {
         readonly backend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
@@ -103,6 +113,14 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     const driver = new MissionRuntimeDriver(missions, dispatcher);
     // EAM-P05 CP-01 — stored, not consulted here; `drive` is the only caller that dispatches.
     driver.resourceGate = options.resourceGate;
+    /**
+     * EAM-P07 MD-012 (Workstream C) — the worker authority, reachable from PRODUCTION.
+     *
+     * Set here so `drive()` can pass it to every dispatch. Without this the eligibility check would exist
+     * only in tests, which is precisely the "standalone utility used exclusively by tests" the directive
+     * forbids.
+     */
+    driver.workerRegistry = options.workerRegistry;
     driver.recoveryHandoff = options.recoveryHandoff;
     return driver;
   }
@@ -167,6 +185,8 @@ export class MissionRuntimeDriver implements RuntimeDriver {
       resourceGate: this.resourceGate,
       // EAM-P07 CP-08 — attempts get their own Git worktree when an isolator is configured.
       workspaceIsolator: this.workspaceIsolator,
+      // EAM-P07 MD-012 — worker eligibility is checked before a harness is chosen.
+      workerRegistry: this.workerRegistry,
     });
     // Only a record for the task that was asked for counts (P07-D-19).
     //

@@ -1,6 +1,7 @@
 import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
 import { DEFAULT_FAIRNESS, rankReady, type FairnessPolicy } from './SchedulingOptimization.js';
 import { HarnessScheduler, type ScheduleExecutionResult } from '../execution/HarnessScheduler.js';
+import type { WorkerRegistry } from '../distributed/WorkerRegistry.js';
 import { HarnessRegistry } from '../execution/HarnessRegistry.js';
 import type { MissionEngine } from '../mission/MissionEngine.js';
 
@@ -54,6 +55,18 @@ export interface DispatchOptions {
   taskIds?: readonly string[];
   /** Prefer a specific harness (e.g. a user selection). */
   preferredHarnessId?: string;
+  /**
+   * EAM-P07 MD-012 (Workstream C) — the worker authority.
+   *
+   * `WorkerRegistry` participated in placement and leasing, but this dispatcher never consulted it, so
+   * the component that decides whether a worker may accept work was absent from the path that actually
+   * assigns it. Supplying the registry here checks every task against it BEFORE a harness is chosen.
+   * Omitting it leaves behaviour exactly as before, so the inherited suite keeps its meaning and this is
+   * a configuration difference rather than a silent change.
+   *
+   * Not a second dispatcher: the registry answers eligibility and the existing scheduler still executes.
+   */
+  workerRegistry?: WorkerRegistry;
   /** Working directory override; defaults to the mission's workingDir. */
   workingDir?: string;
   /** Per-attempt timeout passed through to the scheduler. */
@@ -92,7 +105,7 @@ export interface TaskDispatchRecord {
   /** Scheduler outcome for this task, when an attempt was made. */
   result?: ScheduleExecutionResult;
   /** Set when the task was not attempted. */
-  skipped?: 'NO_ELIGIBLE_HARNESS' | 'DISPATCH_ERROR' | 'LIMIT_REACHED' | 'CANCELLED';
+  skipped?: 'NO_ELIGIBLE_HARNESS' | 'NO_ELIGIBLE_WORKER' | 'DISPATCH_ERROR' | 'LIMIT_REACHED' | 'CANCELLED';
   error?: string;
 }
 
@@ -186,6 +199,39 @@ export class MissionTaskDispatcher {
     return [...this.inFlight.keys()].map((key) => key.split('\u0000')[1] ?? key);
   }
 
+  /**
+   * Decide whether any registered worker may accept this task's mission.
+   *
+   * Uses `WorkerRegistry.discover()` rather than `canAccept()` on a guessed worker id: discovery is the
+   * authority's own notion of "who could take this", so the dispatcher does not reimplement the rules.
+   * `refusals` is preserved so the operator learns WHY nothing was eligible instead of seeing a silent
+   * no-op — the difference between "no worker exists" and "workers exist but all refused" is exactly what
+   * makes a stuck mission diagnosable.
+   */
+  private checkWorkerEligibility(
+    registry: WorkerRegistry | undefined,
+    missionId: string,
+    taskId: string,
+  ): { eligible: true; workerId?: string } | { eligible: false; detail: string } {
+    // No registry supplied: the caller has not opted into worker placement. Behaviour is unchanged.
+    if (registry === undefined) return { eligible: true };
+
+    const discovery = registry.discover(missionId);
+    if (discovery.available.length > 0) {
+      return { eligible: true, workerId: discovery.available[0]!.workerId };
+    }
+    const reasons = discovery.refused
+      .map((entry) => `${entry.workerId}: ${entry.refusal.code}`)
+      .join(', ');
+    return {
+      eligible: false,
+      detail:
+        `no registered worker may accept task '${taskId}' for mission '${missionId}'` +
+        (reasons.length > 0 ? ` (${reasons})` : '') +
+        '. Eligibility is mandatory: an unestablished worker is not an available worker.',
+    };
+  }
+
   /** Read-only access to the scheduler for features composed on top of dispatch (EAM-P07 CP-10). */
   get executionScheduler(): HarnessScheduler {
     return this.scheduler;
@@ -268,6 +314,19 @@ export class MissionTaskDispatcher {
     this.scheduler.beginDetectionWave();
 
     const dispatchOne = async (task: (typeof selected)[number]): Promise<TaskDispatchRecord> => {
+      /**
+       * EAM-P07 MD-012 (Workstream C) — worker eligibility is checked BEFORE a harness is selected.
+       *
+       * Placement that is decided after the harness is chosen is not placement, it is a veto at the last
+       * moment — and a veto that runs after resource reservation has already had side effects. So the
+       * worker authority is consulted first, and an UNKNOWN answer blocks: a worker whose eligibility
+       * cannot be established is not a worker that may be used.
+       */
+      const eligibility = this.checkWorkerEligibility(options.workerRegistry, missionId, task.id);
+      if (!eligibility.eligible) {
+        return { taskId: task.id, skipped: 'NO_ELIGIBLE_WORKER', error: eligibility.detail };
+      }
+
       // Cancelled before it started: do not launch a process we would immediately have to kill.
       if (this.cancelledTasks.has(this.key(missionId, task.id))) {
         return { taskId: task.id, skipped: 'CANCELLED', error: 'cancelled before dispatch' };
