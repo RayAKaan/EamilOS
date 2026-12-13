@@ -18,6 +18,7 @@ import { observeAttemptLiveness, readProcessIdentity } from '../core/mission/Pro
 import { MissionEngine } from '../core/mission/MissionEngine.js';
 import { EngineeringMemoryStore } from '../core/continuity/EngineeringMemory.js';
 import { selectCollaborativeMemory } from '../core/continuity/CollaborativeMemoryContext.js';
+import { recordAttemptOutcome } from '../core/continuity/MemoryWriteBack.js';
 import { buildCollaborativePrompt } from '../core/continuity/CollaborativePrompt.js';
 import { admitWorkersUnderFreeOnly } from '../core/distributed/FreeOnlyDispatch.js';
 import { DurableReservationLedger } from '../core/resources/DurableReservations.js';
@@ -817,6 +818,39 @@ export function registerMissionCommand(program: Command): void {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
 
+      // MD-014 WP-04 — write back what was OBSERVED. The runtime's own observations are recorded as
+      // observed_execution; nothing here promotes a harness claim to verified knowledge.
+      const writeBackStore = options.memoryDir === undefined ? null : EngineeringMemoryStore.openIn(options.memoryDir as string);
+      const writeBacks: Array<Record<string, unknown>> = [];
+      if (writeBackStore !== null) {
+        for (const placement of placements) {
+          const terminalRecord = terminal.get(`${options.mission}/${placement.taskId}`) as
+            | { status?: string; exitCode?: number | null; durationMs?: number; artifacts?: Array<{ path: string; bytes: number }> }
+            | undefined;
+          if (terminalRecord === undefined || terminalRecord.status === undefined) continue;
+          const outcome = recordAttemptOutcome({
+            store: writeBackStore,
+            missionId: options.mission,
+            workspaceId,
+            taskId: String(placement.taskId),
+            attemptId: String(placement.attemptId),
+            // The role is reported rather than inferred later: a later reader must not have to guess who
+            // established a fact.
+            role: 'implementation',
+            harnessId: String(options.harness ?? 'controlled'),
+            terminal: {
+              status: terminalRecord.status === 'COMPLETED' ? 'COMPLETED' : 'FAILED',
+              exitCode: terminalRecord.exitCode ?? null,
+              durationMs: terminalRecord.durationMs ?? 0,
+              ...(terminalRecord.artifacts === undefined ? {} : { artifacts: terminalRecord.artifacts }),
+            },
+            now: new Date().toISOString(),
+          });
+          writeBacks.push({ taskId: placement.taskId, recorded: outcome.recorded, withheld: outcome.withheld });
+        }
+        writeBackStore.close();
+      }
+
       const results = placements.map((placement) => ({
         ...placement,
         terminal: terminal.get(`${options.mission}/${placement.taskId}`) ?? null,
@@ -827,6 +861,7 @@ export function registerMissionCommand(program: Command): void {
         ...(freeOnlyPlan === null
           ? {}
           : { freeOnly: { policy: freeOnlyPlan.policy, admitted: freeOnlyPlan.admitted, refused: freeOnlyPlan.refused } }),
+        ...(writeBacks.length === 0 ? {} : { memoryWriteBack: writeBacks }),
         ...(pool === null
           ? {}
           : { pool: { key: pool.key, capacity: pool.capacity, refused: poolRefusals, state: pool.ledger.inspect(pool.key) } }),
