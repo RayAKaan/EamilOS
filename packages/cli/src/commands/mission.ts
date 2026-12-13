@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { cpus, hostname } from 'node:os';
 import { WorkerAuthenticator, WorkerCredential } from '../core/distributed/WorkerIdentity.js';
+import { WorkerDaemon } from '../core/distributed/WorkerDaemon.js';
+import { CoordinatorTransport } from '../core/distributed/WorkerTransport.js';
 import { WorkerRegistry, buildRegistration } from '../core/distributed/WorkerRegistry.js';
 import { statePath } from '../core/stateRoot.js';
 import { buildExecutionView, type ExecutionView } from '../core/mission-interface/ExecutionView.js';
@@ -14,6 +16,7 @@ import {
 } from '../core/mission-interface/TerminalAssociation.js';
 import { observeAttemptLiveness } from '../core/mission/ProcessLiveness.js';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
+import { MissionStore } from '../core/mission/MissionStore.js';
 import {
   claimMissionOwnership,
   closeMissionOwnership,
@@ -562,6 +565,229 @@ export function registerMissionCommand(program: Command): void {
         return;
       }
       console.log(result.detail);
+    });
+
+  workers
+    .command('coordinate')
+    .description('Serve the coordinator transport and dispatch tasks to authenticated workers')
+    .option('--mission <missionId>', 'Mission whose ready tasks to dispatch')
+    .option('--dir <path>', 'Workspace for the mission')
+    .option('--harness <id>', 'Harness id workers should run')
+    .option('--port <n>', 'Transport port (0 = choose one)', '0')
+    .option('--expect <n>', 'Wait for this many authenticated workers before dispatching')
+    .option('--dispatch', 'Dispatch ready tasks once workers are connected')
+    .option('--json', 'Output JSON')
+    .action(async (options: {
+      mission?: string;
+      dir?: string;
+      harness?: string;
+      port: string;
+      expect?: string;
+      dispatch?: boolean;
+      json?: boolean;
+    }) => {
+      if (options.mission === undefined) {
+        console.error('--mission is required');
+        process.exitCode = 1;
+        return;
+      }
+      const authenticator = new WorkerAuthenticator({
+        stateDir: statePath('worker-auth'),
+        // Stable within a run: a challenge is bound to the coordinator that issued it.
+        coordinatorId: `coordinator-${process.pid}`,
+      });
+      const terminal = new Map<string, unknown>();
+      const transport = new CoordinatorTransport({
+        authenticator,
+        ...(options.port === '0' ? {} : { port: Number(options.port) }),
+        onMessage: (message) => {
+          if (message.type === 'execution:terminal') {
+            terminal.set(`${message.missionId}/${message.taskId}`, message.payload);
+          }
+        },
+      });
+      const port = await transport.listen();
+      const expected = options.expect === undefined ? 0 : Number(options.expect);
+
+      if (options.json) {
+        console.log(JSON.stringify({ listening: true, port, address: `127.0.0.1:${port}` }));
+      } else {
+        console.log(`Coordinator transport listening on 127.0.0.1:${port}`);
+      }
+
+      if (options.dispatch !== true) {
+        // Waiting for workers is a foreground activity; Ctrl-C ends it.
+        await new Promise<void>((resolve) => {
+          const timer = setInterval(() => {
+            if (expected > 0 && transport.connected().length >= expected) {
+              clearInterval(timer);
+              resolve();
+            }
+          }, 50);
+          timer.unref?.();
+          process.once('SIGINT', () => { clearInterval(timer); resolve(); });
+        });
+        if (expected > 0) {
+          console.log(`All ${expected} worker(s) authenticated; dispatch is a separate step.`);
+        }
+        await transport.close();
+        return;
+      }
+
+      // Wait for the expected workers, then dispatch the mission's ready tasks across them.
+      await new Promise<void>((resolve) => {
+        if (expected <= 0) return resolve();
+        const timer = setInterval(() => {
+          if (transport.connected().length >= expected) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, 50);
+        timer.unref?.();
+      });
+
+      const { MissionControl } = await import('../core/mission-interface/MissionControl.js');
+      const control = new MissionControl();
+      const connected = transport.connected();
+      if (connected.length === 0) {
+        console.error('No authenticated workers are connected; refusing to dispatch.');
+        process.exitCode = 1;
+        await transport.close();
+        return;
+      }
+
+      // The authoritative task list is the mission engine's snapshot, not the status summary (which
+      // counts). Reading it through the engine keeps one state owner rather than a projection.
+      const engine = new MissionEngine(new MissionStore(options.dir ?? process.cwd()));
+      const snapshot = engine.snapshot(options.mission);
+      const ready = snapshot.tasks.filter((task) => task.state === 'READY');
+      const placements: Array<Record<string, unknown>> = [];
+      let generation = 1;
+      for (const [index, task] of ready.entries()) {
+        const worker = connected[index % connected.length]!;
+        const attemptId = `att-${Date.now()}-${index}`;
+        const offer = transport.offer({
+          missionId: options.mission,
+          taskId: task.id,
+          attemptId,
+          workerId: worker.workerId,
+          incarnationId: worker.incarnationId,
+          generation,
+          payload: {
+            harnessId: options.harness ?? 'controlled',
+            prompt: (task.description ?? '').length > 0 ? (task.description as string) : task.title,
+          },
+        });
+        placements.push({
+          taskId: task.id,
+          workerId: worker.workerId,
+          incarnationId: worker.incarnationId,
+          attemptId,
+          generation,
+          offered: offer.ok,
+        });
+        generation += 1;
+      }
+
+      // Wait for every offered attempt to reach a terminal state, then report what was observed.
+      const deadline = Date.now() + 60_000;
+      while (terminal.size < placements.length && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
+      const results = placements.map((placement) => ({
+        ...placement,
+        terminal: terminal.get(`${options.mission}/${placement.taskId}`) ?? null,
+      }));
+      console.log(JSON.stringify({ port, workers: connected, results }, null, 1));
+      await transport.close();
+    });
+
+  workers
+    .command('serve')
+    .description('Run this process as an authenticated worker that executes assignments')
+    .option('--worker-id <id>', 'Stable worker identity')
+    .option('--coordinator <host:port>', 'Coordinator transport address')
+    .option('--harness <spec>', 'harnessId=command[,args] this worker can run (repeatable)')
+    .option('--credential-dir <path>', 'Directory holding this worker\'s private key')
+    .option('--workspace-root <path>', 'Root for per-attempt workspaces')
+    .option('--state-dir <path>', 'Durable state for this worker')
+    .option('--json', 'Output JSON')
+    .action(async (options: {
+      workerId?: string;
+      coordinator?: string;
+      harness?: string | string[];
+      credentialDir?: string;
+      workspaceRoot?: string;
+      stateDir?: string;
+      json?: boolean;
+    }) => {
+      const workerId = options.workerId ?? `worker-${hostname()}`;
+      if (options.coordinator === undefined) {
+        console.error('--coordinator <host:port> is required: a worker does not guess where its coordinator is');
+        process.exitCode = 1;
+        return;
+      }
+      const [host, portText] = options.coordinator.split(':');
+      const port = Number(portText);
+      if (!Number.isInteger(port) || port <= 0) {
+        console.error(`--coordinator must be host:port, received '${options.coordinator}'`);
+        process.exitCode = 1;
+        return;
+      }
+
+      // MB-013 §6.5 — the harness list is the worker's OWN configuration. The coordinator names a
+      // harness id; it never supplies a command, so the coordinator cannot execute arbitrary shell.
+      const specs = options.harness === undefined ? [] : ([] as string[]).concat(options.harness);
+      const harnesses = specs.map((spec) => {
+        const [harnessId, commandAndArgs] = spec.split('=');
+        const [command, ...args] = (commandAndArgs ?? '').split(',');
+        return { harnessId: harnessId as string, command: command as string, args };
+      }).filter((entry) => typeof entry.harnessId === 'string' && entry.harnessId.length > 0 && typeof entry.command === 'string' && entry.command.length > 0);
+
+      if (harnesses.length === 0) {
+        console.error('at least one --harness <id>=<command> is required; a worker with no harness can execute nothing');
+        process.exitCode = 1;
+        return;
+      }
+
+      const credentialDir = options.credentialDir ?? statePath('worker-credentials');
+      const credential = WorkerCredential.loadOrCreate(workerId, credentialDir);
+      const daemon = new WorkerDaemon({
+        workerId,
+        ...(host === undefined || host.length === 0 ? {} : { host }),
+        port,
+        credential,
+        harnesses,
+        workspaceRoot: options.workspaceRoot ?? statePath(join('worker-workspaces', workerId)),
+        stateDir: options.stateDir ?? statePath(join('worker-daemon', workerId)),
+        log: (line) => {
+          if (options.json !== true) console.log(line);
+        },
+      });
+
+      const started = await daemon.start();
+      const identity = { workerId, incarnation: daemon.incarnation, pid: process.pid, harnesses: harnesses.map((h) => h.harnessId) };
+      if (options.json) {
+        console.log(JSON.stringify({ authenticated: started.authenticated, detail: started.detail, ...identity }));
+      } else if (!started.authenticated) {
+        console.error(`Worker could not authenticate: ${started.detail}`);
+      } else {
+        console.log(`Worker ${workerId} authenticated (incarnation ${daemon.incarnation}, pid ${process.pid})`);
+        console.log(`  harnesses: ${identity.harnesses.join(', ')}`);
+        console.log('  serving until interrupted');
+      }
+      if (!started.authenticated) {
+        process.exitCode = 1;
+        return;
+      }
+
+      const shutdown = async () => {
+        await daemon.stop();
+        process.exit(0);
+      };
+      process.once('SIGINT', () => { void shutdown(); });
+      process.once('SIGTERM', () => { void shutdown(); });
     });
 
   workers
