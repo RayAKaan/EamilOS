@@ -255,14 +255,29 @@ for Phase 07 completion and producing 360 invented requirements unasked would be
 | P07-D-33 | **BLOCKED_ENVIRONMENT, OPEN** — herdr 0.1.23 PTY interrupt |
 | win32 shell detector | written and tested, **not applied** at `TerminalSessionManager` |
 | Worker registry | consulted for placement→lease, **not** by `MissionTaskDispatcher` |
-| Multi-node transport / peer auth | **NOT IMPLEMENTED** — `authenticated` is self-asserted on one host |
+| Multi-node transport / peer auth | **MD-013 §§6-7: loopback authenticated transport IMPLEMENTED** — real Ed25519 handshake over real sockets, 17/17 refusal-code tests, and 4 tasks executed by 2 separate worker processes at peak 4 concurrent harnesses. **Multi-MACHINE still not verified**; transport binds loopback and there is no remote-shell path. |
 | `NativeSessionContinuation` | decision-only; continuation across a process restart not exercised |
 | herdr socket auth | **unproven** |
 | Redaction | secret context excluded; raw harness output not scrubbed |
 | Archives | same-host only; external retrievability **NOT ESTABLISHED** |
-| CP-11 engineering memory | does not reuse prior engineering memory (P07-AC-160) |
+| CP-11 engineering memory | **CLOSED by MD-013 §12** — reuse implemented and demonstrated in separate processes. No write-back and no role-to-role loop; see P07-AC-160 row. |
 | Memory measurement | heap deltas unobservable inside the vitest runner (no `--expose-gc`) |
 | Phase 02–06 regressions | covered by one run, not separately identified per phase |
+
+### 29a. MD-013 increment — what changed after MD-012
+| MD-013 stage | Requirement | State |
+|---|---|---|
+| §4 | candidate preservation | Tag `md013-baseline` = `552db44`; 28 recovery bundles; all counterfactuals run in disposable worktrees cut from the baseline and removed afterwards, with candidate identity re-verified after each |
+| §5 | worker authentication | **IMPLEMENTED** (`435ff9f`, `39bfa8c`) — Ed25519 challenge-response, real refusals, 15 tests, CF 14/15 fail on a rubber-stamp auth |
+| §6 | distributed transport | **IMPLEMENTED** (`097eb48`) — real sockets, 17 tests covering oversize, sequence gap, stale generation/incarnation, pre-auth refusal; **loopback only, no multi-machine claim** |
+| §7 | separate-worker execution | **IMPLEMENTED** (`5a689d6`, `1676718`) — 4 tasks across 2 separate OS processes, 4 distinct harness PIDs, peak 4 concurrent, per-worker workspace roots. **Same-host.** |
+| §8 | durable replication | **IMPLEMENTED** (`5b8b477`) — per-attempt atomic records with sha256 digests in each worker's own state dir; redelivery returns the original, not a recomputation; tampered records refused. **Same-host durability.** |
+| §9 | ownership / liveness safety | **IMPLEMENTED** (`fe3ca79`) — replacement requires positive recorded evidence of an OS exit; disconnect, missed heartbeat, missing terminal, cancellation request, lease expiry and superseded incarnation all refuse; CF 11/14 fail on a permissive gate |
+| §10 | shared-pool + Free Only | **IMPLEMENTED** (`ddf8d77`) — the existing policy now governs a distributed dispatch; metered/unknown/subscription-included/declared-only claims refused; **no rule relaxed**, no fixture recorded as a provider observation. **Same-host; no provider credentials (F-02)** |
+| §12 | P07-AC-160 collaborative memory | **IMPLEMENTED** (`6b6acf3`) — see the P07-AC-160 row. No write-back, no handoff loop |
+| §11, §13-§15 | cross-worker/harness continuation, integration approval, installed product, Windows | **NOT DONE** — named as remaining, not claimed |
+
+Suite at this point: **227 files / 1860 tests.**
 
 ### 30. Founder acceptance — NOT GRANTED, AND NOT GRANTABLE BY ME
 Phase 07 is submitted with **335 PASS / 24 PARTIAL / 1 BLOCKED**. The 25 non-PASS items are named
@@ -472,7 +487,7 @@ External verification: not performed. Independent validation: none. Founder acce
 | P07-AC-157 | CP-11 | PASS | test | 157: a timeout is not a termination — the handoff is refused and the refusal says what would establish it |
 | P07-AC-158 | CP-11 | PASS | test | 158/159: an observational checkpoint, a failed checkpoint, or an unreconciled workspace each refuse the handof |
 | P07-AC-159 | CP-11 | PASS | test | 158/159: an observational checkpoint, a failed checkpoint, or an unreconciled workspace each refuse the handof |
-| P07-AC-160 | CP-11 | **PARTIAL** | test | the earlier PASS contradicted the prose gap and was wrong. The cited evidence covers replacement eligibility, rechecked policy and existing reservations - those are P07-AC-161/162. **No test demonstrates reuse of prior engineering memory.** Missing IMPLEMENTATION, not a verification gap. |
+| P07-AC-160 | CP-11 | PASS | test + live | **MD-013 §12.** Previously PARTIAL because the missing piece was IMPLEMENTATION and not verification; that finding held. Now implemented: `selectCollaborativeMemory()` retrieves from the Phase 05 SQLite authority scoped by mission AND workspace (both required by `query()`, so another mission's memory is unreachable rather than filtered), excluding superseded records, carrying provenance and revision on every line, with a budget that REPORTS what it dropped. `buildCollaborativePrompt()` places mission, memory, then task. Wired into `mission workers coordinate --memory-dir`. **Demonstrated in separate OS processes:** `task-2 -> worker-A promptChars=536 memoryChars=481`, and the harness process wrote the prompt it received to disk — 3 prior records including `[verified_work] 4 tasks completed across 2 workers (observed_execution)`. Limits not claimed: no write-back from a worker's terminal state into the store (reuse is of memory that exists, not a closed loop) and no role-to-role handoff loop. |
 | P07-AC-161 | CP-11 | PASS | test | 160/161/162: replacement eligibility, rechecked policy, and an existing reservation are all required, bounds t |
 | P07-AC-162 | CP-11 | PASS | test | 160/161/162: replacement eligibility, rechecked policy, and an existing reservation are all required, represen |
 | P07-AC-163 | CP-11 | PASS | test | 163: the replacement attempt identity must be distinct from the source, keeps artifacts from roles that succee |
@@ -480,7 +495,7 @@ External verification: not performed. Independent validation: none. Founder acce
 | P07-AC-165 | CP-11 | PASS | test | 164/165: an attempt without the current lease has no authority |
 | P07-AC-166 | CP-12 | PASS | test | 166/167: a late result stays with the attempt that produced it, and does not become the new attempt’s work, gi |
 | P07-AC-167 | CP-12 | PASS | test | 166/167: a late result stays with the attempt that produced it, and does not become the new attempt’s work |
-| P07-AC-168 | CP-12 | PASS | test | 168: a partially completed handoff is recoverable, and the recovery action depends on where it stopped, 179/16 |
+| P07-AC-168 | CP-12 | PASS | test + live | **MD-013 §5.** Real Ed25519 challenge-response; `register()` refuses with `{ok:false, refusal}` for `unknown_worker` / `credential_expired` / `credential_revoked` / `challenge_replayed` / `challenge_identity_mismatch` / `signature_invalid`; worker metadata cannot set its own authenticated status; key file 0600, coordinator holds public key and key id only. Previously self-asserted. **Live:** two separate daemon PIDs each `{"authenticated":true}` after a real handshake. | 168: a partially completed handoff is recoverable, and the recovery action depends on where it stopped, 179/16 |
 | P07-AC-169 | CP-12 | PASS | test | 169/170: a manual switch and a same-harness replacement both follow the same safety requirements, scopes autho |
 | P07-AC-170 | CP-12 | PASS | test | 169/170: a manual switch and a same-harness replacement both follow the same safety requirements, refuses an i |
 | P07-AC-171 | CP-12 | PASS | test | 171/172: interruption categories and recovery classifications are represented as closed sets, records runtime, |
