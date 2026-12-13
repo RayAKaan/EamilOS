@@ -691,6 +691,11 @@ export class WorkerClient {
   get authenticated(): boolean {
     return this.authenticatedFlag;
   }
+
+  /** This client's incarnation, so a caller can name it in an offer without duplicating the value. */
+  get incarnation(): string {
+    return this.options.incarnationId;
+  }
   private authenticatedFlag = false;
 
   async connect(): Promise<{ authenticated: boolean; detail: string }> {
@@ -758,7 +763,24 @@ export class WorkerClient {
         const period = this.options.heartbeatMs ?? 5_000;
         this.heartbeat = setInterval(() => this.send('worker:heartbeat', { at: this.now() }), period);
         this.heartbeat.unref?.();
-        settle({ authenticated: true, detail: `authenticated as ${payload.workerId ?? this.options.workerId}` });
+        /**
+         * MD-014 WP-05 — replay after reconnection.
+         *
+         * `replayUnacknowledged()` existed and nothing called it, so every message still in flight when a
+         * connection dropped was retained in memory and never re-sent. The coordinator had already received
+         * nothing, the worker had already forgotten to retry, and the attempt's terminal state was simply
+         * lost — the failure mode durable replication exists to prevent.
+         *
+         * Acknowledged messages are not in `pending`, so replay resends exactly the unacknowledged set: no
+         * duplicate terminal, no silently dropped one.
+         */
+        const replayed = this.replayUnacknowledged();
+        settle({
+          authenticated: true,
+          detail:
+            `authenticated as ${payload.workerId ?? this.options.workerId}` +
+            (replayed === 0 ? '' : `; replayed ${replayed} unacknowledged message(s)`),
+        });
       } else {
         this.authenticatedFlag = false;
         settle({ authenticated: false, detail: `${payload.code ?? 'refused'}: ${payload.detail ?? 'authentication refused'}` });
@@ -780,10 +802,20 @@ export class WorkerClient {
   }
 
   send(type: MessageType, payload?: unknown, extra: Partial<Envelope> = {}): void {
+    /**
+     * MD-014 WP-05 — the handshake must not consume application sequence numbers.
+     *
+     * A reconnection re-sends `auth:hello` and `auth:response`. When those drew from the same counter as
+     * application messages, the replayed message carried a sequence number BELOW the handshake's, and the
+     * coordinator correctly refused it as a `sequence_gap`. The sequence orders application messages; the
+     * handshake is a separate exchange, so it carries sequence 0 and leaves the counter alone. Without this,
+     * replay is structurally impossible: every reconnect would push the pending set out of order.
+     */
+    const handshake = type === 'auth:hello' || type === 'auth:response';
     const envelope: Envelope = {
       v: WORKER_PROTOCOL_VERSION,
       id: `wmsg-${randomBytes(9).toString('hex')}`,
-      seq: this.seq,
+      seq: handshake ? 0 : this.seq,
       type,
       at: this.now(),
       workerId: this.options.workerId,
@@ -791,8 +823,18 @@ export class WorkerClient {
       ...(payload === undefined ? {} : { payload }),
       ...extra,
     };
-    this.seq += 1;
-    this.pending.set(envelope.seq, envelope);
+    if (!handshake) this.seq += 1;
+    /**
+     * Handshake frames are NOT tracked for replay.
+     *
+     * `auth:hello` and `auth:response` belong to establishing a connection; re-sending them after
+     * authentication completed makes the coordinator see a duplicate handshake from an already-authenticated
+     * peer, which it correctly refuses. They are therefore sent and forgotten — their delivery is proven by
+     * the `auth:result` that follows, not by an acknowledgement.
+     */
+    if (!handshake) {
+      this.pending.set(envelope.seq, envelope);
+    }
     this.writeLine(lineOf(envelope));
   }
 
@@ -802,6 +844,33 @@ export class WorkerClient {
       return;
     }
     this.socket.write(line);
+  }
+
+  /**
+   * How many messages are awaiting acknowledgement.
+   *
+   * Exposed because "did the replay have anything to send" is otherwise unobservable from outside the
+   * client, and an operator diagnosing a lost terminal needs to distinguish "nothing pending" from
+   * "pending and never resent".
+   */
+  unacknowledged(): number {
+    return this.pending.size;
+  }
+
+  /**
+   * Drop the current socket without marking the client closed, so `connect()` starts a fresh connection.
+   *
+   * Used by the daemon's reconnect path and by tests that must exercise a genuine mid-flight disconnection
+   * rather than a shutdown.
+   */
+  destroySocket(): void {
+    this.socket?.destroy();
+    this.socket = undefined;
+  }
+
+  /** Send a raw envelope, for protocol-level checks that the typed `send` cannot express. */
+  sendEnvelopeForTest(envelope: Envelope): void {
+    this.writeLine(lineOf(envelope));
   }
 
   /** Re-send everything still unacknowledged. Used after a reconnect. */
