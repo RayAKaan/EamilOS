@@ -7,7 +7,7 @@
 
 ## 1. Final commit
 
-`99326e1` on `engineering/phase-07-parallel-distributed-execution`, working tree clean.
+`18dada6` on `engineering/phase-07-parallel-distributed-execution`, working tree clean.
 Ancestry verified against baseline `6065783` (`md013-final-candidate`). No commit was amended, rewritten or
 fabricated across MD-014 and MD-015.
 
@@ -187,9 +187,9 @@ and the 212 originally-reported PASS rows were never treated as automatic.
 | Field | Value |
 |---|---|
 | Location | `/home/user/eamilos-archive/eamilos-md015-final-20261213-1926.bundle` |
-| Size | 4 118 106 bytes |
-| SHA-256 | `43faca3b1cd1c507b436ac061ee852fbc4033cd0c8a0baa27f639a33caa742e9` |
-| Contents | `--all` (all branches, tags, HEAD `99326e1`) |
+| Size | 4 124 587 bytes |
+| SHA-256 | `7d19ff60e029feb3841cd00a255d76c72eb9d7ff5fc3b78c30b12e330dd91919` |
+| Contents | `--all` (all branches, tags, HEAD `18dada6`) |
 | Restoration | cloned into `/home/user/.md015/restore`; **HEAD verified identical** to source |
 | Retrievability | **local only** — no external upload was authorised or performed |
 
