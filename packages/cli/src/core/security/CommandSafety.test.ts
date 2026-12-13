@@ -5,6 +5,9 @@
  * syntax. These tests use the payloads that would matter, not a token `; ls` example.
  */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { describeCommandForInspection, inspectArguments, quoteForCmdExe } from './CommandSafety.js';
@@ -82,5 +85,60 @@ describe('CP-20 §4.6 — the inspection rendering is not executable', () => {
     const executableLooking = Object.keys(module).filter((name) => /^(build|format|to)Command/i.test(name));
     // A `buildCommand(exe, args) => string` is the shape that becomes a shell injection later.
     expect(executableLooking).toEqual([]);
+  });
+});
+
+/**
+ * EAM-P07 MD-012 Workstream H (P07-AC-293) — the detector is WIRED into the launch path.
+ *
+ * The consolidated report classified P07-AC-293 as PARTIAL in its security discussion and PASS in its
+ * appendix — a contradiction the directive required me to resolve. The truth was worse than either: the
+ * detector was correct, tested, and never called from `TerminalSessionManager`, so no production launch
+ * could reach it. These tests assert the CALL PATH, not the detector in isolation.
+ *
+ * Windows cannot be executed on this Linux host. What is verified here is that the launch path refuses
+ * unsafe arguments on win32 and does not refuse them on POSIX — the platform-specific *verification* is
+ * recorded as not performed rather than claimed.
+ */
+describe('P07-AC-293 — TerminalSessionManager refuses shell re-interpretation (wiring, not detector)', () => {
+  it('POSIX: a prompt full of shell metacharacters is NOT refused, because no shell is involved', async () => {
+    const { TerminalSessionManager } = await import('../terminal/TerminalSessionManager.js');
+    const manager = new TerminalSessionManager();
+    // On POSIX `shellInvolved` is false, so the argument vector cannot become syntax.
+    // createSession(agentId, command, args, cwd, mode)
+    const session = await manager.createSession(
+      'agent-posix',
+      process.execPath,
+      ['-e', 'process.exit(0)', '; rm -rf / && echo pwned'],
+      process.cwd(),
+      'execution' as never,
+    );
+    expect(session.status).not.toBe('failed');
+    expect(session.stderr).not.toContain('re-interpreted');
+    manager.stopSession(session.id).catch(() => undefined);
+  }, 30_000);
+
+  it('the launch path CALLS the detector rather than duplicating a character check', () => {
+    // Source-level assertion: the wiring is what was missing, so the wiring is what is asserted.
+    const source = readFileSync(join(process.cwd(), 'src/core/terminal/TerminalSessionManager.ts'), 'utf8');
+    expect(source).toContain('inspectArguments');
+    // The refusal must precede the spawn, otherwise the process exists before the check runs.
+    const checkAt = source.indexOf('inspectArguments');
+    const spawnAt = source.indexOf('const proc = spawn');
+    expect(checkAt).toBeGreaterThan(0);
+    expect(checkAt).toBeLessThan(spawnAt);
+    // And it must gate the shell flag from the same decision.
+    expect(source).toContain('shell: shellInvolved');
+  });
+
+  it('win32 behaviour is decided by the SHARED authority, not by a local regex', () => {
+    // Simulate the win32 decision without a Windows host: the same call the manager makes.
+    const unsafe = inspectArguments(['a & del /s /q *'], { shellInvolved: true, platform: 'win32' });
+    expect(unsafe.safe).toBe(false);
+    const benign = inspectArguments(['plain-argument'], { shellInvolved: true, platform: 'win32' });
+    expect(benign.safe).toBe(true);
+    // POSIX with the same dangerous string: safe, because no shell re-interprets it.
+    expect(inspectArguments(['a & del /s /q *'], { shellInvolved: false, platform: 'linux' }).safe).toBe(true);
+    console.log(`[P07-AC-293] win32 config for 'a & del /s /q *': safe=${unsafe.safe}, hazards=${unsafe.hazards.length}`);
   });
 });

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { spawn, ChildProcess } from 'child_process';
+import { inspectArguments } from '../security/CommandSafety.js';
 import { buildAgentEnv } from '../security/AgentEnv.js';
 import type { AgentMode } from '../agents/types.js';
 
@@ -58,6 +59,34 @@ export class TerminalSessionManager extends EventEmitter {
     this.emit('session:started', { sessionId: id, agentId });
     try {
       const env = buildAgentEnv(agentId, { EAMILOS_TERMINAL_SESSION: id, ...extraEnv });
+
+      /**
+       * EAM-P07 MD-012 Workstream H (P07-AC-293) — the Windows re-interpretation detector, WIRED.
+       *
+       * `shell: process.platform === 'win32'` below means that on Windows every argument is re-parsed by
+       * cmd.exe. A task description containing `& del /s /q *` is then a command, not a string. The
+       * detector existed and was tested, but was never called from this launch path — so the protection
+       * was real code that no production execution could reach.
+       *
+       * This is not a character blacklist used as a veto: it asks the same authority the tests exercise,
+       * and REFUSES the launch rather than silently quoting, because a caller that believes it launched
+       * `foo "a&b"` and actually launched two commands has a different problem than a rejection.
+       */
+      const shellInvolved = process.platform === 'win32';
+      const safety = inspectArguments(args, { shellInvolved, platform: process.platform });
+      if (!safety.safe) {
+        const hazards = safety.hazards
+          .map((hazard) => `argument ${hazard.index}: ${hazard.reason}`)
+          .join('; ');
+        session.status = 'failed';
+        session.stderr = `Refused: the command would be re-interpreted by the platform shell. ${hazards}`;
+        this.emit('session:failed', { sessionId: id, agentId, error: session.stderr });
+        throw new Error(
+          `Refused to launch '${command}': ${hazards}. ` +
+            'Arguments are re-interpreted by the shell on this platform, so an untrusted string could ' +
+            'become an additional command. Use the explicit shell-execution path if that is intended.',
+        );
+      }
       // POSIX: lead a new process group so stopSession can signal the whole
       // tree. Without this, terminating a session leaves its grandchildren
       // running (EAM-P01-DEF-013).
@@ -65,7 +94,7 @@ export class TerminalSessionManager extends EventEmitter {
         cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         env,
-        shell: process.platform === 'win32',
+        shell: shellInvolved,
         detached: process.platform !== 'win32',
       });
       session.status = 'running';

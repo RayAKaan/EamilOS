@@ -226,7 +226,6 @@ describe('MD-012 C — the check is reachable from PRODUCTION, not only from tes
 
     const driver = MissionRuntimeDriver.create(engine, harnesses, {
       workerRegistry: workers,
-      workspaceRoot: root,
     });
     // The property is what `drive()` passes at its dispatch call site; asserting it here proves the
     // production factory wires the authority rather than only the test constructing a dispatcher.
