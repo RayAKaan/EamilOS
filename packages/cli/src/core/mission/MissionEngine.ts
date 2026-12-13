@@ -117,6 +117,35 @@ export class MissionEngine {
     return snapshot.mission;
   }
 
+
+  /**
+   * MD-014 WP-07 — idempotent task creation that does not silently lose work.
+   *
+   * `addTask` returned any task bearing the same `idempotencyKey` and discarded the caller's input, so a
+   * planner that re-entered a mission with the same key was told its task existed while its new title and
+   * description were thrown away — the returned object was the OLD task. `addTasks` did the opposite and did
+   * not dedupe within the batch at all, so the same key meant two different things on two paths.
+   *
+   * The rule is now one rule: a repeated key returns the existing task, and a repeated key whose request
+   * DIFFERS is reported rather than quietly resolved. A repeated key with identical content is a genuine
+   * retry and stays silent, because that is what idempotency is for.
+   */
+  /** A stand-in carrying the requested values, so divergence can be computed before the task exists. */
+  private static placeholderFor(key: string, input: { title?: string; description?: string }): TaskNode {
+    return { id: `pending:${key}`, title: input.title, description: input.description } as TaskNode;
+  }
+
+  private static describeDivergence(existing: TaskNode, input: { title?: string; description?: string }): string | undefined {
+    const changed: string[] = [];
+    if (input.title !== undefined && existing.title !== input.title) {
+      changed.push(`title '${existing.title}' -> '${input.title}'`);
+    }
+    if (input.description !== undefined && existing.description !== input.description) {
+      changed.push('description');
+    }
+    return changed.length === 0 ? undefined : changed.join(', ');
+  }
+
   addTask(missionId: string, input: {
     title: string;
     description: string;
@@ -136,7 +165,17 @@ export class MissionEngine {
       : input.id
         ? snapshot.tasks.find((candidate) => candidate.id === input.id)
         : undefined;
-    if (existing) return existing;
+    if (existing) {
+      /**
+       * The existing task is returned — the caller's work is NOT re-created, because a repeated key is by
+       * definition the same unit of work. But when the request differs, that difference is reported on the
+       * returned value instead of being lost, so a planner cannot believe it added something it did not.
+       */
+      const divergence = MissionEngine.describeDivergence(existing, input);
+      return divergence === undefined
+        ? existing
+        : Object.assign(existing, { idempotencyDivergence: divergence });
+    }
 
     const graph = new TaskGraph(snapshot.tasks);
     const task = graph.add({ missionId, ...input });
@@ -180,6 +219,20 @@ export class MissionEngine {
     const graph = new TaskGraph(snapshot.tasks);
     const created: TaskNode[] = [];
     const pending: Parameters<TaskGraph['add']>[0][] = [];
+    /**
+     * Dedupe within the batch as well as against persisted tasks. Without the in-batch pass, two inputs
+     * carrying one key in a single call created two tasks, so the batch path and the single path disagreed
+     * about what a key means.
+     */
+    /**
+     * Entries are resolved AFTER the graph accepts the batch, so a duplicate key inside one call returns the
+     * real created task — not a placeholder the caller cannot act on.
+     */
+    const firstIndexOfKey = new Map<string, number>();
+    // The FIRST input for each key, so a duplicate is compared against what was actually requested first.
+    const firstInputOfKey = new Map<string, { title?: string; description?: string }>();
+    const duplicatesOfIndex = new Map<number, Array<{ index: number; divergence?: string }>>();
+
     for (const input of inputs) {
       const existing = input.idempotencyKey
         ? snapshot.tasks.find((candidate) => candidate.idempotencyKey === input.idempotencyKey)
@@ -190,14 +243,50 @@ export class MissionEngine {
         created.push(existing);
         continue;
       }
+      const key = input.idempotencyKey ?? (input.id === undefined ? undefined : `id:${input.id}`);
+      if (key !== undefined) {
+        const already = firstIndexOfKey.get(key);
+        if (already !== undefined) {
+          const list = duplicatesOfIndex.get(already) ?? [];
+          const firstInput = firstInputOfKey.get(key) ?? {};
+          list.push({
+            index: created.length,
+            divergence: MissionEngine.describeDivergence(MissionEngine.placeholderFor(key, firstInput), input),
+          });
+          duplicatesOfIndex.set(already, list);
+          // Reserve the slot now; it is filled with the real task after the graph runs.
+          created.push(undefined as unknown as TaskNode);
+            continue;
+        }
+        firstIndexOfKey.set(key, created.length);
+        firstInputOfKey.set(key, { title: input.title, description: input.description });
+      }
+      created.push(undefined as unknown as TaskNode);
       pending.push({ missionId, ...input });
     }
 
     // ONE whole-graph validation for the whole batch instead of one per task.
     const added = graph.addMany(pending);
-    for (const task of added) {
+    // `pending` order is the order of the slots that are still empty in `created`.
+    const emptySlots: number[] = [];
+    for (let index = 0; index < created.length; index += 1) {
+      if (created[index] === undefined) emptySlots.push(index);
+    }
+    for (let index = 0; index < added.length; index += 1) {
+      const task = added[index] as TaskNode;
       snapshot.mission.taskIds.push(task.id);
-      created.push(task);
+      const slot = emptySlots[index];
+      if (slot !== undefined) created[slot] = task;
+    }
+    // Now the duplicates can point at the real task, with the divergence that was computed earlier.
+    for (const [firstIndex, duplicates] of duplicatesOfIndex) {
+      const real = created[firstIndex];
+      if (real === undefined) continue;
+      for (const duplicate of duplicates) {
+        created[duplicate.index] = duplicate.divergence === undefined
+          ? real
+          : ({ ...real, idempotencyDivergence: duplicate.divergence } as TaskNode);
+      }
     }
     snapshot.tasks = graph.all();
     this.touch(snapshot);

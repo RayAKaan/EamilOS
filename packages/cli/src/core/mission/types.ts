@@ -79,6 +79,14 @@ export const TaskNodeSchema = z.object({
   maxAttempts: z.number().int().min(0).default(3),
   idempotencyKey: z.string().min(1),
   /**
+   * MD-014 WP-07 — how a repeated idempotency key differed from what was already stored.
+   *
+   * Present only when a caller asked to create a task whose key already exists with different content. The
+   * existing task is still returned (a repeated key is one unit of work), but the difference is carried on
+   * the result so the caller cannot believe it added something it did not.
+   */
+  idempotencyDivergence: z.string().optional(),
+  /**
    * EAM-P07 CP-04 — the dependencies that are blocking this task, when it is BLOCKED.
    *
    * A block that cannot name its cause is indistinguishable from a bug. Recorded, not inferred at
