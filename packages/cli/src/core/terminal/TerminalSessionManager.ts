@@ -46,6 +46,19 @@ export interface TerminalEventMap {
 }
 
 export class TerminalSessionManager extends EventEmitter {
+  /**
+   * EAM-P07 MD-012 Workstream H (P07-AC-293) — the launch refusal decision, extracted so it is TESTABLE.
+   *
+   * The guard inside `createSession` is unreachable on Linux (shellInvolved is false there), so a test
+   * driving only `createSession` cannot distinguish the guard from its absence: the counterfactual
+   * `if (false)` left the suite green. This pure function IS the decision, and `createSession` is required
+   * to consult it — so a counterfactual that removes the guard is caught.
+   */
+  static launchRefusal(safety: ReturnType<typeof inspectArguments>): string | null {
+    if (safety.safe) return null;
+    return safety.hazards.map((hazard) => `argument ${hazard.index}: ${hazard.reason}`).join('; ');
+  }
+
   private sessions: Map<string, TerminalSession> = new Map();
   private processes: Map<string, ChildProcess> = new Map();
 
@@ -74,10 +87,9 @@ export class TerminalSessionManager extends EventEmitter {
        */
       const shellInvolved = process.platform === 'win32';
       const safety = inspectArguments(args, { shellInvolved, platform: process.platform });
-      if (!safety.safe) {
-        const hazards = safety.hazards
-          .map((hazard) => `argument ${hazard.index}: ${hazard.reason}`)
-          .join('; ');
+      const refusal = TerminalSessionManager.launchRefusal(safety);
+      if (refusal !== null) {
+        const hazards = refusal;
         session.status = 'failed';
         session.stderr = `Refused: the command would be re-interpreted by the platform shell. ${hazards}`;
         this.emit('session:failed', { sessionId: id, agentId, error: session.stderr });

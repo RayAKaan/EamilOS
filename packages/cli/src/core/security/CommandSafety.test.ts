@@ -118,6 +118,33 @@ describe('P07-AC-293 — TerminalSessionManager refuses shell re-interpretation 
     manager.stopSession(session.id).catch(() => undefined);
   }, 30_000);
 
+  it('the launch refusal is a real decision, and the launch path is REQUIRED to consult it', async () => {
+    /**
+     * The guard inside `createSession` is unreachable on Linux (shellInvolved is false), so a test driving
+     * only createSession could not tell the guard apart from its absence — the counterfactual `if (false)`
+     * left the suite green. The decision is therefore extracted into `launchRefusal()`, which IS reachable,
+     * and the launch path is asserted to call it.
+     */
+    const { TerminalSessionManager } = await import('../terminal/TerminalSessionManager.js');
+
+    // The decision itself, in both directions.
+    const hostile = inspectArguments(['x & del /s /q *'], { shellInvolved: true, platform: 'win32' });
+    const refusal = TerminalSessionManager.launchRefusal(hostile);
+    expect(refusal).not.toBeNull();
+    expect(refusal).toContain('argument 0');
+
+    const benign = inspectArguments(['plain'], { shellInvolved: true, platform: 'win32' });
+    expect(TerminalSessionManager.launchRefusal(benign)).toBeNull();
+
+    const posix = inspectArguments(['x & del /s /q *'], { shellInvolved: false, platform: 'linux' });
+    expect(TerminalSessionManager.launchRefusal(posix)).toBeNull();
+
+    // And the call site must USE it. This assertion is what fails when the guard is disabled.
+    const source = readFileSync(join(process.cwd(), 'src/core/terminal/TerminalSessionManager.ts'), 'utf8');
+    expect(source).toMatch(/const refusal = TerminalSessionManager\.launchRefusal\(safety\);/);
+    expect(source).toMatch(/if \(refusal !== null\) \{/);
+  }, 30_000);
+
   it('the launch path CALLS the detector rather than duplicating a character check', () => {
     // Source-level assertion: the wiring is what was missing, so the wiring is what is asserted.
     const source = readFileSync(join(process.cwd(), 'src/core/terminal/TerminalSessionManager.ts'), 'utf8');
