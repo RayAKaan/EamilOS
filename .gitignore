@@ -76,3 +76,8 @@ install_ollama.ps1
 
 # npm pack output
 *.tgz
+
+# Runtime state written by tests and CLI runs. stateRoot.ts documents why this must never live in the checkout;
+# this entry is the enforcement. Without it a full suite leaves ~2,000 session files in the working tree.
+.eamilos/
+**/.eamilos/
