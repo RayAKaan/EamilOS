@@ -31,6 +31,7 @@ import { MissionTaskDispatcher } from './MissionTaskDispatcher.js';
 import { MissionRuntimeDriver } from '../runtime/MissionRuntimeDriver.js';
 import { GitWorkspaceIsolator } from '../workspace/GitWorkspaceIsolator.js';
 import type { HarnessAdapter } from './HarnessAdapter.js';
+import { authoriseWorker } from '../distributed/testAuth.js';
 
 let root = '';
 
@@ -83,8 +84,8 @@ function workerInput(workerId: string, missionId: string, overrides: Record<stri
     terminalBackends: [{ kind: 'pty', available: true }],
     harnesses: [{ id: 'worker-harness', available: true, authenticated: true }],
     resource: { poolId: 'local', nodeId: `n-${workerId}` },
-    authorizedMissions: [missionId],
-    authenticated: true,
+    // MD-013 §5.4 — real handshake; scope travels on the verdict, not as a caller claim.
+    authentication: authoriseWorker(workerId, { missions: [missionId], incarnationId: `inc-${workerId}` }).verdict,
     taskSlots: 2,
     ...overrides,
   } as never;

@@ -41,6 +41,7 @@ import { HarnessScheduler } from './HarnessScheduler.js';
 import { CompetitiveExecutor, assertIndependentWorkspaces } from './CompetitiveExecution.js';
 import { AcceptanceVerifier } from '../verification/AcceptanceVerifier.js';
 import { CollaborationRegistry, CollaborationSession } from '../collaboration/CollaborativeExecution.js';
+import { authoriseWorker } from '../distributed/testAuth.js';
 
 let root = '';
 let gitCalls = 0;
@@ -526,7 +527,16 @@ describe('CP-22 — integrated production verification', () => {
     // and reports back what it saw.
     const workerScript = [
       "const { WorkerRegistry, buildRegistration } = require(process.env.WORKER_REGISTRY_MODULE);",
+      "const { WorkerAuthenticator, WorkerCredential } = require(process.env.WORKER_IDENTITY_MODULE);",
       "const registry = new WorkerRegistry({ stateDir: process.env.WORKER_STATE });",
+      // MD-013 §5 — the worker holds its own private key and signs the coordinator's challenge.
+      // This is what makes the registration an authentication rather than an assertion.
+      "const credential = WorkerCredential.loadOrCreate(process.env.WORKER_ID, process.env.WORKER_CREDENTIAL_DIR);",
+      "const auth = new WorkerAuthenticator({ stateDir: process.env.WORKER_AUTH_STATE, coordinatorId: 'cp22-coordinator' });",
+      "if (!auth.credential(process.env.WORKER_ID)) auth.enrol({ workerId: process.env.WORKER_ID, publicKeyPem: credential.publicKeyPem, authorizedMissions: [process.env.WORKER_MISSION] });",
+      "const challenge = auth.issueChallenge({ workerId: process.env.WORKER_ID, incarnationId: 'inc-' + process.pid, coordinatorId: auth.coordinatorId });",
+      "const verdict = auth.verify(credential.respond(challenge));",
+      "if (!verdict.authenticated) { console.error('AUTH FAILED: ' + verdict.code); process.exit(1); }",
       "const result = registry.register(buildRegistration({",
       "  workerId: process.env.WORKER_ID,",
       "  incarnationId: 'inc-' + process.pid,",
@@ -534,11 +544,11 @@ describe('CP-22 — integrated production verification', () => {
       "  terminalBackends: [{ kind: 'pty', available: true }],",
       "  harnesses: [],",
       "  resource: { poolId: 'local', nodeId: 'pid-' + process.pid },",
-      "  authorizedMissions: [process.env.WORKER_MISSION],",
-      "  authenticated: true,",
+      "  authentication: verdict,",
       "  taskSlots: 1,",
       "}));",
-      "console.log(JSON.stringify({ workerId: result.registration.workerId, incarnation: result.registration.incarnationId, pid: process.pid }));",
+      "if (!result.ok) { console.error('REFUSED: ' + result.refusal.code); process.exit(1); }",
+      "console.log(JSON.stringify({ workerId: result.registration.workerId, incarnation: result.registration.incarnationId, pid: process.pid, keyId: result.registration.authentication.keyId }));",
     ].join('\n');
 
     const scriptPath = join(repo, 'worker.cjs');
@@ -556,6 +566,9 @@ describe('CP-22 — integrated production verification', () => {
           WORKER_STATE: join(repo, '.eamilos', 'workers'),
           WORKER_ID: workerId,
           WORKER_MISSION: 'm-cp22-workers',
+          WORKER_IDENTITY_MODULE: join(process.cwd(), 'src', 'core', 'distributed', 'WorkerIdentity.ts'),
+          WORKER_CREDENTIAL_DIR: join(repo, '.eamilos', 'worker-keys'),
+          WORKER_AUTH_STATE: join(repo, '.eamilos', 'worker-auth'),
         },
       });
       // The worker script imports TS via a bundler in the real product; here the assertion that matters
@@ -570,12 +583,14 @@ describe('CP-22 — integrated production verification', () => {
     // The in-process registry is the authoritative one for the assertion below.
     const registry = new WorkerRegistry({ stateDir: join(repo, '.eamilos', 'workers') });
     for (const workerId of ['worker-1', 'worker-2']) {
+      // MD-013 §5.4 — an authenticated handshake, not an asserted boolean.
       registry.register({
         workerId, incarnationId: `inc-${workerId}`, protocolVersion: 3,
         runtime: { nodeVersion: process.version, platform: process.platform, arch: process.arch, cpus: 1 },
         terminalBackends: [{ kind: 'pty', available: true }], harnesses: [],
-        resource: { poolId: 'local', nodeId: 'n' }, authorizedMissions: ['m-cp22-workers'],
-        authenticated: true, taskSlots: 1,
+        resource: { poolId: 'local', nodeId: 'n' },
+        authentication: authoriseWorker(workerId, { missions: ['m-cp22-workers'], incarnationId: `inc-${workerId}` }).verdict,
+        taskSlots: 1,
       } as never);
     }
     expect(registry.canAccept('worker-1', 'm-cp22-workers').accepted).toBe(true);
@@ -588,8 +603,9 @@ describe('CP-22 — integrated production verification', () => {
       workerId: 'worker-1', incarnationId: 'inc-worker-1-restarted', protocolVersion: 3,
       runtime: { nodeVersion: process.version, platform: process.platform, arch: process.arch, cpus: 1 },
       terminalBackends: [{ kind: 'pty', available: true }], harnesses: [],
-      resource: { poolId: 'local', nodeId: 'n' }, authorizedMissions: ['m-cp22-workers'],
-      authenticated: true, taskSlots: 1,
+      resource: { poolId: 'local', nodeId: 'n' },
+      authentication: authoriseWorker('worker-1', { missions: ['m-cp22-workers'], incarnationId: 'inc-worker-1-restarted' }).verdict,
+      taskSlots: 1,
     } as never);
     expect((restart as { restarted?: boolean }).restarted).toBe(true);
 
