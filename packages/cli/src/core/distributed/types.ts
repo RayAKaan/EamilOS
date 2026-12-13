@@ -329,6 +329,19 @@ export interface PersistedTask {
   timestamp: number;
   attempts: number;
   result?: RemoteTaskResult;
+  /**
+   * EAM-P07 MD-012 (P07-D-12) — identity of the process holding this record, when one was launched.
+   *
+   * Persisted because the alternative (recording only a pid, or nothing at all) makes liveness
+   * unobservable from a later invocation. `startTime` is the kernel's own start time, so the pair
+   * survives PID reuse; its absence is reported as a weaker identity rather than assumed equivalent.
+   */
+  processIdentity?: {
+    pid: number;
+    startTime?: string;
+    bootId?: string;
+    host?: string;
+  };
 }
 
 export interface TaskStoreConfig {

@@ -230,7 +230,7 @@ afterAll(() => {
 });
 
 describe('CP-22 — integrated production verification', () => {
-  it('316/318/321: a SEQUENTIAL mission runs through the production stack with dependencies enforced', async () => {
+  it('P07-AC-316/P07-AC-318/P07-AC-321: a SEQUENTIAL mission runs through the production stack with dependencies enforced', async () => {
     const repo = freshRepo('seq');
     const engine = buildMission(repo, 'm-cp22-seq', [
       { id: 'prereq', title: 'prerequisite' },
@@ -273,7 +273,7 @@ describe('CP-22 — integrated production verification', () => {
     console.log(`[CP-22] 316: sequential mission completed 2 tasks in 2 waves, ${harness.executions.length} real processes`);
   }, 120_000);
 
-  it('317/320/321: a PARALLEL mission overlaps in isolated worktrees', async () => {
+  it('P07-AC-317/P07-AC-320/P07-AC-321: a PARALLEL mission overlaps in isolated worktrees', async () => {
     const repo = freshRepo('par');
     const engine = buildMission(repo, 'm-cp22-par', [
       { id: 'p1', title: 'parallel 1' },
@@ -316,7 +316,7 @@ describe('CP-22 — integrated production verification', () => {
     console.log(`[CP-22] 317: 3 parallel tasks in ${elapsed} ms, peak overlap ${peak}, ${dirs.size} worktrees`);
   }, 180_000);
 
-  it('319: a failing prerequisite blocks its dependent task during ACTUAL execution', async () => {
+  it('P07-AC-319: a failing prerequisite blocks its dependent task during ACTUAL execution', async () => {
     const repo = freshRepo('block');
     const engine = buildMission(repo, 'm-cp22-block', [
       { id: 'will-fail', title: 'failing prerequisite' },
@@ -339,7 +339,7 @@ describe('CP-22 — integrated production verification', () => {
     console.log(`[CP-22] 319: failing prerequisite left 'blocked' at ${blocked.state}; it never ran`);
   }, 120_000);
 
-  it('323: competitive execution runs candidates in independent workspaces and selects on evidence', async () => {
+  it('P07-AC-323: competitive execution runs candidates in independent workspaces and selects on evidence', async () => {
     const repo = freshRepo('compete');
     const engine = buildMission(repo, 'm-cp22-compete', [{ id: 'race', title: 'race' }]);
 
@@ -419,7 +419,7 @@ describe('CP-22 — integrated production verification', () => {
     );
   }, 180_000);
 
-  it('324/327: produced work survives and is attributable after the attempt ends', async () => {
+  it('P07-AC-324/P07-AC-327: produced work survives and is attributable after the attempt ends', async () => {
     const repo = freshRepo('attrib');
     const engine = buildMission(repo, 'm-cp22-attrib', [{ id: 'produce', title: 'produce' }]);
     const harness = new ControlledProcessHarness({ id: 'attr-harness', delayMs: 100, script: () => 'durable-content' });
@@ -438,7 +438,7 @@ describe('CP-22 — integrated production verification', () => {
     console.log(`[CP-22] 324/327: work preserved in ${workDir.split('/').slice(-2).join('/')}`);
   }, 120_000);
 
-  it('322: EXACT cancellation stops one attempt and the other still completes', async () => {
+  it('P07-AC-322: EXACT cancellation stops one attempt and the other still completes', async () => {
     const repo = freshRepo('cancel');
     const engine = buildMission(repo, 'm-cp22-cancel', [
       { id: 'victim', title: 'victim' },
@@ -518,7 +518,7 @@ describe('CP-22 — integrated production verification', () => {
     );
   }, 180_000);
 
-  it('325/326: separate worker processes take assignments; a dead worker does not corrupt state', async () => {
+  it('P07-AC-325/P07-AC-326: separate worker processes take assignments; a dead worker does not corrupt state', async () => {
     const repo = freshRepo('workers');
     const engine = buildMission(repo, 'm-cp22-workers', [{ id: 'w-task', title: 'worker task' }]);
 
@@ -605,7 +605,7 @@ describe('CP-22 — integrated production verification', () => {
     console.log(`[CP-22] 325/326: 2 worker identities, restart detected, expired lease not restored`);
   }, 180_000);
 
-  it('328/329: real Git integration is verified independently against the integrated content', async () => {
+  it('P07-AC-328/P07-AC-329: real Git integration is verified independently against the integrated content', async () => {
     const repo = freshRepo('integrate');
     const engine = buildMission(repo, 'm-cp22-integrate', [{ id: 'feature', title: 'feature' }]);
     const harness = new ControlledProcessHarness({ id: 'int-harness', delayMs: 80, script: () => 'integrated-content' });
@@ -636,7 +636,7 @@ describe('CP-22 — integrated production verification', () => {
     console.log(`[CP-22] 328/329: integrated ${featureCommit.slice(0, 8)} into main; verified content and ancestry; user work preserved`);
   }, 180_000);
 
-  it('324: collaborative execution produces artifacts that are attributable to a role and execution', () => {
+  it('P07-AC-324: collaborative execution produces artifacts that are attributable to a role and execution', () => {
     const repo = freshRepo('collab');
 
     /**
@@ -701,7 +701,7 @@ describe('CP-22 — integrated production verification', () => {
    * would have reported success anyway if that wiring were absent. A counterfactual that still passes is
    * a broken counterfactual, which is why each one asserts the FAILURE.
    */
-  describe('330: counterfactuals — each removes one production input and must fail', () => {
+  describe('P07-AC-330: counterfactuals — each removes one production input and must fail', () => {
     it('CF-1: with NO harness registered, dispatch attempts nothing and completes nothing', async () => {
       const repo = freshRepo('cf1');
       const engine = buildMission(repo, 'm-cp22-cf1', [{ id: 'cf-task', title: 'cf' }]);

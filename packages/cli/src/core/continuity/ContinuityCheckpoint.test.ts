@@ -37,13 +37,13 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('CP-05 — checkpoints', () => {
-  it('059: checkpoint identity is established and content-derived', () => {
+  it('P05-AC-059: checkpoint identity is established and content-derived', () => {
     const a = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     expect(a.checkpointId).toMatch(/^ckpt-0000-[0-9a-f]{16}$/);
     expect(a.contentHash).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
-  it('060: schema version is recorded and a foreign version is refused', () => {
+  it('P05-AC-060: schema version is recorded and a foreign version is refused', () => {
     const a = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     expect(a.schemaVersion).toBe(CHECKPOINT_SCHEMA_VERSION);
     // A record claiming another version does not parse as a checkpoint.
@@ -53,7 +53,7 @@ describe('CP-05 — checkpoints', () => {
     expect(problems.join(' ')).toMatch(/schema-invalid|literal/i);
   });
 
-  it('061: parent relationships chain, and the initial checkpoint has none', () => {
+  it('P05-AC-061: parent relationships chain, and the initial checkpoint has none', () => {
     const first = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     const second = store.create({ state: state('mission-1', 'second'), kind: 'progress', context: ctx('mission-1', 'advanced'), now: NOW });
 
@@ -74,13 +74,13 @@ describe('CP-05 — checkpoints', () => {
     expect(store.list('mission-1')).toHaveLength(7);
   });
 
-  it('069: lifecycle is represented and a complete checkpoint verifies', () => {
+  it('P05-AC-069: lifecycle is represented and a complete checkpoint verifies', () => {
     const record = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     expect(record.lifecycle).toBe('complete');
     expect(store.verify(record).integrityVerified).toBe(true);
   });
 
-  it('070: a checkpoint with no content hash is represented as incomplete, not as valid', () => {
+  it('P05-AC-070: a checkpoint with no content hash is represented as incomplete, not as valid', () => {
     const record = store.create({ state: state(), kind: 'progress', context: ctx(), now: NOW });
     const withoutHash: CheckpointRecord = { ...record };
     delete (withoutHash as { contentHash?: string }).contentHash;
@@ -89,7 +89,7 @@ describe('CP-05 — checkpoints', () => {
     expect(verification.lifecycle).toBe('writing');
   });
 
-  it('071: stable and observational checkpoints are distinguished, and only stable ones resume', () => {
+  it('P05-AC-071: stable and observational checkpoints are distinguished, and only stable ones resume', () => {
     store.create({ state: state('mission-1', 'a'), kind: 'initial', context: ctx(), now: NOW });
     const observational = store.create({
       state: state('mission-1', 'b'), kind: 'progress', context: ctx('mission-1', 'mid-write'),
@@ -101,14 +101,14 @@ describe('CP-05 — checkpoints', () => {
     expect(skipped[0].reason).toMatch(/observational/);
   });
 
-  it('072: integrity information is recorded on the record itself', () => {
+  it('P05-AC-072: integrity information is recorded on the record itself', () => {
     const record = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     expect(record.contentHash).toBeDefined();
     expect(record.payloadBytes).toBeGreaterThan(0);
     expect(store.recomputeHash(record)).toBe(record.contentHash);
   });
 
-  it('073: a corrupted checkpoint is detected and its lifecycle becomes corrupt', () => {
+  it('P05-AC-073: a corrupted checkpoint is detected and its lifecycle becomes corrupt', () => {
     const record = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     const path = join(dir, 'checkpoints', `${record.checkpointId}.json`);
     const onDisk = JSON.parse(readFileSync(path, 'utf8')) as CheckpointRecord;
@@ -122,7 +122,7 @@ describe('CP-05 — checkpoints', () => {
     expect(checkpoints[0].lifecycle).toBe('corrupt');
   });
 
-  it('073: a corrupt tip does not block recovery from the valid parent', () => {
+  it('P05-AC-073: a corrupt tip does not block recovery from the valid parent', () => {
     const first = store.create({ state: state('mission-1', 'good'), kind: 'initial', context: ctx(), now: NOW });
     const second = store.create({ state: state('mission-1', 'also good'), kind: 'progress', context: ctx(), now: NOW });
 
@@ -136,7 +136,7 @@ describe('CP-05 — checkpoints', () => {
     expect(skipped.some((s) => s.checkpointId === second.checkpointId)).toBe(true);
   });
 
-  it('074: a missing parent is detected as a broken chain', () => {
+  it('P05-AC-074: a missing parent is detected as a broken chain', () => {
     const first = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     store.create({ state: state('mission-1', 'child'), kind: 'progress', context: ctx(), now: NOW });
     // Remove the parent behind the chain's back.
@@ -146,7 +146,7 @@ describe('CP-05 — checkpoints', () => {
     expect(problems.join(' ')).toMatch(/parent .* is missing/);
   });
 
-  it('075: an interrupted capture is reported, and is not usable as a checkpoint', () => {
+  it('P05-AC-075: an interrupted capture is reported, and is not usable as a checkpoint', () => {
     store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     // Simulate a process killed between writing the partial file and renaming it.
     writeFileSync(
@@ -161,7 +161,7 @@ describe('CP-05 — checkpoints', () => {
     expect(store.latestResumable('mission-1').checkpoint?.sequence).toBe(0);
   });
 
-  it('076: checkpoints survive restart — a new store instance reads the same chain', () => {
+  it('P05-AC-076: checkpoints survive restart — a new store instance reads the same chain', () => {
     const first = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     store.create({ state: state('mission-1', 'second'), kind: 'progress', context: ctx('mission-1', 'more'), now: NOW });
 
@@ -172,7 +172,7 @@ describe('CP-05 — checkpoints', () => {
     expect(reopened.latestResumable('mission-1').checkpoint?.sequence).toBe(1);
   });
 
-  it('076: published files are complete JSON, never partial', () => {
+  it('P05-AC-076: published files are complete JSON, never partial', () => {
     const record = store.create({ state: state(), kind: 'initial', context: ctx(), now: NOW });
     const files = readdirSync(join(dir, 'checkpoints'));
     expect(files).toEqual([`${record.checkpointId}.json`]);
@@ -180,7 +180,7 @@ describe('CP-05 — checkpoints', () => {
     expect(existsSync(join(dir, 'checkpoints', `${record.checkpointId}.json.partial`))).toBe(false);
   });
 
-  it('077: storage growth is characterisable per mission and per kind', () => {
+  it('P05-AC-077: storage growth is characterisable per mission and per kind', () => {
     for (let i = 0; i < 5; i += 1) {
       store.create({ state: state('mission-1', `objective ${i}`), kind: i === 0 ? 'initial' : 'progress', context: ctx('mission-1', `r${i}`), now: NOW });
     }

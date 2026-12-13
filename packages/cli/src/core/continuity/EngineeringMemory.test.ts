@@ -37,13 +37,13 @@ afterEach(() => {
 });
 
 describe('CP-04 — durable engineering memory', () => {
-  it('043: mission memory is implemented and mission-scoped', () => {
+  it('P05-AC-043: mission memory is implemented and mission-scoped', () => {
     const outcome = store.ingest({ kind: 'objective', scope, content: 'Establish cross-harness continuity', provenance: user, now: NOW });
     expect(outcome.status).toBe('inserted');
     expect(store.query({ missionId: 'mission-1', workspaceId: '/work/repo' })).toHaveLength(1);
   });
 
-  it('044: task memory is scoped to a task and visible to a task query', () => {
+  it('P05-AC-044: task memory is scoped to a task and visible to a task query', () => {
     store.ingest({ kind: 'task', scope: { ...scope, taskId: 'task-9' }, content: 'route the TUI through the gate', provenance: user, now: NOW });
     store.ingest({ kind: 'objective', scope, content: 'mission-level fact', provenance: user, now: NOW });
     const forTask = store.query({ missionId: 'mission-1', workspaceId: '/work/repo', taskId: 'task-9' });
@@ -51,7 +51,7 @@ describe('CP-04 — durable engineering memory', () => {
     expect(forTask.map((r) => r.content).sort()).toEqual(['mission-level fact', 'route the TUI through the gate']);
   });
 
-  it('045: decision memory records who decided and preserves authority rank', () => {
+  it('P05-AC-045: decision memory records who decided and preserves authority rank', () => {
     store.ingest({ kind: 'decision', scope, content: 'P05-D-01 is an operational gap', provenance: user, now: NOW });
     store.ingest({ kind: 'decision', scope, content: 'the build is probably fine', provenance: claim(), now: NOW });
     const decisions = store.query({ missionId: 'mission-1', workspaceId: '/work/repo', kinds: ['decision'] });
@@ -60,7 +60,7 @@ describe('CP-04 — durable engineering memory', () => {
     expect(decisions[1].provenance.harnessId).toBe('claude-code');
   });
 
-  it('046: evidence memory references evidence rather than embedding it', () => {
+  it('P05-AC-046: evidence memory references evidence rather than embedding it', () => {
     const outcome = store.ingest({
       kind: 'test_result', scope, content: '157 files / 1095 tests passed',
       provenance: observed('npx vitest run'), now: NOW, evidenceRef: 'commit:d09db83',
@@ -69,27 +69,27 @@ describe('CP-04 — durable engineering memory', () => {
     if (outcome.status === 'inserted') expect(outcome.record.evidenceRef).toBe('commit:d09db83');
   });
 
-  it('047: operational memory records failures and recovery actions', () => {
+  it('P05-AC-047: operational memory records failures and recovery actions', () => {
     store.ingest({ kind: 'execution_failure', scope, content: 'harness exited 1: missing credential', provenance: observed('exit code'), now: NOW });
     store.ingest({ kind: 'recovery_action', scope, content: 'released reservation and re-routed to free resource', provenance: observed('recovery log'), now: NOW });
     expect(store.query({ missionId: 'mission-1', workspaceId: '/work/repo', kinds: ['execution_failure', 'recovery_action'] })).toHaveLength(2);
   });
 
-  it('048: provenance is recorded on every row and survives storage', () => {
+  it('P05-AC-048: provenance is recorded on every row and survives storage', () => {
     store.ingest({ kind: 'known_defect', scope, content: 'P04-D-08 carried', provenance: observed('defect register'), now: NOW });
     const [record] = store.query({ missionId: 'mission-1', workspaceId: '/work/repo' });
     expect(record.provenance.authority).toBe('observed_execution');
     expect(record.provenance.basis).toBe('defect register');
   });
 
-  it('049: memory authority is recorded and is the column that orders results', () => {
+  it('P05-AC-049: memory authority is recorded and is the column that orders results', () => {
     store.ingest({ kind: 'known_risk', scope, content: 'low confidence estimate', provenance: claim(), now: NOW });
     store.ingest({ kind: 'known_risk', scope, content: 'confirmed by measurement', provenance: observed('perf harness'), now: NOW });
     const risks = store.query({ missionId: 'mission-1', workspaceId: '/work/repo' });
     expect(risks[0].content).toBe('confirmed by measurement');
   });
 
-  it('050: ingestion is deterministic — the same fact always produces the same id', () => {
+  it('P05-AC-050: ingestion is deterministic — the same fact always produces the same id', () => {
     const a = deterministicMemoryId({ kind: 'constraint', scope, content: 'never incur AI usage charges' });
     const b = deterministicMemoryId({ kind: 'constraint', scope, content: '  never incur   AI usage charges  ' });
     expect(a).toBe(b);
@@ -99,7 +99,7 @@ describe('CP-04 — durable engineering memory', () => {
     expect(deterministicMemoryId({ kind: 'known_risk', scope, content: 'never incur AI usage charges' })).not.toBe(a);
   });
 
-  it('051: duplicate ingestion is prevented, and reports what it matched', () => {
+  it('P05-AC-051: duplicate ingestion is prevented, and reports what it matched', () => {
     const first = store.ingest({ kind: 'constraint', scope, content: 'Free Only never routes to metered', provenance: user, now: NOW });
     const second = store.ingest({ kind: 'constraint', scope, content: 'Free Only never routes to metered', provenance: user, now: '2026-12-10T05:00:00.000Z' });
     expect(first.status).toBe('inserted');
@@ -108,7 +108,7 @@ describe('CP-04 — durable engineering memory', () => {
     expect(store.count('mission-1', '/work/repo')).toBe(1);
   });
 
-  it('052: an inaccurate record can be corrected, and the correction is attributed', () => {
+  it('P05-AC-052: an inaccurate record can be corrected, and the correction is attributed', () => {
     const original = store.ingest({ kind: 'repository_state', scope, content: 'HEAD is d09db83', provenance: observed('git'), now: NOW });
     const id = (original as { record: { id: string } }).record.id;
     const { record, superseded } = store.correct(id, { content: 'HEAD is 76dbacb', provenance: observed('git rev-parse'), now: '2026-12-10T01:00:00.000Z' });
@@ -122,7 +122,7 @@ describe('CP-04 — durable engineering memory', () => {
     expect(current[0].content).toBe('HEAD is 76dbacb');
   });
 
-  it('053: a superseded record remains readable and attributable', () => {
+  it('P05-AC-053: a superseded record remains readable and attributable', () => {
     const original = store.ingest({ kind: 'known_defect', scope, content: 'P05-D-01 open', provenance: user, now: NOW });
     const id = (original as { record: { id: string } }).record.id;
     store.correct(id, { content: 'P05-D-01 closed', provenance: user, now: '2026-12-10T02:00:00.000Z' });
@@ -135,14 +135,14 @@ describe('CP-04 — durable engineering memory', () => {
     expect(store.isCurrent(old.id)).toBe(false);
   });
 
-  it('053: double correction is refused — a lineage cannot fork silently', () => {
+  it('P05-AC-053: double correction is refused — a lineage cannot fork silently', () => {
     const original = store.ingest({ kind: 'known_risk', scope, content: 'v1', provenance: user, now: NOW });
     const id = (original as { record: { id: string } }).record.id;
     store.correct(id, { content: 'v2', provenance: user, now: NOW });
     expect(() => store.correct(id, { content: 'v2-bis', provenance: user, now: NOW })).toThrow(/already superseded/);
   });
 
-  it('054: memory survives a restart — the same file, reopened by a new instance', () => {
+  it('P05-AC-054: memory survives a restart — the same file, reopened by a new instance', () => {
     store.ingest({ kind: 'decision', scope, content: 'memory must outlive the process', provenance: user, now: NOW });
     store.close();
 
@@ -158,33 +158,33 @@ describe('CP-04 — durable engineering memory', () => {
     store = new EngineeringMemoryStore(dbPath);
   });
 
-  it('054: the database file is durable on disk, not merely held in memory', () => {
+  it('P05-AC-054: the database file is durable on disk, not merely held in memory', () => {
     store.ingest({ kind: 'objective', scope, content: 'x', provenance: user, now: NOW });
     expect(existsSync(dbPath)).toBe(true);
     // Real bytes, real SQLite header.
     expect(readFileSync(dbPath).subarray(0, 15).toString()).toBe('SQLite format 3');
   });
 
-  it('055: mission isolation — memory from one mission is invisible to another', () => {
+  it('P05-AC-055: mission isolation — memory from one mission is invisible to another', () => {
     store.ingest({ kind: 'objective', scope: { ...scope, missionId: 'mission-A' }, content: 'A objective', provenance: user, now: NOW });
     store.ingest({ kind: 'objective', scope: { ...scope, missionId: 'mission-B' }, content: 'B objective', provenance: user, now: NOW });
     expect(store.query({ missionId: 'mission-A', workspaceId: '/work/repo' }).map((r) => r.content)).toEqual(['A objective']);
     expect(store.query({ missionId: 'mission-B', workspaceId: '/work/repo' }).map((r) => r.content)).toEqual(['B objective']);
   });
 
-  it('056: workspace isolation — memory from one workspace is invisible to another', () => {
+  it('P05-AC-056: workspace isolation — memory from one workspace is invisible to another', () => {
     store.ingest({ kind: 'repository_state', scope: { missionId: 'm', workspaceId: '/work/one' }, content: 'branch main', provenance: observed('git'), now: NOW });
     store.ingest({ kind: 'repository_state', scope: { missionId: 'm', workspaceId: '/work/two' }, content: 'branch dev', provenance: observed('git'), now: NOW });
     expect(store.query({ missionId: 'm', workspaceId: '/work/one' }).map((r) => r.content)).toEqual(['branch main']);
   });
 
-  it('056: isolation is a required argument, not an optional filter', () => {
+  it('P05-AC-056: isolation is a required argument, not an optional filter', () => {
     // Type-level: `query` cannot be called without both ids. At runtime, omitting them yields nothing
     // rather than everything.
     expect(store.query({ missionId: 'mission-1', workspaceId: '/work/repo' })).toEqual([]);
   });
 
-  it('057: retention behaviour is documented and a newer schema is refused', () => {
+  it('P05-AC-057: retention behaviour is documented and a newer schema is refused', () => {
     store.close();
     // Simulate a store written by a future build.
     const future = new Database(dbPath);
@@ -194,7 +194,7 @@ describe('CP-04 — durable engineering memory', () => {
     store = new EngineeringMemoryStore(join(dir, 'fresh.sqlite'));
   });
 
-  it('058: a harness cannot record verified work on its own authority', () => {
+  it('P05-AC-058: a harness cannot record verified work on its own authority', () => {
     expect(() => assertMemoryAuthorityAllowed('verified_work', 'harness_claim')).toThrow(MemoryAuthorityViolation);
     expect(() => assertMemoryAuthorityAllowed('test_result', 'harness_claim')).toThrow(/requires an authority/);
     // The verification pipeline can.
@@ -203,7 +203,7 @@ describe('CP-04 — durable engineering memory', () => {
     expect(() => assertMemoryAuthorityAllowed('unverified_work', 'harness_claim')).not.toThrow();
   });
 
-  it('058: a harness claim about completion is stored as a claim, and never as a verdict', () => {
+  it('P05-AC-058: a harness claim about completion is stored as a claim, and never as a verdict', () => {
     store.ingest({ kind: 'unverified_work', scope, content: 'harness says the migration is done', provenance: claim(), now: NOW });
     const records = store.query({ missionId: 'mission-1', workspaceId: '/work/repo' });
     expect(records[0].kind).toBe('unverified_work');

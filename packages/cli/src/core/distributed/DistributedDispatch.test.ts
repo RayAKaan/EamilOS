@@ -150,7 +150,7 @@ export async function executeAssignment({ request, pid }) {
 }
 
 describe('CP-15 — the coordinator selects only authorised, eligible workers', () => {
-  it('211: an unauthorised worker is never selected, and the refusal names the reason', () => {
+  it('P07-AC-211: an unauthorised worker is never selected, and the refusal names the reason', () => {
     const registry = new WorkerRegistry({ stateDir });
     // Correct capabilities, correct harness — but not authorised for THIS mission.
     registerWorker(registry, { workerId: 'w-unauth', authorizedMissions: ['some-other-mission'] });
@@ -175,7 +175,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(outcome.refusal.refused[0].refusal.detail).toContain('m-cp15');
   });
 
-  it('211: an unauthenticated worker is refused; a disabled one is refused', () => {
+  it('P07-AC-211: an unauthenticated worker is refused; a disabled one is refused', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-noauth', authenticated: false });
     registerWorker(registry, { workerId: 'w-disabled' });
@@ -198,7 +198,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(codes).toEqual(['not_authenticated', 'worker_disabled']);
   });
 
-  it('212: a capability the worker only DECLARED is not enough to place work', () => {
+  it('P07-AC-212: a capability the worker only DECLARED is not enough to place work', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, {
       workerId: 'w-declared',
@@ -222,7 +222,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(outcome.refusal.missing).toEqual(['gpu.inference']);
   });
 
-  it('213: a worker drawing on a different resource pool is not used', () => {
+  it('P07-AC-213: a worker drawing on a different resource pool is not used', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-remote-pool', resource: { poolId: 'metered-pool' } });
 
@@ -242,7 +242,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(outcome.refusal.code).toBe('resource_policy_violation');
   });
 
-  it('214: work is not placed when the working directory is outside every permitted workspace', () => {
+  it('P07-AC-214: work is not placed when the working directory is outside every permitted workspace', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-ws' });
 
@@ -261,7 +261,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(outcome.refusal.code).toBe('workspace_not_permitted');
   });
 
-  it('217: a required terminal backend that nobody offers blocks placement', () => {
+  it('P07-AC-217: a required terminal backend that nobody offers blocks placement', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-nobackend', terminalBackends: [{ kind: 'herdr', available: false }] });
 
@@ -280,7 +280,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(outcome.refusal.code).toBe('terminal_backend_unavailable');
   });
 
-  it('221: a full worker is not a candidate, and the refusal states the capacity', () => {
+  it('P07-AC-221: a full worker is not a candidate, and the refusal states the capacity', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-full', capacity: { taskSlots: 1, usedSlots: 1 } });
 
@@ -302,7 +302,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(outcome.refusal.taskSlots).toBe(1);
   });
 
-  it('221: among workers with room, the least loaded is chosen, with a deterministic tie-break', () => {
+  it('P07-AC-221: among workers with room, the least loaded is chosen, with a deterministic tie-break', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-busy', capacity: { taskSlots: 4, usedSlots: 2 } });
     registerWorker(registry, { workerId: 'w-idle-b', capacity: { taskSlots: 4, usedSlots: 0 } });
@@ -324,7 +324,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
     expect(outcome.worker.workerId).toBe('w-idle-a');
   });
 
-  it('223: a worker whose harness was never verified is refused rather than trusted', () => {
+  it('P07-AC-223: a worker whose harness was never verified is refused rather than trusted', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, {
       workerId: 'w-unobserved',
@@ -350,7 +350,7 @@ describe('CP-15 — the coordinator selects only authorised, eligible workers', 
 });
 
 describe('CP-15 — the worker rechecks its own admission', () => {
-  it('215: a worker not in the registry refuses, even holding a valid assignment', () => {
+  it('P07-AC-215: a worker not in the registry refuses, even holding a valid assignment', () => {
     const registry = new WorkerRegistry({ stateDir });
     const verdict = recheckAdmission({
       registry,
@@ -367,7 +367,7 @@ describe('CP-15 — the worker rechecks its own admission', () => {
     expect(verdict.refusal.code).toBe('not_registered');
   });
 
-  it('215: a restarted worker does not inherit work assigned to its predecessor incarnation', () => {
+  it('P07-AC-215: a restarted worker does not inherit work assigned to its predecessor incarnation', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-restarted', incarnationId: 'inc-w-restarted-2' });
 
@@ -387,7 +387,7 @@ describe('CP-15 — the worker rechecks its own admission', () => {
     expect(verdict.refusal.code).toBe('incarnation_mismatch');
   });
 
-  it('215: a capability withdrawn after placement is caught by the worker, not by luck', () => {
+  it('P07-AC-215: a capability withdrawn after placement is caught by the worker, not by luck', () => {
     const registry = new WorkerRegistry({ stateDir });
     // Registered with the capability DECLARED only.
     registerWorker(registry, {
@@ -412,7 +412,7 @@ describe('CP-15 — the worker rechecks its own admission', () => {
 });
 
 describe('CP-15 — ownership is fenced and coherent', () => {
-  it('218: the lease names the worker incarnation, and the generation is the fence', () => {
+  it('P07-AC-218: the lease names the worker incarnation, and the generation is the fence', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-fence' });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -451,7 +451,7 @@ describe('CP-15 — ownership is fenced and coherent', () => {
     expect(second.refusal.code).toBe('ownership_not_acquired');
   });
 
-  it('222: capacity is partitioned before placement, so no lease is taken for work that cannot run', () => {
+  it('P07-AC-222: capacity is partitioned before placement, so no lease is taken for work that cannot run', () => {
     const tasks = [makeTask({ id: 'p1' }), makeTask({ id: 'p2' }), makeTask({ id: 'p3' })];
     const { assigned, deferred } = partitionByCapacity({ tasks, availableSlots: 2 });
     expect(assigned.map((task) => task.id)).toEqual(['p1', 'p2']);
@@ -461,7 +461,7 @@ describe('CP-15 — ownership is fenced and coherent', () => {
 
 describe('CP-15 — real worker processes execute coordinated work', () => {
   it(
-    '224: at least two separate worker processes execute coordinated work end to end',
+    'P07-AC-224: at least two separate worker processes execute coordinated work end to end',
     async () => {
       const registry = new WorkerRegistry({ stateDir });
       registerWorker(registry, { workerId: 'w-alpha', capacity: { taskSlots: 1, usedSlots: 0 } });
@@ -531,7 +531,7 @@ describe('CP-15 — real worker processes execute coordinated work', () => {
   );
 
   it(
-    '219/220: an observation is refused by the worker when it will not run the harness, and the coordinator records the refusal rather than a success',
+    'P07-AC-219/P07-AC-220: an observation is refused by the worker when it will not run the harness, and the coordinator records the refusal rather than a success',
     async () => {
       const registry = new WorkerRegistry({ stateDir });
       registerWorker(registry, { workerId: 'w-picky' });
@@ -571,7 +571,7 @@ describe('CP-15 — real worker processes execute coordinated work', () => {
   );
 
   it(
-    '225: the report states same-host, and cannot be read as multi-machine verification',
+    'P07-AC-225: the report states same-host, and cannot be read as multi-machine verification',
     async () => {
       const registry = new WorkerRegistry({ stateDir });
       registerWorker(registry, { workerId: 'w-topology' });
@@ -620,7 +620,7 @@ describe('CP-15 — real worker processes execute coordinated work', () => {
 });
 
 describe('CP-15 — the execution contract is the authoritative one', () => {
-  it('216: the worker executes through the injected contract, and its result is what returns', async () => {
+  it('P07-AC-216: the worker executes through the injected contract, and its result is what returns', async () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-contract' });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -657,7 +657,7 @@ describe('CP-15 — the execution contract is the authoritative one', () => {
     expect(harness.executions).toHaveLength(0);
   }, 60_000);
 
-  it('216: dispatch without an executor is an error, not a silent in-process fallback', async () => {
+  it('P07-AC-216: dispatch without an executor is an error, not a silent in-process fallback', async () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-noexec' });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -674,7 +674,7 @@ describe('CP-15 — the execution contract is the authoritative one', () => {
 });
 
 describe('CP-15 — cancellation targets the authorised attempt', () => {
-  it('220: a cancellation naming a stale generation is refused instead of killing the new attempt', async () => {
+  it('P07-AC-220: a cancellation naming a stale generation is refused instead of killing the new attempt', async () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-cancel' });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -706,7 +706,7 @@ describe('CP-15 — cancellation targets the authorised attempt', () => {
     expect(stale.refusal.code).toBe('fence_rejected');
   });
 
-  it('220: a cancellation for a lease that was never issued is refused by the record', () => {
+  it('P07-AC-220: a cancellation for a lease that was never issued is refused by the record', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-cancel2' });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -729,7 +729,7 @@ describe('CP-15 — cancellation targets the authorised attempt', () => {
     expect(outcome.refusal.fence.code).toBe('no_lease');
   });
 
-  it('220: a valid lease with no process running is not_assigned, distinct from a bad fence', () => {
+  it('P07-AC-220: a valid lease with no process running is not_assigned, distinct from a bad fence', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-cancel4' });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -754,7 +754,7 @@ describe('CP-15 — cancellation targets the authorised attempt', () => {
     expect(outcome.refusal.code).toBe('not_assigned');
   });
 
-  it('220: a live attempt IS cancelled through its own lease, and the fence is verified first', async () => {
+  it('P07-AC-220: a live attempt IS cancelled through its own lease, and the fence is verified first', async () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-cancel3' });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -816,7 +816,7 @@ export async function executeAssignment({ request }) {
 });
 
 describe('CP-15 — capacity is not liveness', () => {
-  it('221: a full worker is reported as capacity, never as stale', async () => {
+  it('P07-AC-221: a full worker is reported as capacity, never as stale', async () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-full2', capacity: { taskSlots: 1, usedSlots: 1 } });
 
@@ -856,7 +856,7 @@ describe('CP-15 — capacity is not liveness', () => {
 
 describe('CP-15 — the end-to-end mission run', () => {
   it(
-    '224: executeMission places, runs and reports across separate processes',
+    'P07-AC-224: executeMission places, runs and reports across separate processes',
     async () => {
       const registry = new WorkerRegistry({ stateDir });
       registerWorker(registry, { workerId: 'w-e2e-a', capacity: { taskSlots: 1, usedSlots: 0 } });
@@ -896,7 +896,7 @@ describe('CP-15 — the end-to-end mission run', () => {
     60_000,
   );
 
-  it('211: executeMission reports a refusal per task rather than failing the whole run', async () => {
+  it('P07-AC-211: executeMission reports a refusal per task rather than failing the whole run', async () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, { workerId: 'w-partial', authorizedMissions: ['m-other'] });
     const ownership = new OwnershipRegistry({ stateDir: join(root, 'ownership') });
@@ -919,7 +919,7 @@ describe('CP-15 — the end-to-end mission run', () => {
 });
 
 describe('CP-15 — the same-host claim is honest about what it does not do', () => {
-  it('225: the module contains no remote transport — a guard, so the boundary is not lost later', () => {
+  it('P07-AC-225: the module contains no remote transport — a guard, so the boundary is not lost later', () => {
     const source = readFileSync(
       join(process.cwd(), 'src', 'core', 'distributed', 'DistributedDispatch.ts'),
       'utf8',

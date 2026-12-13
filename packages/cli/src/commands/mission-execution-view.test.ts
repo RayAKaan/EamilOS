@@ -75,7 +75,7 @@ function gitInit(dir: string): void {
 }
 
 describe('CP-19 — the production CLI exposes execution state', () => {
-  it('273/274/275: status shows per-task readiness and the operator view, not only counts', () => {
+  it('P07-AC-273/P07-AC-274/P07-AC-275: status shows per-task readiness and the operator view, not only counts', () => {
     const project = join(root, 'project');
     gitInit(project);
 
@@ -111,7 +111,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     expect(Array.isArray(parsed.execution.unknowns)).toBe(true);
   }, 120_000);
 
-  it('273: the human-readable status prints an explicit Unknown section rather than silence', () => {
+  it('P07-AC-273: the human-readable status prints an explicit Unknown section rather than silence', () => {
     const project = join(root, 'project2');
     gitInit(project);
     const created = runCli(['mission', 'create', 'human readable view', '--dir', project, '--json']);
@@ -168,7 +168,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     expect(known.stdout).toContain(`local-${hostname()}`);
   }, 120_000);
 
-  it('271/272: run exposes concurrency policy and rejects a nonsensical value honestly', () => {
+  it('P07-AC-271/P07-AC-272: run exposes concurrency policy and rejects a nonsensical value honestly', () => {
     const help = runCli(['mission', 'run', '--help']);
     expect(help.status).toBe(0);
     // The policy options are reachable from the production entry point.
@@ -212,7 +212,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     expect(persisted.constraints?.maxConcurrentTasks).toBe(7);
   }, 120_000);
 
-  it('279/280: recording a terminal association launches nothing and is reported by `terminals`', () => {
+  it('P07-AC-279/P07-AC-280: recording a terminal association launches nothing and is reported by `terminals`', () => {
     const project = join(root, 'project4');
     gitInit(project);
     const created = runCli(['mission', 'create', 'terminal association', '--dir', project, '--json']);
@@ -247,7 +247,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     expect(associations[0]).toMatchObject({ taskId: taskId!, attemptId: 'attempt-1', address: 't7' });
   }, 120_000);
 
-  it('279: an association for a task that is not in the mission is REFUSED', () => {
+  it('P07-AC-279: an association for a task that is not in the mission is REFUSED', () => {
     const project = join(root, 'project4b');
     gitInit(project);
     const created = runCli(['mission', 'create', 'refused association', '--dir', project, '--json']);
@@ -260,7 +260,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     expect(refused.stderr).toContain('Nothing was recorded');
   }, 120_000);
 
-  it('284: headless JSON remains available and parseable for every view', () => {
+  it('P07-AC-284: headless JSON remains available and parseable for every view', () => {
     const project = join(root, 'project5');
     gitInit(project);
     const created = runCli(['mission', 'create', 'headless', '--dir', project, '--json']);
@@ -278,7 +278,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     }
   }, 120_000);
 
-  it('273: an unknown mission id fails rather than printing an empty success', () => {
+  it('P07-AC-273: an unknown mission id fails rather than printing an empty success', () => {
     const result = runCli(['mission', 'status', 'mission-does-not-exist']);
     expect(result.status).not.toBe(0);
   }, 60_000);

@@ -31,7 +31,7 @@ const interruption: ResourceInterruption = {
 };
 
 describe('CP-13 — resource-aware continuity', () => {
-  it('185/186: a resource interruption invokes continuity handling, and ranking respects eligibility over preference', () => {
+  it('P05-AC-185/P05-AC-186: a resource interruption invokes continuity handling, and ranking respects eligibility over preference', () => {
     const decision = decideSwitch({
       interruption,
       candidates: [
@@ -49,7 +49,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(decision.reason).toContain('quota_exhausted');
   });
 
-  it('187: repeated switching is supported — a second switch after a first is allowed within the window', () => {
+  it('P05-AC-187: repeated switching is supported — a second switch after a first is allowed within the window', () => {
     const decision = decideSwitch({
       interruption: { ...interruption, harnessId: 'goose' },
       candidates: [candidate('gemini-cli')],
@@ -60,7 +60,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(decision.switchesInWindow).toBe(1);
   });
 
-  it('194: unnecessary switching is controlled — the window limit refuses thrash rather than rewriting context again', () => {
+  it('P05-AC-194: unnecessary switching is controlled — the window limit refuses thrash rather than rewriting context again', () => {
     const history = Array.from({ length: DEFAULT_SWITCH_POLICY.maxSwitchesPerWindow }, (_, i) => ({
       fromHarnessId: i % 2 === 0 ? 'claude-code' : 'codex-cli',
       toHarnessId: i % 2 === 0 ? 'codex-cli' : 'claude-code',
@@ -75,7 +75,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(decision.reason).toContain('faster than the mission can progress');
   });
 
-  it('194: switching back to a harness we left, without recovery evidence, waits instead of looping', () => {
+  it('P05-AC-194: switching back to a harness we left, without recovery evidence, waits instead of looping', () => {
     const decision = decideSwitch({
       interruption,
       candidates: [candidate('codex-cli', { eligibilityReason: 'listed in the registry' })],
@@ -88,7 +88,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(decision.reason).toContain('has not evidenced recovery');
   });
 
-  it('192: with nothing available, the mission waits with progress preserved rather than failing', () => {
+  it('P05-AC-192: with nothing available, the mission waits with progress preserved rather than failing', () => {
     const decision = decideSwitch({
       interruption,
       candidates: [candidate('codex-cli', { eligible: false, eligibilityReason: 'rate limited until 16:00' })],
@@ -105,7 +105,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(decision.reason).toContain('rate limited until 16:00');
   });
 
-  it('186: an eligible harness that cannot accept a package is selected but flagged, not silently treated as continuation-capable', () => {
+  it('P05-AC-186: an eligible harness that cannot accept a package is selected but flagged, not silently treated as continuation-capable', () => {
     const decision = decideSwitch({
       interruption,
       candidates: [candidate('aider', { acceptsContinuation: false })],
@@ -117,7 +117,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(decision.reason).toContain('reconstructed from authoritative state');
   });
 
-  it('188/189: mission identity and mandatory constraints are verified preserved across a switch', () => {
+  it('P05-AC-188/P05-AC-189: mission identity and mandatory constraints are verified preserved across a switch', () => {
     const before = { missionId: 'mission-13', mandatoryConstraints: ['Never force-push.', 'No paid providers without approval.'] };
 
     const same = checkSwitchContinuity(before, { ...before, mandatoryConstraints: [...before.mandatoryConstraints] });
@@ -138,7 +138,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(missionChanged.violations[0]).toContain('mission identity changed');
   });
 
-  it('189: a constraint added during the switch is surfaced but does not count as a preservation failure', () => {
+  it('P05-AC-189: a constraint added during the switch is surfaced but does not count as a preservation failure', () => {
     const result = checkSwitchContinuity(
       { missionId: 'm', mandatoryConstraints: ['a'] },
       { missionId: 'm', mandatoryConstraints: ['a', 'b'] },
@@ -147,7 +147,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(result.violations.some((v) => v.startsWith('note:'))).toBe(true);
   });
 
-  it('191: a context derived from another context is refused, so summary depth never exceeds one', () => {
+  it('P05-AC-191: a context derived from another context is refused, so summary depth never exceeds one', () => {
     expect(() => assertNoRecursiveSummary({ derivationDepth: 1, derivedFrom: 'authoritative_state' })).not.toThrow();
 
     expect(() => assertNoRecursiveSummary({ derivationDepth: 2, derivedFrom: 'prior_context' }))
@@ -157,7 +157,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(() => assertNoRecursiveSummary({ derivationDepth: 3, derivedFrom: 'authoritative_state' })).toThrow(/exactly 1/);
   });
 
-  it('195: usage measurements keep actual and estimated figures apart, and refuse to compare across bases', () => {
+  it('P05-AC-195: usage measurements keep actual and estimated figures apart, and refuse to compare across bases', () => {
     const actual = measurementOf({ reportedByHarness: { tokens: 1000, costUsd: 0.02 } });
     expect(actual.basis).toBe('actual');
     expect(actual.actual?.tokens).toBe(1000);
@@ -179,7 +179,7 @@ describe('CP-13 — resource-aware continuity', () => {
     expect(savingsBetween(measurementOf({}), actual)).toHaveProperty('value', null);
   });
 
-  it('193: a reset-aware decision rechecks state rather than trusting the pre-reset judgement', () => {
+  it('P05-AC-193: a reset-aware decision rechecks state rather than trusting the pre-reset judgement', () => {
     // The mechanism the requirement needs is that switching is re-decided from current candidates; this
     // asserts that a candidate which has become eligible is chosen now even though it was not before.
     const beforeReset = decideSwitch({

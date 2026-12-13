@@ -82,7 +82,7 @@ function beginAssignment(store: DurableAssignmentStore, overrides: Partial<Param
 }
 
 describe('CP-16 — interruption is detected, and unknown ownership is preserved', () => {
-  it('226: a real process that is killed is assessed as terminated from its actual signal', async () => {
+  it('P07-AC-226: a real process that is killed is assessed as terminated from its actual signal', async () => {
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
       child.on('exit', (code, signal) => resolve({ code, signal })),
@@ -103,7 +103,7 @@ describe('CP-16 — interruption is detected, and unknown ownership is preserved
     expect(assessment.detail).toContain('9');
   });
 
-  it('226: a clean exit is reported as an exit, not as a signal', () => {
+  it('P07-AC-226: a clean exit is reported as an exit, not as a signal', () => {
     const assessment = assessTermination({
       observation: { kind: 'ended', reason: 'exited', exitCode: 0, signal: null },
     });
@@ -112,7 +112,7 @@ describe('CP-16 — interruption is detected, and unknown ownership is preserved
     expect(assessment.evidence).toBe('exit_observed');
   });
 
-  it('227: an unobservable process is UNKNOWN, and a lease expiry does not make it terminated', () => {
+  it('P07-AC-227: an unobservable process is UNKNOWN, and a lease expiry does not make it terminated', () => {
     // The lease expired — that is all anyone knows. The process was never observed.
     const assessment = assessTermination({
       observation: { kind: 'unknown', why: 'the worker socket closed without an exit status' },
@@ -124,7 +124,7 @@ describe('CP-16 — interruption is detected, and unknown ownership is preserved
     expect(assessTermination({ observation: undefined }).kind).toBe('unknown');
   });
 
-  it('228: an unobservable holder BLOCKS replacement, and says why', async () => {
+  it('P07-AC-228: an unobservable holder BLOCKS replacement, and says why', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     const begun = beginAssignment(store);
     if (!begun.ok) throw new Error('could not begin assignment');
@@ -145,7 +145,7 @@ describe('CP-16 — interruption is detected, and unknown ownership is preserved
     expect(decision.refusal.detail).toContain('not a terminated one');
   });
 
-  it('228: a still-running holder blocks replacement even if its lease has expired', async () => {
+  it('P07-AC-228: a still-running holder blocks replacement even if its lease has expired', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store);
 
@@ -162,7 +162,7 @@ describe('CP-16 — interruption is detected, and unknown ownership is preserved
     expect(decision.refusal.detail).toContain('twice');
   });
 
-  it('226/232: an observed termination does authorise a replacement generation', async () => {
+  it('P07-AC-226/P07-AC-232: an observed termination does authorise a replacement generation', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store);
 
@@ -180,7 +180,7 @@ describe('CP-16 — interruption is detected, and unknown ownership is preserved
     expect(decision.preserveWorkspace).toBe(join(root, 'workspace'));
   });
 
-  it('238: cancelled work is not resurrected by recovery', async () => {
+  it('P07-AC-238: cancelled work is not resurrected by recovery', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store);
     store.finish({ taskId: 't-1', generation: 1, state: 'cancelled' });
@@ -210,7 +210,7 @@ describe('CP-16 — interruption is detected, and unknown ownership is preserved
 });
 
 describe('CP-16 — durable progress and partial work', () => {
-  it('229: partial work is preserved and named after the holder is gone', async () => {
+  it('P07-AC-229: partial work is preserved and named after the holder is gone', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store);
     store.recordProgress({
@@ -236,7 +236,7 @@ describe('CP-16 — durable progress and partial work', () => {
     expect(context!.nextGeneration).toBe(2);
   });
 
-  it('230: a checkpoint chain with a gap is NOT intact, and the gap is named', async () => {
+  it('P07-AC-230: a checkpoint chain with a gap is NOT intact, and the gap is named', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store);
     store.recordProgress({ taskId: 't-1', generation: 1, sequence: 1, note: 'one' });
@@ -249,7 +249,7 @@ describe('CP-16 — durable progress and partial work', () => {
     expect(verdict.detail).toContain('gap');
   });
 
-  it('230: a contiguous chain IS intact, and an empty one is not', async () => {
+  it('P07-AC-230: a contiguous chain IS intact, and an empty one is not', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store, { taskId: 't-contig' });
     store.recordProgress({ taskId: 't-contig', generation: 1, sequence: 1, note: 'a' });
@@ -262,7 +262,7 @@ describe('CP-16 — durable progress and partial work', () => {
     expect(empty.detail).toContain('no checkpoints');
   });
 
-  it('230: duplicate progress reports do not inflate the history', async () => {
+  it('P07-AC-230: duplicate progress reports do not inflate the history', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store);
     store.recordProgress({ taskId: 't-1', generation: 1, sequence: 1, note: 'once' });
@@ -273,7 +273,7 @@ describe('CP-16 — durable progress and partial work', () => {
     expect(verifyCheckpointChain(store.read('t-1')!).intact).toBe(true);
   });
 
-  it('237: a superseded worker cannot write progress into the replacement record', async () => {
+  it('P07-AC-237: a superseded worker cannot write progress into the replacement record', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store, { taskId: 't-stale', generation: 1 });
     store.markReplaced('t-stale', 2);
@@ -297,7 +297,7 @@ describe('CP-16 — durable progress and partial work', () => {
 });
 
 describe('CP-16 — replacement eligibility is re-evaluated, not remembered', () => {
-  it('232: a worker that became ineligible after the failure is not offered as a replacement', () => {
+  it('P07-AC-232: a worker that became ineligible after the failure is not offered as a replacement', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, 'w-alpha');
     registerWorker(registry, 'w-beta');
@@ -317,7 +317,7 @@ describe('CP-16 — replacement eligibility is re-evaluated, not remembered', ()
     expect(outcome.refused.map((entry) => entry.code)).toContain('worker_draining');
   });
 
-  it('232: an eligible alternative is found when one genuinely exists', () => {
+  it('P07-AC-232: an eligible alternative is found when one genuinely exists', () => {
     const registry = new WorkerRegistry({ stateDir });
     registerWorker(registry, 'w-alpha');
     registerWorker(registry, 'w-gamma');
@@ -336,7 +336,7 @@ describe('CP-16 — replacement eligibility is re-evaluated, not remembered', ()
 });
 
 describe('CP-16 — coordinator restart reconciles rather than relaunches', () => {
-  it('235: reconciliation classifies each assignment and launches nothing', () => {
+  it('P07-AC-235: reconciliation classifies each assignment and launches nothing', () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store, { taskId: 'running-1' });
     beginAssignment(store, { taskId: 'dead-1' });
@@ -369,7 +369,7 @@ describe('CP-16 — coordinator restart reconciles rather than relaunches', () =
     expect(plan.find((entry) => entry.taskId === 'done-1')!.detail).toContain('not resumed or repeated');
   });
 
-  it('237: recovery is idempotent — a second decision against the same record is refused', async () => {
+  it('P07-AC-237: recovery is idempotent — a second decision against the same record is refused', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store, { taskId: 't-idem' });
 
@@ -399,7 +399,7 @@ describe('CP-16 — coordinator restart reconciles rather than relaunches', () =
     expect(second.refusal.code).toBe('stale_fence');
   });
 
-  it('237: begin() refuses to open a second live assignment for the same task', async () => {
+  it('P07-AC-237: begin() refuses to open a second live assignment for the same task', async () => {
     const store = new DurableAssignmentStore({ stateDir });
     beginAssignment(store);
     const duplicate = beginAssignment(store, { workerId: 'w-beta', workerIncarnationId: 'inc-w-beta-1' });
@@ -412,7 +412,7 @@ describe('CP-16 — coordinator restart reconciles rather than relaunches', () =
 
 describe('CP-16 — portable context reaches the actual replacement process', () => {
   it(
-    '234: a killed worker’s context is delivered to a real replacement process',
+    'P07-AC-234: a killed worker’s context is delivered to a real replacement process',
     async () => {
       const store = new DurableAssignmentStore({ stateDir });
 

@@ -11,6 +11,7 @@ import {
   recordAssociation,
   type TerminalAssociation,
 } from '../core/mission-interface/TerminalAssociation.js';
+import { observeAttemptLiveness } from '../core/mission/ProcessLiveness.js';
 import { MissionEngine } from '../core/mission/MissionEngine.js';
 import {
   claimMissionOwnership,
@@ -231,7 +232,15 @@ export function registerMissionCommand(program: Command): void {
         missionId: identity.missionId,
         attemptId,
         entryPoint: 'mission_run',
-        livenessOf: () => 'unknown',
+        /*
+         * EAM-P07 MD-012 (P07-D-12) — was `() => 'unknown'`, a constant.
+         *
+         * The ownership layer is built to refuse to guess, so a constant 'unknown' meant every dead
+         * attempt's claim was permanently unreleasable: `mission run` reported liveness as unknown
+         * forever and nothing could ever establish that the previous process had ended. This observes
+         * the recorded holder's actual process identity.
+         */
+        livenessOf: (previous) => observeAttemptLiveness(previous),
       });
       if (!ownership.accepted) {
         console.error(`This mission cannot start a new attempt: ${ownership.detail}`);

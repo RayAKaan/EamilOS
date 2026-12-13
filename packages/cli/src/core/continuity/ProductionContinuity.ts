@@ -363,6 +363,19 @@ export function claimMissionAttempt(
     readonly memory: Pick<RecoveryRegistry, 'registerAttempt'>;
     readonly durable: Pick<DurableAttemptRegistry, 'claim'>;
   },
+  /**
+   * EAM-P07 MD-012 (P07-D-12) — identity of the process taking this attempt.
+   *
+   * Passed through to the durable record so a LATER invocation can observe this holder. Without it the
+   * record says only that some attempt claims the mission, which is why liveness could never be
+   * established and a dead claim was unreleasable.
+   */
+  processIdentity?: {
+    readonly pid: number;
+    readonly startTime?: string;
+    readonly bootId?: string;
+    readonly host?: string;
+  },
 ): AttemptClaimOutcome {
   // 1. In-process ordering.
   const memoryClaim = records.memory.registerAttempt(input.missionId, input.attemptId);
@@ -379,7 +392,7 @@ export function claimMissionAttempt(
   }
 
   // 2. Durable authority.
-  const durableClaim = records.durable.claim(input.missionId, input.attemptId, input.livenessOf);
+  const durableClaim = records.durable.claim(input.missionId, input.attemptId, input.livenessOf, processIdentity);
 
   if (!durableClaim.accepted) {
     // 3. Roll back the in-memory reservation: a refused claim must leave no state behind. Without

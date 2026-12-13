@@ -7,6 +7,7 @@ import { AuthoritativeExecutionRuntime } from '../core/execution/authoritative/A
 import { claimMissionAttempt, reconcileStartup, type StartupReconciliation } from '../core/continuity/ProductionContinuity.js';
 import { DurableAttemptRegistry } from '../core/continuity/DurableAttemptRegistry.js';
 import { RecoveryRegistry } from '../core/continuity/RestartRecovery.js';
+import { readProcessIdentity, observeAttemptLiveness } from '../core/mission/ProcessLiveness.js';
 import { claimMissionOwnership, closeMissionOwnership, resolveMissionIdentity } from '../core/mission/MissionIdentity.js';
 import { loadResourceAuthority } from '../core/resources/ResourceAuthority.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
@@ -208,8 +209,16 @@ export async function run(
     missionId: identity.missionId,
     attemptId: `attempt-${project.id.slice(0, 8)}`,
     entryPoint: 'direct_run',
-    // Honest: this process cannot observe a claim it did not make. Refusal is the correct outcome.
-    livenessOf: () => 'unknown',
+    /**
+     * EAM-P07 MD-012 (P07-D-12) — a REAL observation, not a constant.
+     *
+     * This used to be `() => 'unknown'`. The ownership layer refuses to guess, so a constant 'unknown'
+     * was not a conservative default: it was a permanent block, and a dead attempt's claim could never
+     * be released because nothing ever established that its process had ended. The previous holder's
+     * recorded identity is now observed directly — pid plus the kernel's start time, so PID reuse cannot
+     * impersonate it — and 'unknown' is returned only when the observation genuinely cannot be made.
+     */
+    livenessOf: (previous) => observeAttemptLiveness(previous),
   });
   if (!ownership.accepted) {
     printError(`This mission cannot start a new attempt: ${ownership.detail}`);
@@ -229,12 +238,14 @@ export async function run(
       // The STABLE identity, not the per-invocation project id.
       missionId: identity.missionId,
       attemptId,
-      livenessOf: () => 'unknown',
+      livenessOf: (previous) => observeAttemptLiveness(previous),
     },
     {
       memory: claimMemory,
       durable: claimDurable,
     },
+    // Recorded at claim time: this is the only moment we know which process will hold the attempt.
+    readProcessIdentity(process.pid),
   );
 
   if (!claim.accepted) {

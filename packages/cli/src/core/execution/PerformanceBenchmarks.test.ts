@@ -96,7 +96,7 @@ function buildTasks(count: number): TaskNode[] {
 const SIZES = [1, 10, 100, 1000];
 
 describe('CP-21 §5.2 — scheduler benchmarks (SYNTHETIC: no process execution)', () => {
-  it('301: graph validation and readiness scale linearly, not quadratically', () => {
+  it('P07-AC-301: graph validation and readiness scale linearly, not quadratically', () => {
     const measured: Record<number, number> = {};
     for (const size of SIZES) {
       const tasks = buildTasks(size);
@@ -115,7 +115,7 @@ describe('CP-21 §5.2 — scheduler benchmarks (SYNTHETIC: no process execution)
     console.log(`[CP-21] readiness+validation median ms: ${JSON.stringify(measured)} (growth 10→1000: ${growth.toFixed(1)}x)`);
   }, 120_000);
 
-  it('302: readiness is not recomputed by candidate selection', () => {
+  it('P07-AC-302: readiness is not recomputed by candidate selection', () => {
     const size = 1000;
     const tasks = buildTasks(size);
     const graph = new TaskGraph([...tasks]);
@@ -130,14 +130,14 @@ describe('CP-21 §5.2 — scheduler benchmarks (SYNTHETIC: no process execution)
     console.log(`[CP-21] 1000 tasks: readiness ${computeMs.toFixed(2)} ms, rank ${selectMs.toFixed(2)} ms`);
   }, 120_000);
 
-  it('303: critical-path calculation over 1000 tasks stays bounded', () => {
+  it('P07-AC-303: critical-path calculation over 1000 tasks stays bounded', () => {
     const tasks = buildTasks(1000);
     const ms = timeIt(() => { criticalPathDepths(tasks); }, 3);
     expect(ms).toBeLessThan(1000);
     console.log(`[CP-21] criticalPathDepths(1000 tasks) median: ${ms.toFixed(2)} ms`);
   }, 120_000);
 
-  it('304: state persistence cost grows linearly with task count', () => {
+  it('P07-AC-304: state persistence cost grows linearly with task count', () => {
     const measured: Record<number, number> = {};
     for (const size of [10, 100]) {
       const engine = new MissionEngine(new MissionStore(join(root, `persist-${size}`)));
@@ -159,7 +159,7 @@ describe('CP-21 §5.2 — scheduler benchmarks (SYNTHETIC: no process execution)
 });
 
 describe('CP-21 §5.6 — resource bounds: no unbounded growth', () => {
-  it('305: event log retention is bounded rather than growing forever', async () => {
+  it('P07-AC-305: event log retention is bounded rather than growing forever', async () => {
     const engine = new MissionEngine(new MissionStore(join(root, 'events')));
     const mission = engine.createMission({ id: 'm-events', goal: 'events', workingDir: root });
     const task = engine.addTask(mission.id, { id: 't-events', title: 't', description: 't', acceptanceCriteria: ['x'] });
@@ -176,14 +176,14 @@ describe('CP-21 §5.6 — resource bounds: no unbounded growth', () => {
     console.log(`[CP-21] 20 updates produced ${events} events (linear, not quadratic)`);
   }, 60_000);
 
-  it('306: the oversize-line bound is enforced so a peer cannot grow the buffer', async () => {
+  it('P07-AC-306: the oversize-line bound is enforced so a peer cannot grow the buffer', async () => {
     const { MAX_LINE_BYTES } = await import('../distributed/EventProtocol.js');
     // The bound is a constant, not a configurable that could be raised to "unlimited".
     expect(Number.isFinite(MAX_LINE_BYTES)).toBe(true);
     expect(MAX_LINE_BYTES).toBeLessThan(64 * 1024 * 1024);
   });
 
-  it('307: no process or handle leak across repeated dispatch cycles', async () => {
+  it('P07-AC-307: no process or handle leak across repeated dispatch cycles', async () => {
     const before = process.getActiveResourcesInfo?.().length ?? 0;
     const { MissionTaskDispatcher } = await import('./MissionTaskDispatcher.js');
     const { HarnessRegistry } = await import('./HarnessRegistry.js');
@@ -244,7 +244,7 @@ class CleanupHarness {
 }
 
 describe('CP-21 — memory, buffer growth and cleanup (P07-AC-308, 309, 313)', () => {
-  it('308: retained heap cost per task does not grow with mission scale', () => {
+  it('P07-AC-308: retained heap cost per task does not grow with mission scale', () => {
     const engine = new MissionEngine(new MissionStore(join(root, '.eamilos', 'missions-mem')));
     const alive: unknown[] = [];
     const budgetMb = (): number => process.memoryUsage().heapUsed / 1024 / 1024;
@@ -310,7 +310,7 @@ describe('CP-21 — memory, buffer growth and cleanup (P07-AC-308, 309, 313)', (
     );
   }, 120_000);
 
-  it('309: the transport buffer does not grow without bound when a peer never terminates a line', async () => {
+  it('P07-AC-309: the transport buffer does not grow without bound when a peer never terminates a line', async () => {
     /**
      * Over a REAL socket, because `LineTransport` is a socket server.
      *
@@ -362,7 +362,7 @@ describe('CP-21 — memory, buffer growth and cleanup (P07-AC-308, 309, 313)', (
     );
   }, 60_000);
 
-  it('313: dispatchers release their resources, and the count does not climb', async () => {
+  it('P07-AC-313: dispatchers release their resources, and the count does not climb', async () => {
     /**
      * Measured through `HarnessRegistry` and `ExecutionSupervisor`, which are the objects a dispatcher
      * actually acquires from. The first version of this test invented a `coordination.activeReservations()`

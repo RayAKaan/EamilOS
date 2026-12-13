@@ -46,7 +46,7 @@ function ref(overrides: Partial<NativeSessionRef> = {}): NativeSessionRef {
 }
 
 describe('CP-09 — native session continuation', () => {
-  it('125/126: native session metadata is represented, and admissibility rests on the real documented capability claims', () => {
+  it('P05-AC-125/P05-AC-126: native session metadata is represented, and admissibility rests on the real documented capability claims', () => {
     const parsed = ref();
     expect(parsed.harnessId).toBe('claude-code');
     expect(parsed.nativeSessionId.length).toBeGreaterThan(10);
@@ -58,7 +58,7 @@ describe('CP-09 — native session continuation', () => {
     expect(claude.basis.find((b) => b.capability === 'nativeSessionResume')?.claim.verifiedAgainst).toContain('code.claude.com');
   });
 
-  it('126/131: a harness with no documented resume capability is refused, and the refusal names the reason', () => {
+  it('P05-AC-126/P05-AC-131: a harness with no documented resume capability is refused, and the refusal names the reason', () => {
     const none = unknownCapabilities();
     const verdict = evaluateNativeResume(none);
     expect(verdict.admissible).toBe(false);
@@ -75,7 +75,7 @@ describe('CP-09 — native session continuation', () => {
     expect(refused.reason).toContain('does not support');
   });
 
-  it('126/131: resume support without session identifiers is not enough — continuation could never be confirmed', () => {
+  it('P05-AC-126/P05-AC-131: resume support without session identifiers is not enough — continuation could never be confirmed', () => {
     const partial: AdapterCapabilities = {
       ...unknownCapabilities(),
       nativeSessionResume: { support: 'supported', evidence: 'documentation' },
@@ -87,7 +87,7 @@ describe('CP-09 — native session continuation', () => {
     expect(verdict.reason).toContain('cannot be confirmed');
   });
 
-  it('127: a session reference survives a JSON round-trip through disk with every field intact', () => {
+  it('P05-AC-127: a session reference survives a JSON round-trip through disk with every field intact', () => {
     // Simulates the persistence boundary: the ref is serialised to a file and read by a later process,
     // so `Date.now()`-dependent or in-memory-only fields would be lost.
     const original = ref();
@@ -96,7 +96,7 @@ describe('CP-09 — native session continuation', () => {
     expect(restored.nativeSessionId).toBe(original.nativeSessionId);
   });
 
-  it('128/130: workspace and harness compatibility are evaluated, and a mismatch is named precisely', () => {
+  it('P05-AC-128/P05-AC-130: workspace and harness compatibility are evaluated, and a mismatch is named precisely', () => {
     const capabilities = CLAUDE_CODE_CAPABILITIES;
     const same = evaluateCompatibility(ref(), { harnessId: 'claude-code', workspaceId: join(scratch), accountRef: 'acct-founder', capabilities });
     expect(same.compatible).toBe(true);
@@ -110,7 +110,7 @@ describe('CP-09 — native session continuation', () => {
     expect(otherHarness.checks.find((c) => c.check === 'harness')?.detail).toContain('target is gemini-cli');
   });
 
-  it('129: an unobservable account is neither assumed compatible nor refused on a guess', () => {
+  it('P05-AC-129: an unobservable account is neither assumed compatible nor refused on a guess', () => {
     const capabilities = CLAUDE_CODE_CAPABILITIES;
     const unobservable = evaluateCompatibility(
       ref({ accountRef: undefined }),
@@ -122,7 +122,7 @@ describe('CP-09 — native session continuation', () => {
     expect(unobservable.compatible).toBe(false);
   });
 
-  it('131: an unsupported continuation is rejected at planning time and the portable fallback is selected', () => {
+  it('P05-AC-131: an unsupported continuation is rejected at planning time and the portable fallback is selected', () => {
     const plan = planResume(
       ref({ harnessId: 'gemini-cli' }),
       { harnessId: 'gemini-cli', workspaceId: join(scratch), accountRef: 'acct-founder', capabilities: unknownCapabilities() },
@@ -135,7 +135,7 @@ describe('CP-09 — native session continuation', () => {
     expect(requirePortableFallback(plan)).toBe(true);
   });
 
-  it('132: resource policy is consulted before any native attempt, and a refusal is explained as policy', () => {
+  it('P05-AC-132: resource policy is consulted before any native attempt, and a refusal is explained as policy', () => {
     const plan = planResume(
       ref(),
       { harnessId: 'claude-code', workspaceId: join(scratch), accountRef: 'acct-founder', capabilities: CLAUDE_CODE_CAPABILITIES },
@@ -146,14 +146,14 @@ describe('CP-09 — native session continuation', () => {
     expect(plan.reason).toContain('P05-AC-132');
   });
 
-  it('133: a failed native resume falls back rather than failing the continuation', () => {
+  it('P05-AC-133: a failed native resume falls back rather than failing the continuation', () => {
     const result = confirmContinuation(ref(), { exitCode: 1, error: 'session expired' });
     expect(result.outcome).toBe('fell_back');
     expect(result.fallbackReason).toContain('session expired');
     expect(result.sessionIdConfirmed).toBeUndefined();
   });
 
-  it('133/134: a harness that answers without confirming the session is not counted as continued', () => {
+  it('P05-AC-133/P05-AC-134: a harness that answers without confirming the session is not counted as continued', () => {
     const noId = confirmContinuation(ref(), { exitCode: 0 });
     expect(noId.outcome).toBe('fell_back');
     expect(noId.fallbackReason).toContain('could not confirm which session answered');
@@ -170,7 +170,7 @@ describe('CP-09 — native session continuation', () => {
     expect(requirePortableFallback(plan)).toBe(true);
   });
 
-  it('135: session ids are redacted wherever they are rendered, and the redaction is not reversible', () => {
+  it('P05-AC-135: session ids are redacted wherever they are rendered, and the redaction is not reversible', () => {
     const id = 'sess_a1b2c3d4-e5f6-7890-abcd-ef1234567890';
     const redacted = redactSessionId(id);
     expect(redacted).not.toContain(id);
@@ -192,7 +192,7 @@ describe('CP-09 — native session continuation', () => {
     expect(rendered['missionId']).toBe('mission-9');
   });
 
-  it('136: controlled native continuation is demonstrated end to end, with confirmed identity', () => {
+  it('P05-AC-136: controlled native continuation is demonstrated end to end, with confirmed identity', () => {
     // A controlled process: not a real harness (none is installed under §C.1/F-02), but it behaves the
     // way the documented CLI does — it echoes back the session id it was given, and it refuses an
     // unknown one. Evidence for this test is `controlled_process`.
@@ -230,7 +230,7 @@ describe('CP-09 — native session continuation', () => {
     expect(expiredResult.outcome).toBe('fell_back');
   });
 
-  it('131: gemini, which documents resume but whose capability set is real, is evaluated from its own claims rather than borrowed from Claude', () => {
+  it('P05-AC-131: gemini, which documents resume but whose capability set is real, is evaluated from its own claims rather than borrowed from Claude', () => {
     const verdict = evaluateNativeResume(GEMINI_CAPABILITIES);
     // Whatever the documented answer is, it must come from Gemini's declarations, and the basis must
     // cite them — not another harness's.

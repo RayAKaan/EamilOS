@@ -79,7 +79,7 @@ function makeChangeset(overrides: Partial<Changeset> = {}): Changeset {
 const owns = () => ({ current: true, detail: 'holds its task' });
 
 describe('CP-17 — artifacts are attributable and integrity-checked', () => {
-  it('241/242: an admitted artifact names its task, attempt and mission', () => {
+  it('P07-AC-241/P07-AC-242: an admitted artifact names its task, attempt and mission', () => {
     const path = join(root, 'out.txt');
     writeFileSync(path, 'built\n');
 
@@ -92,7 +92,7 @@ describe('CP-17 — artifacts are attributable and integrity-checked', () => {
     expect(outcome.value.sha256).toBe(sha256OfFile(path));
   });
 
-  it('241: an artifact offered with no attempt is refused, not admitted anonymously', () => {
+  it('P07-AC-241: an artifact offered with no attempt is refused, not admitted anonymously', () => {
     const path = join(root, 'out.txt');
     writeFileSync(path, 'built\n');
     const outcome = admitArtifact({ path, taskId: 'task-1', attemptId: '  ', missionId: 'm-1' });
@@ -102,7 +102,7 @@ describe('CP-17 — artifacts are attributable and integrity-checked', () => {
     expect(outcome.refusal.code).toBe('artifact_unattributed');
   });
 
-  it('243: content that does not match the declared digest is refused', () => {
+  it('P07-AC-243: content that does not match the declared digest is refused', () => {
     const path = join(root, 'out.txt');
     writeFileSync(path, 'tampered\n');
     const outcome = admitArtifact({
@@ -121,7 +121,7 @@ describe('CP-17 — artifacts are attributable and integrity-checked', () => {
     expect(outcome.refusal.actual).toBe(sha256OfFile(path));
   });
 
-  it('243: a missing artifact is refused with its path', () => {
+  it('P07-AC-243: a missing artifact is refused with its path', () => {
     const outcome = admitArtifact({
       path: join(root, 'never-written.txt'),
       taskId: 'task-1',
@@ -135,7 +135,7 @@ describe('CP-17 — artifacts are attributable and integrity-checked', () => {
 });
 
 describe('CP-17 — changeset admission verifies identity, ownership and staleness', () => {
-  it('244: a changeset from a different repository is refused as unrelated, not stale', () => {
+  it('P07-AC-244: a changeset from a different repository is refused as unrelated, not stale', () => {
     const outcome = admitChangeset({
       repositoryRoot: root,
       changeset: makeChangeset(),
@@ -149,7 +149,7 @@ describe('CP-17 — changeset admission verifies identity, ownership and stalene
     expect(outcome.refusal.code).toBe('repository_mismatch');
   });
 
-  it('245: a changeset whose attempt no longer owns its task is refused', () => {
+  it('P07-AC-245: a changeset whose attempt no longer owns its task is refused', () => {
     const outcome = admitChangeset({
       repositoryRoot: root,
       changeset: makeChangeset(),
@@ -164,7 +164,7 @@ describe('CP-17 — changeset admission verifies identity, ownership and stalene
     expect(outcome.refusal.detail).toContain('generation 3');
   });
 
-  it('246: a changeset cut from a base the target has moved past is refused as stale', () => {
+  it('P07-AC-246: a changeset cut from a base the target has moved past is refused as stale', () => {
     const staleBase = sh(root, ['rev-parse', 'HEAD']).trim();
 
     // The target moves on.
@@ -204,7 +204,7 @@ describe('CP-17 — changeset admission verifies identity, ownership and stalene
     expect(stale.refusal.detail).toContain('stale candidate');
   });
 
-  it('246: a base revision that does not exist is refused rather than assumed', () => {
+  it('P07-AC-246: a base revision that does not exist is refused rather than assumed', () => {
     const outcome = admitChangeset({
       repositoryRoot: root,
       changeset: makeChangeset({ baseRevision: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' }),
@@ -216,7 +216,7 @@ describe('CP-17 — changeset admission verifies identity, ownership and stalene
     expect(outcome.refusal.code).toBe('base_revision_missing');
   });
 
-  it('247: a changeset touching paths outside the permitted scope is refused', () => {
+  it('P07-AC-247: a changeset touching paths outside the permitted scope is refused', () => {
     const outcome = admitChangeset({
       repositoryRoot: root,
       changeset: makeChangeset({ changes: [{ path: 'src/a.ts', status: 'A' }, { path: 'secrets/keys.env', status: 'A' }] }),
@@ -232,7 +232,7 @@ describe('CP-17 — changeset admission verifies identity, ownership and stalene
     expect(outcome.refusal.unexpected).toEqual(['secrets/keys.env']);
   });
 
-  it('247: uncommitted work is refused, because only commits integrate', () => {
+  it('P07-AC-247: uncommitted work is refused, because only commits integrate', () => {
     const outcome = admitChangeset({
       repositoryRoot: root,
       changeset: makeChangeset({ dirty: true }),
@@ -247,7 +247,7 @@ describe('CP-17 — changeset admission verifies identity, ownership and stalene
 
 describe('CP-17 — integration respects order, records the real commit, and verifies it', () => {
   it(
-    '248/252/253: two real branches merge in dependency order and verification runs against the merge commit',
+    'P07-AC-248/P07-AC-252/P07-AC-253: two real branches merge in dependency order and verification runs against the merge commit',
     async () => {
       const base = sh(root, ['rev-parse', 'HEAD']).trim();
 
@@ -318,7 +318,7 @@ describe('CP-17 — integration respects order, records the real commit, and ver
   );
 
   it(
-    '251: a conflicting merge is refused and the candidate branch survives untouched',
+    'P07-AC-251: a conflicting merge is refused and the candidate branch survives untouched',
     async () => {
       const base = sh(root, ['rev-parse', 'HEAD']).trim();
       writeFileSync(join(root, 'shared.txt'), 'original\n');
@@ -372,7 +372,7 @@ describe('CP-17 — integration respects order, records the real commit, and ver
   );
 
   it(
-    '253/254: verification of the integrated revision can fail, and then the integration is NOT reported complete',
+    'P07-AC-253/P07-AC-254: verification of the integrated revision can fail, and then the integration is NOT reported complete',
     async () => {
       const base = sh(root, ['rev-parse', 'HEAD']).trim();
       sh(root, ['checkout', '-q', '-b', 'attempt-x', base]);
@@ -409,7 +409,7 @@ describe('CP-17 — integration respects order, records the real commit, and ver
   );
 
   it(
-    '250: concurrent integration into one target cannot interleave',
+    'P07-AC-250: concurrent integration into one target cannot interleave',
     async () => {
       const base = sh(root, ['rev-parse', 'HEAD']).trim();
       for (const name of ['c1', 'c2'] as const) {
@@ -469,7 +469,7 @@ describe('CP-17 — integration respects order, records the real commit, and ver
   );
 
   it(
-    '241/247: inspectAndAdmit reads the branch that actually exists',
+    'P07-AC-241/P07-AC-247: inspectAndAdmit reads the branch that actually exists',
     async () => {
       const base = sh(root, ['rev-parse', 'HEAD']).trim();
       sh(root, ['checkout', '-q', '-b', 'real-branch', base]);
@@ -500,7 +500,7 @@ describe('CP-17 — integration respects order, records the real commit, and ver
 });
 
 describe('CP-17 — a second integrator on a busy target reports busy, not a conflict', () => {
-  it('250: the lock timeout surfaces as target_busy so the operator waits instead of resolving a merge', async () => {
+  it('P07-AC-250: the lock timeout surfaces as target_busy so the operator waits instead of resolving a merge', async () => {
     const base = sh(root, ['rev-parse', 'HEAD']).trim();
     sh(root, ['checkout', '-q', '-b', 'slow-branch', base]);
     writeFileSync(join(root, 'slow.txt'), 'slow\n');

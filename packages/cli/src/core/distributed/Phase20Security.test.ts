@@ -58,7 +58,7 @@ function registration(overrides: {
 }
 
 describe('CP-20 §4.2 — worker authorization (P07-AC-286, 287, 288)', () => {
-  it('286: an unauthenticated worker is refused registration authority', () => {
+  it('P07-AC-286: an unauthenticated worker is refused registration authority', () => {
     const registry = new WorkerRegistry({ stateDir: root });
     registry.register(registration({ authenticated: false }));
     const result = registry.canAccept('worker-a', 'm-1');
@@ -66,7 +66,7 @@ describe('CP-20 §4.2 — worker authorization (P07-AC-286, 287, 288)', () => {
     if (!result.accepted) expect(result.refusal.code).toBe('not_authenticated');
   });
 
-  it('287: a worker authorised for one mission cannot accept work for another', () => {
+  it('P07-AC-287: a worker authorised for one mission cannot accept work for another', () => {
     const registry = new WorkerRegistry({ stateDir: root });
     registry.register(registration({ missions: ['m-1'] }));
     // Knowing an identifier is not authorisation for it. This is the exact bypass the directive names.
@@ -79,7 +79,7 @@ describe('CP-20 §4.2 — worker authorization (P07-AC-286, 287, 288)', () => {
     expect(registry.canAccept('worker-a', 'm-1').accepted).toBe(true);
   });
 
-  it('288: an unregistered worker is refused without being told which missions exist', () => {
+  it('P07-AC-288: an unregistered worker is refused without being told which missions exist', () => {
     const registry = new WorkerRegistry({ stateDir: root });
     const result = registry.canAccept('worker-ghost', 'm-1');
     expect(result.accepted).toBe(false);
@@ -127,7 +127,7 @@ describe('CP-20 §4.3 — protocol validation (P07-AC-290, 291, 292)', () => {
     expect(validateEnvelope(valid).ok).toBe(true);
   });
 
-  it('291: rejects malformed messages without throwing', () => {
+  it('P07-AC-291: rejects malformed messages without throwing', () => {
     const malformed: unknown[] = [
       null,
       undefined,
@@ -148,20 +148,20 @@ describe('CP-20 §4.3 — protocol validation (P07-AC-290, 291, 292)', () => {
     }
   });
 
-  it('291: refuses a placeholder sender, which would let anyone forge attribution', () => {
+  it('P07-AC-291: refuses a placeholder sender, which would let anyone forge attribution', () => {
     for (const placeholder of ['unknown', 'anonymous', 'none', '???']) {
       const result = validateEnvelope({ ...valid, senderId: placeholder });
       expect(result.ok).toBe(false);
     }
   });
 
-  it('292: bounds an inbound line at the transport, before validation can run', () => {
+  it('P07-AC-292: bounds an inbound line at the transport, before validation can run', () => {
     // The bound must exist and must be small enough to be a real bound.
     expect(MAX_LINE_BYTES).toBeGreaterThan(0);
     expect(MAX_LINE_BYTES).toBeLessThanOrEqual(16 * 1024 * 1024);
   });
 
-  it('292: drops a peer that exceeds the bound, and reports it', async () => {
+  it('P07-AC-292: drops a peer that exceeds the bound, and reports it', async () => {
     const oversize: { bytes: number; limit: number }[] = [];
     const transport = new LineTransport({ onOversize: (detail) => oversize.push(detail) });
     const received: string[] = [];
@@ -189,7 +189,7 @@ describe('CP-20 §4.3 — protocol validation (P07-AC-290, 291, 292)', () => {
     await transport.close();
   }, 30_000);
 
-  it('292: still delivers well-formed lines intact after a normal chunk sequence', async () => {
+  it('P07-AC-292: still delivers well-formed lines intact after a normal chunk sequence', async () => {
     const transport = new LineTransport();
     const received: string[] = [];
     transport.onLine((line) => received.push(line));

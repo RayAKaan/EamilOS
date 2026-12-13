@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 describe('CP-20 §4.5 — workspace containment (P07-AC-294, 295)', () => {
-  it('294: refuses traversal, absolute paths and empty input', () => {
+  it('P07-AC-294: refuses traversal, absolute paths and empty input', () => {
     const validator = new PathValidator(root);
     const cases: [string, string][] = [
       ['../outside.txt', 'PATH_TRAVERSAL'],
@@ -46,12 +46,12 @@ describe('CP-20 §4.5 — workspace containment (P07-AC-294, 295)', () => {
     }
   });
 
-  it('294: accepts an ordinary relative path, so the refusals above are specific', () => {
+  it('P07-AC-294: accepts an ordinary relative path, so the refusals above are specific', () => {
     const result = new PathValidator(root).validate('src/index.ts');
     expect(result.safe).toBe(true);
   });
 
-  it('294: refuses a symlink that points outside the workspace', () => {
+  it('P07-AC-294: refuses a symlink that points outside the workspace', () => {
     const outside = mkdtempSync(join(tmpdir(), 'eam-p07-cp20-outside-'));
     writeFileSync(join(outside, 'secret.txt'), 'secret', 'utf8');
     try {
@@ -65,7 +65,7 @@ describe('CP-20 §4.5 — workspace containment (P07-AC-294, 295)', () => {
     }
   });
 
-  it('295: refuses a path into another workspace', () => {
+  it('P07-AC-295: refuses a path into another workspace', () => {
     const other = mkdtempSync(join(tmpdir(), 'eam-p07-cp20-other-'));
     mkdirSync(join(other, 'nested'), { recursive: true });
     try {

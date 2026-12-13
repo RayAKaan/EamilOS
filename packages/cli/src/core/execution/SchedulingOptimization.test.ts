@@ -66,7 +66,7 @@ function makeTasks(spec: readonly { id: string; dependsOn?: readonly string[]; p
 }
 
 describe('CP-18 — dependency-aware ranking without inventing facts', () => {
-  it('256: critical-path depth counts the dependency chain below a task', () => {
+  it('P07-AC-256: critical-path depth counts the dependency chain below a task', () => {
     const tasks = makeTasks([
       { id: 'a' },
       { id: 'b', dependsOn: ['a'] },
@@ -81,7 +81,7 @@ describe('CP-18 — dependency-aware ranking without inventing facts', () => {
     expect(depths.get('leaf')).toBe(0);
   });
 
-  it('256: a cycle cannot hang the depth computation', () => {
+  it('P07-AC-256: a cycle cannot hang the depth computation', () => {
     // A cycle should have been rejected upstream; if one arrives anyway, this must terminate.
     const tasks = [
       { id: 'x', dependencies: ['y'], priority: 'MEDIUM', state: 'PENDING' },
@@ -90,7 +90,7 @@ describe('CP-18 — dependency-aware ranking without inventing facts', () => {
     expect(() => criticalPathDepths(tasks)).not.toThrow();
   });
 
-  it('257: an unknown duration stays undefined and never becomes zero', () => {
+  it('P07-AC-257: an unknown duration stays undefined and never becomes zero', () => {
     const tasks = makeTasks([{ id: 'a' }, { id: 'b' }]);
     const ranked = rankReady({
       ready: tasks,
@@ -110,7 +110,7 @@ describe('CP-18 — dependency-aware ranking without inventing facts', () => {
     expect(b.reason).toContain('duration unknown');
   });
 
-  it('269: no ranking is ever described as optimal', () => {
+  it('P07-AC-269: no ranking is ever described as optimal', () => {
     const tasks = makeTasks([{ id: 'a' }, { id: 'b' }]);
     for (const policy of ['priority', 'oldest-waiting', 'critical-path-first', 'locality-first'] as const) {
       const ranked = rankReady({ ready: tasks, all: tasks, policy: { kind: policy === 'oldest-waiting' ? 'oldest_waiting' : policy === 'critical-path-first' ? 'critical_path' : policy === 'locality-first' ? 'locality' : 'priority', name: policy } as never });
@@ -119,7 +119,7 @@ describe('CP-18 — dependency-aware ranking without inventing facts', () => {
     }
   });
 
-  it('268: ranking NEVER adds a task the graph did not consider ready', () => {
+  it('P07-AC-268: ranking NEVER adds a task the graph did not consider ready', () => {
     // `b` depends on `a`, which is not complete, so `b` is not ready. Give it the highest priority
     // and the deepest chain: it still must not appear.
     const tasks = makeTasks([
@@ -142,7 +142,7 @@ describe('CP-18 — dependency-aware ranking without inventing facts', () => {
 });
 
 describe('CP-18 — fairness policies are explicit and deterministic', () => {
-  it('260/261: user priority orders the default policy, and the default is the CP-06 ordering', () => {
+  it('P07-AC-260/P07-AC-261: user priority orders the default policy, and the default is the CP-06 ordering', () => {
     const tasks = makeTasks([
       { id: 'low', priority: 'LOW' },
       { id: 'critical', priority: 'CRITICAL' },
@@ -155,7 +155,7 @@ describe('CP-18 — fairness policies are explicit and deterministic', () => {
     expect(ranked.ranked.map((entry) => entry.task.id)).toEqual(['critical', 'high', 'medium', 'low']);
   });
 
-  it('261/262: longest-waiting first, with unknown waiting ranked LAST rather than as zero', () => {
+  it('P07-AC-261/P07-AC-262: longest-waiting first, with unknown waiting ranked LAST rather than as zero', () => {
     const tasks = makeTasks([{ id: 'waited' }, { id: 'just-arrived' }, { id: 'unknown' }]);
     const now = 1_000_000;
 
@@ -173,7 +173,7 @@ describe('CP-18 — fairness policies are explicit and deterministic', () => {
     expect(ranked.ranked[2]!.reason).toContain('unknown');
   });
 
-  it('264: locality promotes a warm task over an equal-priority cold one', () => {
+  it('P07-AC-264: locality promotes a warm task over an equal-priority cold one', () => {
     const tasks = makeTasks([{ id: 'cold' }, { id: 'warm' }]);
     const ranked = rankReady({
       ready: tasks,
@@ -187,7 +187,7 @@ describe('CP-18 — fairness policies are explicit and deterministic', () => {
     expect(ranked.ranked.map((entry) => entry.task.id)).toEqual(['warm', 'cold']);
   });
 
-  it('261: every policy is total — the same input always produces the same order', () => {
+  it('P07-AC-261: every policy is total — the same input always produces the same order', () => {
     const tasks = makeTasks([{ id: 'b' }, { id: 'a' }, { id: 'c' }]);
     const first = rankReady({ ready: tasks, all: tasks, policy: { kind: 'locality', name: 'locality-first' } });
     const second = rankReady({ ready: [...tasks].reverse(), all: tasks, policy: { kind: 'locality', name: 'locality-first' } });
@@ -197,14 +197,14 @@ describe('CP-18 — fairness policies are explicit and deterministic', () => {
 });
 
 describe('CP-18 — no wave barrier', () => {
-  it('258: independent ready tasks are grouped together', () => {
+  it('P07-AC-258: independent ready tasks are grouped together', () => {
     const tasks = makeTasks([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
     const groups = readyGroups({ ready: tasks });
     expect(groups).toHaveLength(1);
     expect(groups[0]!.map((task) => task.id).sort()).toEqual(['a', 'b', 'c']);
   });
 
-  it('258: a task that depends on a group member is not placed in the same group', () => {
+  it('P07-AC-258: a task that depends on a group member is not placed in the same group', () => {
     const tasks = makeTasks([{ id: 'a' }, { id: 'b', dependsOn: ['a'] }]);
     // Only `a` is ready here, and `b` must not be grouped with its own prerequisite.
     const groups = readyGroups({ ready: [tasks[0]!] });
@@ -212,7 +212,7 @@ describe('CP-18 — no wave barrier', () => {
     expect(groups[0]!.map((task) => task.id)).toEqual(['a']);
   });
 
-  it('259: a newly ready short task starts while an unrelated long task is still running', () => {
+  it('P07-AC-259: a newly ready short task starts while an unrelated long task is still running', () => {
     // a and b are independent. `c` depends on `a` only. With two slots, `c` must start as soon as
     // `a` finishes — NOT after `b` (the slow unrelated task) finishes.
     const tasks = makeTasks([
@@ -253,7 +253,7 @@ describe('CP-18 — no wave barrier', () => {
     expect(withBarrier.synthetic).toBe(true);
   });
 
-  it('259: no free slots means nothing is dispatched, whatever the ranking says', () => {
+  it('P07-AC-259: no free slots means nothing is dispatched, whatever the ranking says', () => {
     const tasks = makeTasks([{ id: 'urgent', priority: 'CRITICAL' }]);
     const result = nextAssignable({ ready: tasks, all: tasks, freeSlots: 0 });
     expect(result.dispatch).toHaveLength(0);
@@ -263,7 +263,7 @@ describe('CP-18 — no wave barrier', () => {
 });
 
 describe('CP-18 — replanning is signalled and bounded', () => {
-  it('265/266: a material resource or worker change justifies a replan, with the reason recorded', () => {
+  it('P07-AC-265/P07-AC-266: a material resource or worker change justifies a replan, with the reason recorded', () => {
     const governor = new ReplanGovernor({ now: () => 1_000 });
     const decision = governor.consider({ kind: 'worker_lost', workerId: 'w-1', detail: 'heartbeat lapsed' });
     expect(decision.replan).toBe(true);
@@ -271,7 +271,7 @@ describe('CP-18 — replanning is signalled and bounded', () => {
     expect(decision.budgetExhausted).toBe(false);
   });
 
-  it('267: replanning frequency is bounded, and a refusal says the budget ran out', () => {
+  it('P07-AC-267: replanning frequency is bounded, and a refusal says the budget ran out', () => {
     let clock = 0;
     const governor = new ReplanGovernor({ windowMs: 1_000, maxReplansPerWindow: 2, now: () => clock });
 
@@ -290,7 +290,7 @@ describe('CP-18 — replanning is signalled and bounded', () => {
 });
 
 describe('CP-18 — behaviour is measured on a representative workload', () => {
-  it('270: two policies produce different makespans on the same dependency workload', () => {
+  it('P07-AC-270: two policies produce different makespans on the same dependency workload', () => {
     // A wide-then-narrow graph: three independent long tasks, then a critical chain behind one of
     // them. Critical-path ordering should finish earlier than plain priority ordering.
     const tasks = makeTasks([

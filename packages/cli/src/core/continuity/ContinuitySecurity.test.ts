@@ -39,7 +39,7 @@ function workspace() {
 }
 
 describe('CP-15 — security and integrity', () => {
-  it('207/208: an instruction-shaped string in repository text cannot reach the objective or constraints, and is fenced on render', () => {
+  it('P05-AC-207/P05-AC-208: an instruction-shaped string in repository text cannot reach the objective or constraints, and is fenced on render', () => {
     const root = workspace();
     const ws = captureWorkspaceState({ now: NOW, root });
 
@@ -74,7 +74,7 @@ describe('CP-15 — security and integrity', () => {
     expect(rendered).toContain('[untrusted:untrusted] source=commit message');
   });
 
-  it('207: a harness cannot promote its own claim to a fact — the store throws', () => {
+  it('P05-AC-207: a harness cannot promote its own claim to a fact — the store throws', () => {
     const memory = new EngineeringMemoryStore(join(mkdtempSync(join(scratch, 'mem-')), 'memory.sqlite'));
     try {
       const attempt = () => memory.ingest({
@@ -100,7 +100,7 @@ describe('CP-15 — security and integrity', () => {
     }
   });
 
-  it('209: secret-bearing context is excluded by default and never rendered', () => {
+  it('P05-AC-209: secret-bearing context is excluded by default and never rendered', () => {
     const memory = new EngineeringMemoryStore(join(mkdtempSync(join(scratch, 'mem2-')), 'memory.sqlite'));
     try {
       memory.ingest({
@@ -134,7 +134,7 @@ describe('CP-15 — security and integrity', () => {
     }
   });
 
-  it('209: oversized secret-adjacent material is bounded rather than pasted whole into a prompt', () => {
+  it('P05-AC-209: oversized secret-adjacent material is bounded rather than pasted whole into a prompt', () => {
     const prepared = prepareContext(
       [{
         id: 'keylog', section: 'evidence', priority: 'optional',
@@ -146,7 +146,7 @@ describe('CP-15 — security and integrity', () => {
     expect(prepared.included[0]!.content).toContain('characters omitted');
   });
 
-  it('210: unauthorized memory access is prevented — a query without a mission or workspace is refused by type', () => {
+  it('P05-AC-210: unauthorized memory access is prevented — a query without a mission or workspace is refused by type', () => {
     const memory = new EngineeringMemoryStore(join(mkdtempSync(join(scratch, 'mem3-')), 'memory.sqlite'));
     try {
       memory.ingest({
@@ -166,7 +166,7 @@ describe('CP-15 — security and integrity', () => {
     }
   });
 
-  it('211: cross-workspace context leakage is prevented — a checkpoint store for one workspace is not consulted for another', () => {
+  it('P05-AC-211: cross-workspace context leakage is prevented — a checkpoint store for one workspace is not consulted for another', () => {
     const stateDir = mkdtempSync(join(scratch, 'ck-'));
     const store = new CheckpointStore(stateDir);
     const state = buildEngineeringState({ missionId: 'mission-15', objective: { text: 'x', provenance: user }, now: NOW });
@@ -178,7 +178,7 @@ describe('CP-15 — security and integrity', () => {
     expect(store.latestResumable('mission-other').checkpoint).toBeNull();
   });
 
-  it('212: workspace path restrictions are preserved — traversal and absolute escapes are refused', () => {
+  it('P05-AC-212: workspace path restrictions are preserved — traversal and absolute escapes are refused', () => {
     const root = workspace();
     expect(() => assertWithinWorkspace(root, '../../etc/passwd')).toThrow(/outside the workspace/);
     expect(() => assertWithinWorkspace(root, '/etc/shadow')).toThrow(/outside the workspace/);
@@ -186,7 +186,7 @@ describe('CP-15 — security and integrity', () => {
     expect(assertWithinWorkspace(root, 'src/ok.ts')).toContain(root);
   });
 
-  it('213: package integrity is validated — one changed character invalidates it', () => {
+  it('P05-AC-213: package integrity is validated — one changed character invalidates it', () => {
     const root = workspace();
     const ws = captureWorkspaceState({ now: NOW, root });
     const state = buildEngineeringState({ missionId: 'm', objective: { text: 'objective', provenance: user }, now: NOW });
@@ -203,7 +203,7 @@ describe('CP-15 — security and integrity', () => {
     expect(verifyPackage(oneChar).valid).toBe(false);
   });
 
-  it('214: stale package replay is controlled — an old package cannot be used against a moved HEAD', () => {
+  it('P05-AC-214: stale package replay is controlled — an old package cannot be used against a moved HEAD', () => {
     const root = workspace();
     writeFileSync(join(root, 'a.txt'), 'a\n');
     execFileSync('git', ['add', '-A'], { cwd: root, stdio: 'ignore' });
@@ -233,7 +233,7 @@ describe('CP-15 — security and integrity', () => {
     expect(check.reasons[0]).toContain('is not live HEAD');
   });
 
-  it('215: approval scope is preserved — an ungranted approval stays visibly ungranted through rendering', () => {
+  it('P05-AC-215: approval scope is preserved — an ungranted approval stays visibly ungranted through rendering', () => {
     const root = workspace();
     const ws = captureWorkspaceState({ now: NOW, root });
     const state = buildEngineeringState({ missionId: 'm', objective: { text: 'o', provenance: user }, now: NOW });
@@ -248,7 +248,7 @@ describe('CP-15 — security and integrity', () => {
     expect(renderPackage(pkg, 'generic').text).toContain('[NOT GRANTED] production migration');
   });
 
-  it('216: resource policy cannot be bypassed through recovery — a plan does not grant eligibility', async () => {
+  it('P05-AC-216: resource policy cannot be bypassed through recovery — a plan does not grant eligibility', async () => {
     const { planRecovery } = await import('./RestartRecovery.js');
     const plan = planRecovery({
       missionId: 'm', workspaceId: scratch, now: NOW,
@@ -266,7 +266,7 @@ describe('CP-15 — security and integrity', () => {
     expect(plan.actions.every((a) => !/grant|allow|raise/i.test(a.step))).toBe(true);
   });
 
-  it('217: the production dependency security gate is preserved and still reports zero high-severity findings', () => {
+  it('P05-AC-217: the production dependency security gate is preserved and still reports zero high-severity findings', () => {
     const output = execFileSync('npm', ['audit', '--omit=dev', '--audit-level=high', '--json'], {
       cwd: new URL('../../..', import.meta.url).pathname,
       encoding: 'utf8',

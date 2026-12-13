@@ -74,7 +74,7 @@ function fixturePackage() {
 }
 
 describe('CP-11 — handoff and ownership', () => {
-  it('154: authorization is checked — an authority that cannot authorize a handoff is refused', () => {
+  it('P05-AC-154: authorization is checked — an authority that cannot authorize a handoff is refused', () => {
     const result = assessHandoff(
       request({ authorization: { authority: 'harness_claim' as never, by: 'claude-code' } }),
       environment(),
@@ -83,7 +83,7 @@ describe('CP-11 — handoff and ownership', () => {
     expect(result.refusals.map((r) => r.code)).toContain('unauthorized');
   });
 
-  it('157: a timeout is not a termination — the handoff is refused and the refusal says what would establish it', () => {
+  it('P05-AC-157: a timeout is not a termination — the handoff is refused and the refusal says what would establish it', () => {
     const timeout = environment({ termination: { kind: 'timeout_unknown', waitedMs: 30000, observedAt: NOW } });
     expect(terminationEstablished(timeout.termination)).toBe(false);
 
@@ -99,7 +99,7 @@ describe('CP-11 — handoff and ownership', () => {
     expect(terminationEstablished({ kind: 'no_process', reason: 'verified absent', observedAt: NOW })).toBe(true);
   });
 
-  it('158/159: an observational checkpoint, a failed checkpoint, or an unreconciled workspace each refuse the handoff', () => {
+  it('P05-AC-158/P05-AC-159: an observational checkpoint, a failed checkpoint, or an unreconciled workspace each refuse the handoff', () => {
     const observational = assessHandoff(request(), environment({
       checkpoint: { checkpointId: 'c', sequence: 1, stable: false, integrityVerified: true },
     }));
@@ -119,7 +119,7 @@ describe('CP-11 — handoff and ownership', () => {
     expect(unreconciled.refusals.find((r) => r.code === 'workspace_not_reconciled')?.detail).toContain('HEAD moved');
   });
 
-  it('160/161/162: replacement eligibility, rechecked policy, and an existing reservation are all required', () => {
+  it('P05-AC-160/P05-AC-161/P05-AC-162: replacement eligibility, rechecked policy, and an existing reservation are all required', () => {
     const ineligible = assessHandoff(request(), environment({
       replacement: { eligible: false, eligibilityReason: 'not installed', resourcePolicyAllows: true, policyReason: 'ok' },
     }));
@@ -139,7 +139,7 @@ describe('CP-11 — handoff and ownership', () => {
     expect(wrongHolder.refusals.find((r) => r.code === 'reservation_held_by_other')?.detail).toContain('held by attempt-src');
   });
 
-  it('163: the replacement attempt identity must be distinct from the source', () => {
+  it('P05-AC-163: the replacement attempt identity must be distinct from the source', () => {
     const reused = assessHandoff(
       request({ replacement: { attemptId: 'attempt-src', harnessId: 'codex-cli' } }),
       environment({ reservation: { held: true, holder: 'attempt-src', resourceKey: 'k' } }),
@@ -147,7 +147,7 @@ describe('CP-11 — handoff and ownership', () => {
     expect(reused.refusals.find((r) => r.code === 'attempt_identity_reused')?.detail).toContain('distinct attempt');
   });
 
-  it('169/170: a manual switch and a same-harness replacement both follow the same safety requirements', () => {
+  it('P05-AC-169/P05-AC-170: a manual switch and a same-harness replacement both follow the same safety requirements', () => {
     const manualViolation = assessHandoff(
       request({ manual: true, cause: 'manual_switch' }),
       environment({ mandatoryPolicy: [{ statement: 'no paid provider without approval', satisfied: false }] }),
@@ -164,7 +164,7 @@ describe('CP-11 — handoff and ownership', () => {
     expect(sameHarnessNoTermination.refusals.map((r) => r.code)).toContain('termination_not_established');
   });
 
-  it('155/156/164: the lifecycle runs in order, the source attempt is preserved, and ownership transfers to a distinct attempt', () => {
+  it('P05-AC-155/P05-AC-156/P05-AC-164: the lifecycle runs in order, the source attempt is preserved, and ownership transfers to a distinct attempt', () => {
     const dir = mkdtempSync(join(scratch, 'mem-'));
     const memory = new EngineeringMemoryStore(join(dir, 'memory.sqlite'));
     const pkg = fixturePackage();
@@ -198,7 +198,7 @@ describe('CP-11 — handoff and ownership', () => {
     }
   });
 
-  it('164/165: an attempt without the current lease has no authority', () => {
+  it('P05-AC-164/P05-AC-165: an attempt without the current lease has no authority', () => {
     const registry = new OwnershipRegistry();
     registry.grant('mission-11', 'attempt-src', NOW);
     expect(registry.holderIsAuthoritative('mission-11', 'attempt-src')).toBe(true);
@@ -213,7 +213,7 @@ describe('CP-11 — handoff and ownership', () => {
     expect(again.leaseNumber).toBe(2);
   });
 
-  it('166/167: a late result stays with the attempt that produced it, and does not become the new attempt’s work', () => {
+  it('P05-AC-166/P05-AC-167: a late result stays with the attempt that produced it, and does not become the new attempt’s work', () => {
     const dir = mkdtempSync(join(scratch, 'late-'));
     const memory = new EngineeringMemoryStore(join(dir, 'memory.sqlite'));
     const registry = new OwnershipRegistry();
@@ -249,7 +249,7 @@ describe('CP-11 — handoff and ownership', () => {
     }
   });
 
-  it('168: a partially completed handoff is recoverable, and the recovery action depends on where it stopped', () => {
+  it('P05-AC-168: a partially completed handoff is recoverable, and the recovery action depends on where it stopped', () => {
     const pkg = fixturePackage();
     const memory = new EngineeringMemoryStore(join(mkdtempSync(join(scratch, 'partial-')), 'memory.sqlite'));
     try {

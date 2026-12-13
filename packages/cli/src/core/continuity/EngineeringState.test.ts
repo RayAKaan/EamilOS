@@ -25,7 +25,7 @@ const base = () => buildEngineeringState({
 });
 
 describe('CP-03 — canonical engineering state', () => {
-  it('026: the original objective is preserved and cannot be overwritten by a revision', () => {
+  it('P05-AC-026: the original objective is preserved and cannot be overwritten by a revision', () => {
     const revised = reviseObjective(base(), {
       revisionId: 'obj-1',
       text: 'Make the mission survive the loss of its harness, without losing mandatory constraints',
@@ -37,18 +37,18 @@ describe('CP-03 — canonical engineering state', () => {
     expect(currentObjective(revised).revisionId).toBe('obj-1');
   });
 
-  it('027: the current authorized objective is the last revision, provenance attached', () => {
+  it('P05-AC-027: the current authorized objective is the last revision, provenance attached', () => {
     const revised = reviseObjective(base(), { revisionId: 'obj-1', text: 'second', provenance: user(), reason: 'changed' });
     const current = currentObjective(revised);
     expect(current.text).toBe('second');
     expect(current.provenance.authority).toBe('user_instruction');
   });
 
-  it('028: a revision with no stated reason is refused', () => {
+  it('P05-AC-028: a revision with no stated reason is refused', () => {
     expect(() => reviseObjective(base(), { revisionId: 'obj-1', text: 'x', provenance: user(), reason: '   ' })).toThrow(/reason/);
   });
 
-  it('028: a revision chain records what replaced what', () => {
+  it('P05-AC-028: a revision chain records what replaced what', () => {
     const one = reviseObjective(base(), { revisionId: 'obj-1', text: 'b', provenance: user(), reason: 'r1' });
     const two = reviseObjective(one, { revisionId: 'obj-2', text: 'c', provenance: user(), reason: 'r2' });
     expect(two.objective.revisions.map((r) => [r.revisionId, r.supersedes])).toEqual([
@@ -56,7 +56,7 @@ describe('CP-03 — canonical engineering state', () => {
     ]);
   });
 
-  it('029: requirements carry verbatim text and a source reference, never a paraphrase flag', () => {
+  it('P05-AC-029: requirements carry verbatim text and a source reference, never a paraphrase flag', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       requirements: [
@@ -68,7 +68,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(openRequirements(state).map((r) => r.id)).toEqual(['P05-AC-030']);
   });
 
-  it('030: mandatory constraints are distinguishable from optional ones', () => {
+  it('P05-AC-030: mandatory constraints are distinguishable from optional ones', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       constraints: [
@@ -79,7 +79,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(mandatoryConstraints(state).map((c) => c.id)).toEqual(['c1']);
   });
 
-  it('031: acceptance criteria record whether met and by what evidence', () => {
+  it('P05-AC-031: acceptance criteria record whether met and by what evidence', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       acceptanceCriteria: [{ id: 'ac1', text: 'routes after restart', met: false, evidenceRefs: [], provenance: system() }],
@@ -88,7 +88,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(state.acceptanceCriteria[0].evidenceRefs).toEqual([]);
   });
 
-  it('032: task identities are the mission\'s own ids, not remapped', () => {
+  it('P05-AC-032: task identities are the mission\'s own ids, not remapped', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       tasks: [{ id: 'task_7f3a-mission-1', title: 'Route the TUI', state: 'COMPLETED', dependsOn: [], provenance: system() }],
@@ -96,7 +96,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(state.tasks[0].id).toBe('task_7f3a-mission-1');
   });
 
-  it('033: task dependencies are represented', () => {
+  it('P05-AC-033: task dependencies are represented', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       tasks: [
@@ -107,7 +107,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(state.tasks[1].dependsOn).toEqual(['t1']);
   });
 
-  it('034: engineering decisions are represented with their text', () => {
+  it('P05-AC-034: engineering decisions are represented with their text', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       decisions: [{ id: 'D-05-06', text: 'P05-D-01 is an operational gap', provenance: user(), supersedes: null, supersededBy: null, effective: true }],
@@ -115,14 +115,14 @@ describe('CP-03 — canonical engineering state', () => {
     expect(state.decisions[0].text).toMatch(/operational gap/);
   });
 
-  it('035: decision authority is recorded, and ranks user above harness', () => {
+  it('P05-AC-035: decision authority is recorded, and ranks user above harness', () => {
     expect(overrides('user_instruction', 'harness_claim')).toBe(true);
     expect(overrides('harness_claim', 'user_instruction')).toBe(false);
     expect(AUTHORITY_RANK.user_instruction).toBeGreaterThan(AUTHORITY_RANK.system_authority);
     expect(AUTHORITY_RANK.harness_claim).toBeLessThan(AUTHORITY_RANK.observed_workspace);
   });
 
-  it('036: a superseded decision is retained but no longer applied', () => {
+  it('P05-AC-036: a superseded decision is retained but no longer applied', () => {
     const decisions: Decision[] = [
       { id: 'd1', text: 'old', provenance: user(), supersedes: null, supersededBy: 'd2', effective: false },
       { id: 'd2', text: 'new', provenance: user(), supersedes: 'd1', supersededBy: null, effective: true },
@@ -133,7 +133,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(state.decisions.map((d) => d.id)).toEqual(['d1', 'd2']);
   });
 
-  it('037: workspace references carry paths and hashes, never content', () => {
+  it('P05-AC-037: workspace references carry paths and hashes, never content', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       workspace: [{ path: 'packages/cli/src/core/session/SessionOrchestrator.ts', role: 'execution entry', contentHash: 'sha256:abc', provenance: observed() }],
@@ -142,7 +142,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(JSON.stringify(state.workspace[0])).not.toMatch(/class SessionOrchestrator/);
   });
 
-  it('038: git references are absent rather than falsified when there is no repository', () => {
+  it('P05-AC-038: git references are absent rather than falsified when there is no repository', () => {
     expect(base().git).toBeNull();
     const withGit = EngineeringStateSchema.parse({
       ...base(),
@@ -151,7 +151,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(withGit.git?.commit).toBe('56692b8');
   });
 
-  it('039: validation evidence records the commit it applies to', () => {
+  it('P05-AC-039: validation evidence records the commit it applies to', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       evidence: [{ id: 'e1', check: 'vitest run', outcome: 'pass', commit: '56692b8', summary: '1055 passed', provenance: observed('vitest run') }],
@@ -160,7 +160,7 @@ describe('CP-03 — canonical engineering state', () => {
     expect(state.evidence[0].outcome).toBe('pass');
   });
 
-  it('040: a harness claim is distinguishable from a verified fact by construction', () => {
+  it('P05-AC-040: a harness claim is distinguishable from a verified fact by construction', () => {
     const claim = harness('codex-cli', 'I completed the migration');
     const fact = observed('vitest run');
     // The discriminator is the authority, and the harness id is attached exactly to claims.
@@ -172,13 +172,13 @@ describe('CP-03 — canonical engineering state', () => {
     expect(overrides(fact.authority, claim.authority)).toBe(true);
   });
 
-  it('041: state revisions are represented and monotonic', () => {
+  it('P05-AC-041: state revisions are represented and monotonic', () => {
     const state = buildEngineeringState({ missionId: 'm', objective: { text: 'o', provenance: user() }, now: NOW, revision: 4 });
     expect(state.revision).toBe(4);
     expect(() => EngineeringStateSchema.parse({ ...state, revision: -1 })).toThrow();
   });
 
-  it('042: causal relationships carry a stated relevance, not just an edge', () => {
+  it('P05-AC-042: causal relationships carry a stated relevance, not just an edge', () => {
     const state = EngineeringStateSchema.parse({
       ...base(),
       causal: [{ from: 'P04-D-02', to: 'P05-AC-010', relation: 'enabled', relevance: 'the repair is what made the requirement satisfiable', provenance: system() }],

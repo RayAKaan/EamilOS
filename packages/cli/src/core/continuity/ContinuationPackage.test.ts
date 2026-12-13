@@ -64,7 +64,7 @@ function makePackage(overrides: Partial<Parameters<typeof buildContinuationPacka
 }
 
 describe('CP-10 — portable continuation packages', () => {
-  it('137/138: a canonical package exists in a versioned schema and round-trips through JSON unchanged', () => {
+  it('P05-AC-137/P05-AC-138: a canonical package exists in a versioned schema and round-trips through JSON unchanged', () => {
     const pkg = makePackage();
     expect(pkg.schemaVersion).toBe(2);
     const restored = JSON.parse(JSON.stringify(pkg)) as ContinuationPackage;
@@ -72,13 +72,13 @@ describe('CP-10 — portable continuation packages', () => {
     expect(verifyPackage(restored).valid).toBe(true);
   });
 
-  it('139/140: source attempt and source checkpoint are recorded verbatim', () => {
+  it('P05-AC-139/P05-AC-140: source attempt and source checkpoint are recorded verbatim', () => {
     const pkg = makePackage();
     expect(pkg.sourceAttempt).toEqual({ attemptId: 'attempt-7', harnessId: 'claude-code', outcome: 'interrupted' });
     expect(pkg.sourceCheckpoint).toEqual({ checkpointId: 'ckpt-0003-abcdef', sequence: 3, contentHash: 'sha256:deadbeef' });
   });
 
-  it('141: mandatory constraints are preserved as authoritative fenced values with their source', () => {
+  it('P05-AC-141: mandatory constraints are preserved as authoritative fenced values with their source', () => {
     const pkg = makePackage();
     expect(pkg.mandatoryContext).toHaveLength(1);
     expect(pkg.mandatoryContext[0]?.text).toBe('Never force-push.');
@@ -86,7 +86,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(pkg.mandatoryContext[0]?.source).toBe('constraint:c1');
   });
 
-  it('142/143/144: completed, partial and remaining work are partitioned from authoritative task state, not from harness claims', () => {
+  it('P05-AC-142/P05-AC-143/P05-AC-144: completed, partial and remaining work are partitioned from authoritative task state, not from harness claims', () => {
     const pkg = makePackage();
     expect(pkg.completedWork.map((w) => w.id)).toEqual(['t1']);
     expect(pkg.partialWork.map((w) => w.id)).toEqual(['t2', 't3']);
@@ -95,7 +95,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(pkg.completedWork.some((w) => w.id === 't2')).toBe(false);
   });
 
-  it('145: an interruption reason is represented, and an unestablished cause is not dressed up as known', () => {
+  it('P05-AC-145: an interruption reason is represented, and an unestablished cause is not dressed up as known', () => {
     const established = makePackage();
     expect(established.interruption?.established).toBe(true);
 
@@ -105,7 +105,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(rendered).toContain('Cause not established');
   });
 
-  it('146: required approvals travel with the package and an ungranted one is visibly ungranted', () => {
+  it('P05-AC-146: required approvals travel with the package and an ungranted one is visibly ungranted', () => {
     const pkg = makePackage({
       approvals: [
         { approval: 'destructive migration', why: 'drops a column', granted: false },
@@ -118,7 +118,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(rendered).toContain('[granted] release tag');
   });
 
-  it('147: the canonical package and its rendering are distinguishable, and the rendering cannot become canonical', () => {
+  it('P05-AC-147: the canonical package and its rendering are distinguishable, and the rendering cannot become canonical', () => {
     const pkg = makePackage();
     const rendered = renderPackage(pkg, 'claude-code');
 
@@ -129,7 +129,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(() => ContinuationPackageSchemaParse(rendered.text)).toThrow();
   });
 
-  it('148: harness-compatible rendering is implemented for each target, and each states its canonical origin', () => {
+  it('P05-AC-148: harness-compatible rendering is implemented for each target, and each states its canonical origin', () => {
     const pkg = makePackage();
     const targets = ['claude-code', 'codex-cli', 'gemini-cli', 'goose', 'opencode', 'aider', 'generic'] as const;
     const seen = new Set<string>();
@@ -146,7 +146,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(renderPackage(pkg, 'aider').text).toContain('### Objective');
   });
 
-  it('149/150: a fresh package is usable, and a stale one is reconciled rather than edited to look current', () => {
+  it('P05-AC-149/P05-AC-150: a fresh package is usable, and a stale one is reconciled rather than edited to look current', () => {
     const pkg = makePackage();
     const { state, workspace } = fixture();
 
@@ -169,7 +169,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(otherMission.verdict).toBe('stale_mission');
   });
 
-  it('150: a tampered package is rejected outright, not reconciled', () => {
+  it('P05-AC-150: a tampered package is rejected outright, not reconciled', () => {
     const pkg = makePackage();
     const tampered: ContinuationPackage = { ...pkg, objective: { ...pkg.objective, text: 'Do something else entirely' } };
     const { state, workspace } = fixture();
@@ -179,7 +179,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(check.reasons[0]).toContain('content hash mismatch');
   });
 
-  it('151: transport writes to the continuity directory with 0600 permissions', () => {
+  it('P05-AC-151: transport writes to the continuity directory with 0600 permissions', () => {
     const pkg = makePackage();
     const directory = join(scratch, 'continuity');
     const result = transportPackage(pkg, directory);
@@ -193,7 +193,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(verifyPackage(onDisk).valid).toBe(true);
   });
 
-  it('152: temporary artefacts are cleaned up, and a failure to clean is reported rather than hidden', () => {
+  it('P05-AC-152: temporary artefacts are cleaned up, and a failure to clean is reported rather than hidden', () => {
     const tmpFile = join(scratch, 'render-temp.md');
     writeFileSync(tmpFile, 'sensitive rendered prompt');
     const cleanup = cleanupTemporaryArtifacts([tmpFile]);
@@ -207,7 +207,7 @@ describe('CP-10 — portable continuation packages', () => {
     expect(second.removed).toEqual([missing]);
   });
 
-  it('153: untrusted context stays distinguishable — fenced, labelled and never merged into instructions', () => {
+  it('P05-AC-153: untrusted context stays distinguishable — fenced, labelled and never merged into instructions', () => {
     const pkg = makePackage({
       untrusted: [
         {

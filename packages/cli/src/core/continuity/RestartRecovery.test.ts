@@ -52,7 +52,7 @@ function realCheckpoints(dirName: string): CheckpointStore {
 }
 
 describe('CP-12 — restart recovery', () => {
-  it('171/172: interruption categories and recovery classifications are represented as closed sets', () => {
+  it('P05-AC-171/P05-AC-172: interruption categories and recovery classifications are represented as closed sets', () => {
     const plan = planRecovery(evidence());
     expect(plan.interruption).toBe('process_terminated');
     expect(plan.classification).toBe('resumable_safe');
@@ -69,7 +69,7 @@ describe('CP-12 — restart recovery', () => {
     expect(unknownProcess.interruption).toBe('process_unknown');
   });
 
-  it('173/174/178: real checkpoint, mission and attempt state drive the plan', () => {
+  it('P05-AC-173/P05-AC-174/P05-AC-178: real checkpoint, mission and attempt state drive the plan', () => {
     const store = realCheckpoints('ck-');
     const gathered = gatherEvidence({
       missionId: 'mission-12',
@@ -93,7 +93,7 @@ describe('CP-12 — restart recovery', () => {
     expect(plan.actions.some((a) => a.step === 'do not create a second attempt')).toBe(true);
   });
 
-  it('175/176/177: resource, waiting and reservation state are recovered, and expired reservations are released', () => {
+  it('P05-AC-175/P05-AC-176/P05-AC-177: resource, waiting and reservation state are recovered, and expired reservations are released', () => {
     const plan = planRecovery(evidence({
       resources: {
         available: true,
@@ -110,7 +110,7 @@ describe('CP-12 — restart recovery', () => {
     expect(plan.classification).toBe('resumable_with_reconciliation');
   });
 
-  it('180: unknown ownership blocks continuation, because two writers are not recoverable', () => {
+  it('P05-AC-180: unknown ownership blocks continuation, because two writers are not recoverable', () => {
     const plan = planRecovery(evidence({ ownership: { state: 'unknown', detail: 'process table unavailable' } }));
 
     expect(plan.mayContinue).toBe(false);
@@ -122,7 +122,7 @@ describe('CP-12 — restart recovery', () => {
     expect(plan.unknowns).toContain('process ownership');
   });
 
-  it('179: an interrupted handoff is recovered from the state it reached', () => {
+  it('P05-AC-179: an interrupted handoff is recovered from the state it reached', () => {
     const interruptedHandoff: HandoffRecord = {
       schemaVersion: 1,
       handoffId: 'handoff-1',
@@ -150,7 +150,7 @@ describe('CP-12 — restart recovery', () => {
     expect(plan.mayContinue).toBe(true);
   });
 
-  it('179/168: a handoff interrupted during ownership transfer with a corrupt checkpoint escalates instead of starting a third attempt', () => {
+  it('P05-AC-179/P05-AC-168: a handoff interrupted during ownership transfer with a corrupt checkpoint escalates instead of starting a third attempt', () => {
     const dangerous = planRecovery(evidence({
       checkpoints: { scanned: 3, problems: [], interrupted: [], latestResumableId: null, skipped: [] },
       handoff: {
@@ -167,14 +167,14 @@ describe('CP-12 — restart recovery', () => {
     expect(dangerous.attemptDecision).toBe('none');
   });
 
-  it('181: an interrupted validation is re-run rather than trusted', () => {
+  it('P05-AC-181: an interrupted validation is re-run rather than trusted', () => {
     const plan = planRecovery(evidence({ mission: { ...evidence().mission, validatingTaskIds: ['t4', 't5'] } }));
     const action = plan.actions.find((a) => a.step === 're-run validation for tasks that were validating');
     expect(action?.why).toContain('a partial validation result is not a result');
     expect(action?.why).toContain('t4, t5');
   });
 
-  it('182: cancelled tasks remain cancelled — recovery never reactivates them', () => {
+  it('P05-AC-182: cancelled tasks remain cancelled — recovery never reactivates them', () => {
     const plan = planRecovery(evidence({ mission: { ...evidence().mission, cancelledTaskIds: ['t7'] } }));
     expect(plan.preservedCancelledTaskIds).toEqual(['t7']);
     expect(plan.actions.some((a) => a.step === 'preserve cancelled tasks')).toBe(true);
@@ -182,7 +182,7 @@ describe('CP-12 — restart recovery', () => {
     expect(plan.actions.every((a) => !a.step.toLowerCase().includes('reactivate'))).toBe(true);
   });
 
-  it('183: recovery is idempotent — the same evidence yields the same plan, and applying it twice is a no-op', () => {
+  it('P05-AC-183: recovery is idempotent — the same evidence yields the same plan, and applying it twice is a no-op', () => {
     const first = planRecovery(evidence());
     const second = planRecovery(evidence());
     expect(first.recoveryId).toBe(second.recoveryId);
@@ -195,7 +195,7 @@ describe('CP-12 — restart recovery', () => {
     expect(appliedTwice.note).toContain('already applied');
   });
 
-  it('184: restart does not create duplicate active attempts', () => {
+  it('P05-AC-184: restart does not create duplicate active attempts', () => {
     const registry = new RecoveryRegistry();
     const first = registry.registerAttempt('mission-12', 'attempt-1');
     expect(first.registered).toBe(true);
@@ -209,7 +209,7 @@ describe('CP-12 — restart recovery', () => {
     expect(registry.registerAttempt('mission-12', 'attempt-1').registered).toBe(true);
   });
 
-  it('178: a corrupt or interrupted checkpoint blocks rather than resuming from nothing', () => {
+  it('P05-AC-178: a corrupt or interrupted checkpoint blocks rather than resuming from nothing', () => {
     const blocked = planRecovery(evidence({
       checkpoints: {
         scanned: 3, problems: ['ckpt-0002-abc.json: content hash mismatch'],
@@ -224,7 +224,7 @@ describe('CP-12 — restart recovery', () => {
     expect(interrupted.actions.some((a) => a.step === 'ignore interrupted captures')).toBe(true);
   });
 
-  it('192/193: waiting is preserved and a quota reset forces a recheck', () => {
+  it('P05-AC-192/P05-AC-193: waiting is preserved and a quota reset forces a recheck', () => {
     const waiting = planRecovery(evidence({
       resources: { ...evidence().resources, waitingFor: 'gemini-cli' },
       quotaResetObserved: true,

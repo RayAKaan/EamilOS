@@ -42,6 +42,20 @@ export interface PersistedAttempt {
   readonly attemptId: string;
   readonly recordedAt: number;
   readonly attempts: number;
+  /**
+   * EAM-P07 MD-012 (P07-D-12) — the process that holds this attempt, if one was recorded.
+   *
+   * Without this a later invocation has nothing to observe: it can see that "attempt-A" claims the
+   * mission but not WHICH process that is, so `livenessOf` could only ever answer 'unknown' and a dead
+   * attempt's claim was unreleasable. Absent for legacy records and for attempts that never launched a
+   * process, and its absence is reported rather than guessed at.
+   */
+  readonly processIdentity?: {
+    readonly pid: number;
+    readonly startTime?: string;
+    readonly bootId?: string;
+    readonly host?: string;
+  };
 }
 
 export interface AttemptClaim {
@@ -87,11 +101,19 @@ export class DurableAttemptRegistry {
     missionId: string,
     attemptId: string,
     livenessOf: (persisted: PersistedAttempt) => AttemptLiveness,
+    /**
+     * The process identity to record against this attempt (P07-D-12).
+     *
+     * Recorded at claim time because that is the only moment the caller knows which process will hold
+     * the attempt. A later invocation reads it back and can therefore actually observe the previous
+     * holder instead of declaring it unobservable.
+     */
+    processIdentity?: PersistedAttempt['processIdentity'],
   ): AttemptClaim {
     const active = this.activeAttemptsFor(missionId);
 
     if (active.length === 0) {
-      this.record(missionId, attemptId, 1);
+      this.record(missionId, attemptId, 1, processIdentity);
       return {
         accepted: true,
         heldBy: attemptId,
@@ -136,7 +158,7 @@ export class DurableAttemptRegistry {
       // as `ownership_unknown`, having itself created the ambiguity. Writing the end down is not an
       // assumption: the caller has just observed it.
       this.markEnded(missionId, heldBy);
-      this.record(missionId, attemptId, 1);
+      this.record(missionId, attemptId, 1, processIdentity);
       return {
         accepted: true,
         heldBy: attemptId,
@@ -181,6 +203,15 @@ export class DurableAttemptRegistry {
         attemptId: task.agentId.slice(`${ATTEMPT_PREFIX}${missionId}.`.length),
         recordedAt: task.timestamp,
         attempts: task.attempts,
+        /*
+         * EAM-P07 MD-012 (P07-D-12) — the identity MUST be carried through here.
+         *
+         * The first version of the fix recorded `processIdentity` at claim time but this projection
+         * dropped it, so `livenessOf` received a record with no identity and could only answer
+         * 'unknown' — the exact permanent-block defect, reintroduced one layer down. The counterfactual
+         * test is what caught it: the observation path was refused for a genuinely dead holder.
+         */
+        ...(task.processIdentity === undefined ? {} : { processIdentity: task.processIdentity }),
       }))
       .sort((a, b) => b.recordedAt - a.recordedAt);
   }
@@ -201,10 +232,17 @@ export class DurableAttemptRegistry {
       assignedNode: 'local',
       timestamp: existing?.timestamp ?? Date.now(),
       attempts: existing?.attempts ?? 1,
+      // The closed record keeps the identity it held, so the history remains attributable.
+      ...(existing?.processIdentity === undefined ? {} : { processIdentity: existing.processIdentity }),
     });
   }
 
-  private record(missionId: string, attemptId: string, attempts: number): void {
+  private record(
+    missionId: string,
+    attemptId: string,
+    attempts: number,
+    processIdentity?: PersistedAttempt['processIdentity'],
+  ): void {
     this.store.save({
       taskId: taskIdFor(missionId, attemptId),
       agentId: `${ATTEMPT_PREFIX}${missionId}.${attemptId}`,
@@ -213,6 +251,8 @@ export class DurableAttemptRegistry {
       assignedNode: 'local',
       timestamp: Date.now(),
       attempts,
+      // Stored so a later invocation can OBSERVE this holder rather than assume it is gone.
+      processIdentity,
     });
   }
 }

@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe('CP-06 — workspace and Git reconciliation', () => {
-  it('078/079/080/081/082: workspace, repository, worktree, branch and HEAD identity are captured from the actual repository', () => {
+  it('P05-AC-078/P05-AC-079/P05-AC-080/P05-AC-081/P05-AC-082: workspace, repository, worktree, branch and HEAD identity are captured from the actual repository', () => {
     const repo = makeRepo();
     repo.write('README.md', '# hello\n');
     const head = repo.commitAll('initial');
@@ -83,7 +83,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(state.gaps).toEqual([]);
   });
 
-  it('081/082: a detached HEAD has no branch, and the gap is recorded rather than the commit being reused as a branch name', () => {
+  it('P05-AC-081/P05-AC-082: a detached HEAD has no branch, and the gap is recorded rather than the commit being reused as a branch name', () => {
     const repo = makeRepo('detached');
     repo.write('a.txt', 'a\n');
     const head = repo.commitAll('c1');
@@ -97,7 +97,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(state.gaps.join(' ')).toContain('detached');
   });
 
-  it('083/084/085: staged, unstaged and untracked changes are represented separately and correctly classified', () => {
+  it('P05-AC-083/P05-AC-084/P05-AC-085: staged, unstaged and untracked changes are represented separately and correctly classified', () => {
     const repo = makeRepo('changes');
     repo.write('tracked.txt', 'original\n');
     repo.write('staged.txt', 'original\n');
@@ -117,7 +117,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(state.untracked[0]?.contentHash).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
-  it('086: a real merge conflict is detected and reported as a blocker', () => {
+  it('P05-AC-086: a real merge conflict is detected and reported as a blocker', () => {
     const repo = makeRepo('conflict');
     repo.write('shared.txt', 'base\n');
     repo.commitAll('base');
@@ -147,7 +147,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(blocksContinuation(divergences)).toBe(true);
   });
 
-  it('087/094: a moved HEAD, branch or worktree is detected as an unexpected change and blocks continuation', () => {
+  it('P05-AC-087/P05-AC-094: a moved HEAD, branch or worktree is detected as an unexpected change and blocks continuation', () => {
     const repo = makeRepo('moved');
     repo.write('a.txt', 'a\n');
     const before = repo.commitAll('first');
@@ -164,7 +164,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(blocksContinuation(divergences)).toBe(true);
   });
 
-  it('087: a file whose content changed without a new commit is reported, using the captured content hash', () => {
+  it('P05-AC-087: a file whose content changed without a new commit is reported, using the captured content hash', () => {
     const repo = makeRepo('dirty');
     repo.write('work.txt', 'v1\n');
     repo.commitAll('base');
@@ -181,7 +181,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(divergences.some((d) => d.kind === 'dirty_at_checkpoint' && d.severity === 'informational')).toBe(true);
   });
 
-  it('088/089: user and partial-attempt modifications are recorded, and a path leaving the workspace is refused before any write', () => {
+  it('P05-AC-088/P05-AC-089: user and partial-attempt modifications are recorded, and a path leaving the workspace is refused before any write', () => {
     const repo = makeRepo('preserve');
     repo.write('user.txt', 'the user was editing this\n');
     repo.commitAll('base');
@@ -199,7 +199,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(() => assertWithinWorkspace(repo.root, '/etc/passwd')).toThrow(/outside the workspace/);
   });
 
-  it('090: the module provides no destructive Git recovery — the prohibition is structural, not a convention', () => {
+  it('P05-AC-090: the module provides no destructive Git recovery — the prohibition is structural, not a convention', () => {
     const destructive = [
       'resetHard', 'reset', 'clean', 'discard', 'revert', 'forceCheckout',
       'deleteBranch', 'stash', 'stashPop', 'checkoutFile', 'restore',
@@ -223,7 +223,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     ]);
   });
 
-  it('091: a non-Git workspace is supported, with git state explicitly absent rather than fabricated', () => {
+  it('P05-AC-091: a non-Git workspace is supported, with git state explicitly absent rather than fabricated', () => {
     const dir = mkdtempSync(join(tmpdir(), 'eamilos-cp06-norepo-'));
     created.push(dir);
     writeFileSync(join(dir, 'file.txt'), 'content\n');
@@ -240,7 +240,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(state.gaps.join(' ')).toContain('not a git repository');
   });
 
-  it('091: an unknown cleanliness never lets a caller believe the tree is clean', () => {
+  it('P05-AC-091: an unknown cleanliness never lets a caller believe the tree is clean', () => {
     const dir = mkdtempSync(join(tmpdir(), 'eamilos-cp06-unknown-'));
     created.push(dir);
     const unknown = captureWorkspaceState({ now: NOW, root: dir });
@@ -252,7 +252,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(blocksContinuation(divergences)).toBe(true);
   });
 
-  it('092: stale validation evidence is detected for the three distinct reasons it goes stale', () => {
+  it('P05-AC-092: stale validation evidence is detected for the three distinct reasons it goes stale', () => {
     const repo = makeRepo('stale');
     repo.write('a.txt', 'a\n');
     const head = repo.commitAll('base');
@@ -275,7 +275,7 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(staleEvidence([{ id: 'v9', check: 'tests', outcome: 'not_run' }], clean)[0]?.reason).toContain('did not run');
   });
 
-  it('093: an unknown workspace state blocks continuation, so unsafe conditions cannot be resumed past', () => {
+  it('P05-AC-093: an unknown workspace state blocks continuation, so unsafe conditions cannot be resumed past', () => {
     const dir = mkdtempSync(join(tmpdir(), 'eamilos-cp06-block-'));
     created.push(dir);
     const state = captureWorkspaceState({ now: NOW, root: dir });

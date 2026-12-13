@@ -61,7 +61,7 @@ const evidence: ValidationEvidenceInput[] = [
 ];
 
 describe('CP-07 — context reconstruction', () => {
-  it('095: reconstruction is a function of authoritative state alone — there is no parameter that could carry a conversation', () => {
+  it('P05-AC-095: reconstruction is a function of authoritative state alone — there is no parameter that could carry a conversation', () => {
     const result = reconstructContext({ state: state(), workspace, evidence });
     // The input type has no conversation, transcript or message field; the assertion is on behaviour:
     // the same state produces the same text, twice, with nothing carried over between calls.
@@ -70,14 +70,14 @@ describe('CP-07 — context reconstruction', () => {
     expect(result.usable).toBe(true);
   });
 
-  it('096/097: the objective and the current task appear, labelled with their source', () => {
+  it('P05-AC-096/P05-AC-097: the objective and the current task appear, labelled with their source', () => {
     const result = reconstructContext({ state: state(), workspace, evidence });
     expect(result.text).toContain('Deliver Phase 05 continuity');
     expect(result.text).toContain('t1: Wire the handoff coordinator');
     expect(result.text).toContain('state: READY');
   });
 
-  it('098/119: mandatory constraints are included, and an unmet acceptance criterion is treated as mandatory', () => {
+  it('P05-AC-098/P05-AC-119: mandatory constraints are included, and an unmet acceptance criterion is treated as mandatory', () => {
     const result = reconstructContext({ state: state(), workspace, evidence });
     expect(result.text).toContain('Never force-push or rewrite history.');
     expect(result.manifest.sections.find((s) => s.section === 'mandatory-constraints')?.itemCount).toBe(1);
@@ -88,26 +88,26 @@ describe('CP-07 — context reconstruction', () => {
     expect(metEntry?.priority).toBe('authoritative');
   });
 
-  it('099/100: acceptance criteria and effective decisions are present with their identifiers', () => {
+  it('P05-AC-099/P05-AC-100: acceptance criteria and effective decisions are present with their identifiers', () => {
     const result = reconstructContext({ state: state(), workspace, evidence });
     expect(result.text).toContain('ac1 [unmet]');
     expect(result.text).toContain('d1: Use SQLite for memory.');
   });
 
-  it('101/102: workspace state and validation evidence are included, with cleanliness stated explicitly', () => {
+  it('P05-AC-101/P05-AC-102: workspace state and validation evidence are included, with cleanliness stated explicitly', () => {
     const result = reconstructContext({ state: state(), workspace, evidence });
     expect(result.text).toContain(`workspace: ${workspace.identity.workspaceId}`);
     expect(result.text).toContain('cleanliness: unknown');
     expect(result.text).toContain('tsc --noEmit: pass (verified');
   });
 
-  it('103: remaining work is included, listing only open requirements', () => {
+  it('P05-AC-103: remaining work is included, listing only open requirements', () => {
     const result = reconstructContext({ state: state(), workspace, evidence });
     expect(result.text).toContain('P05-AC-095');
     expect(result.text).not.toContain('P05-AC-096');
   });
 
-  it('104/105: a lower-authority decision superseding a higher-authority one is reported, not silently applied', () => {
+  it('P05-AC-104/P05-AC-105: a lower-authority decision superseding a higher-authority one is reported, not silently applied', () => {
     const withConflict = state({
       decisions: [
         { id: 'd1', text: 'Use SQLite for memory.', provenance: { ...user, authority: 'system_authority' }, supersedes: null, supersededBy: 'd2', effective: false },
@@ -123,7 +123,7 @@ describe('CP-07 — context reconstruction', () => {
     expect(result.text).toContain('Use a JSON file instead.');
   });
 
-  it('106: missing mandatory context is detected and blocks continuation', () => {
+  it('P05-AC-106: missing mandatory context is detected and blocks continuation', () => {
     const empty = buildEngineeringState({
       missionId: 'mission-empty',
       objective: { text: '   ', provenance: user },
@@ -144,7 +144,7 @@ describe('CP-07 — context reconstruction', () => {
     expect(result.manifest.missing.find((m) => m.section === 'workspace-state')?.reason).toContain('not a git repository');
   });
 
-  it('093/091: an unreadable repository blocks continuation, while a non-repository workspace does not', () => {
+  it('P05-AC-093/P05-AC-091: an unreadable repository blocks continuation, while a non-repository workspace does not', () => {
     const repoRoot = mkdtempSync(join(tmpdir(), 'eamilos-cp07-repo-'));
     try {
       execFileSync('git', ['init', '-q'], { cwd: repoRoot });
@@ -163,14 +163,14 @@ describe('CP-07 — context reconstruction', () => {
     }
   });
 
-  it('107: relevance selection is deterministic — identical input yields byte-identical output across instances', () => {
+  it('P05-AC-107: relevance selection is deterministic — identical input yields byte-identical output across instances', () => {
     const a = reconstructContext({ state: state(), workspace, evidence });
     const b = reconstructContext({ state: state(), workspace, evidence });
     expect(a.text).toBe(b.text);
     expect(JSON.stringify(a.manifest.entries)).toBe(JSON.stringify(b.manifest.entries));
   });
 
-  it('108/109: a manifest is generated and every exclusion carries a reason', () => {
+  it('P05-AC-108/P05-AC-109: a manifest is generated and every exclusion carries a reason', () => {
     const result = reconstructContext({
       state: state(),
       workspace,
@@ -184,7 +184,7 @@ describe('CP-07 — context reconstruction', () => {
     }
   });
 
-  it('110: unauthorized context cannot enter — inferred claims are marked as such and never presented as verified', () => {
+  it('P05-AC-110: unauthorized context cannot enter — inferred claims are marked as such and never presented as verified', () => {
     const result = reconstructContext({
       state: state(),
       workspace,
@@ -200,7 +200,7 @@ describe('CP-08 — context budgeting', () => {
     id, section: 'test', priority, content, dedupeKey: `k-${id}`, sequence: 0, ...extra,
   });
 
-  it('111/112: known and unknown capacity are both representable, and unknown is not treated as unlimited', () => {
+  it('P05-AC-111/P05-AC-112: known and unknown capacity are both representable, and unknown is not treated as unlimited', () => {
     const known = prepareContext([item('a', 'optional', 'x'.repeat(100))], { capacity: { tokens: 5, source: 'declared' } });
     expect(known.capacity.tokens).toBe(5);
     expect(known.included).toHaveLength(0);
@@ -213,7 +213,7 @@ describe('CP-08 — context budgeting', () => {
     expect(unknown.usage.basis).toBe('estimated');
   });
 
-  it('113: measured usage and estimated usage are never conflated in one field', () => {
+  it('P05-AC-113: measured usage and estimated usage are never conflated in one field', () => {
     const measured = measureUsage('one two three', { count: () => 3 }, charBasedEstimator);
     expect(measured.measuredTokens).toBe(3);
     expect(measured.estimatedTokens).toBeNull();
@@ -228,7 +228,7 @@ describe('CP-08 — context budgeting', () => {
     expect(neither.basis).toBe('unavailable');
   });
 
-  it('114: priorities are established — mandatory survives a budget that excludes everything optional', () => {
+  it('P05-AC-114: priorities are established — mandatory survives a budget that excludes everything optional', () => {
     const prepared = prepareContext(
       [
         item('m', 'mandatory', 'MANDATORY CONSTRAINT'),
@@ -242,7 +242,7 @@ describe('CP-08 — context budgeting', () => {
     expect(isUsable(prepared)).toBe(true);
   });
 
-  it('115: deduplication is deterministic and keeps the highest-priority occurrence', () => {
+  it('P05-AC-115: deduplication is deterministic and keeps the highest-priority occurrence', () => {
     const prepared = prepareContext(
       [
         item('low', 'optional', 'same text', { dedupeKey: 'shared', sequence: 5 }),
@@ -254,7 +254,7 @@ describe('CP-08 — context budgeting', () => {
     expect(prepared.manifest.find((m) => m.id === 'low')?.reason).toContain('duplicate of high');
   });
 
-  it('116: superseded context is excluded before budgeting, so it cannot consume capacity', () => {
+  it('P05-AC-116: superseded context is excluded before budgeting, so it cannot consume capacity', () => {
     const prepared = prepareContext(
       [
         item('old', 'authoritative', 'OLD DECISION '.repeat(50), { supersededBy: 'new' }),
@@ -266,7 +266,7 @@ describe('CP-08 — context budgeting', () => {
     expect(prepared.manifest.find((m) => m.id === 'old')?.reason).toContain('superseded by new');
   });
 
-  it('117/118: large logs are bounded, and an artifact reference is inlined as a pointer rather than content', () => {
+  it('P05-AC-117/P05-AC-118: large logs are bounded, and an artifact reference is inlined as a pointer rather than content', () => {
     const log = item('log', 'optional', 'LINE\n'.repeat(2000));
     const prepared = prepareContext([log], { capacity: { tokens: 100000, source: 'declared' }, maxLogChars: 100 });
     const bounded = prepared.included[0]!;
@@ -282,7 +282,7 @@ describe('CP-08 — context budgeting', () => {
     expect(referenced.manifest[0]?.decision).toBe('referenced');
   });
 
-  it('119/120: mandatory context is never truncated — an impossible budget is refused loudly, not satisfied cheaply', () => {
+  it('P05-AC-119/P05-AC-120: mandatory context is never truncated — an impossible budget is refused loudly, not satisfied cheaply', () => {
     const prepared = prepareContext(
       [item('m', 'mandatory', 'CRITICAL: '.repeat(100))],
       { capacity: { tokens: 10, source: 'declared' } },
@@ -295,7 +295,7 @@ describe('CP-08 — context budgeting', () => {
     expect(isUsable(prepared)).toBe(false);
   });
 
-  it('121/122: summarisation respects policy, and when it is used the original is preserved by reference', () => {
+  it('P05-AC-121/P05-AC-122: summarisation respects policy, and when it is used the original is preserved by reference', () => {
     const candidate = item('long', 'supporting', 'word '.repeat(400));
 
     const disallowed = prepareContext([candidate], {
@@ -317,7 +317,7 @@ describe('CP-08 — context budgeting', () => {
     expect(allowed.manifest[0]?.reason).toContain('original preserved');
   });
 
-  it('123: reduction is measured, not asserted', () => {
+  it('P05-AC-123: reduction is measured, not asserted', () => {
     const prepared = prepareContext(
       [item('a', 'optional', 'x'.repeat(4000))],
       { capacity: { tokens: 10, source: 'declared' } },
@@ -326,7 +326,7 @@ describe('CP-08 — context budgeting', () => {
     expect(prepared.reductions.tokensSaved).toBeGreaterThan(0);
   });
 
-  it('124: preparation operates with no external intelligence — no summariser, no counter, no network', () => {
+  it('P05-AC-124: preparation operates with no external intelligence — no summariser, no counter, no network', () => {
     const prepared = prepareContext(
       [item('a', 'mandatory', 'A'), item('b', 'optional', 'B'.repeat(100))],
       { capacity: { tokens: 5, source: 'declared' } },
