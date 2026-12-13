@@ -1087,6 +1087,14 @@ export function registerMissionCommand(program: Command): void {
       const record = await missionControl().integrate(missionId, { target: options.target });
       if (options.json) return output(record, true);
 
+      // Integration is approval-gated: report the pending request and change nothing.
+      if ('approvalRequired' in record) {
+        console.log(`Approval required: ${record.approvalRequired.id} (${record.approvalRequired.action})`);
+        console.log(`  ${record.approvalRequired.reason}`);
+        console.log('  Nothing has been integrated.');
+        return;
+      }
+
       console.log(`Integrating into '${record.target}'`);
       console.log(`Order: ${record.order.join(' -> ') || '(none)'}`);
       if (record.integrated.length > 0) {

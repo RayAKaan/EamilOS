@@ -241,11 +241,37 @@ export class MissionControl {
    * The ordinary entry point: `mission integrate` calls this, and it goes through the same driver
    * the runtime uses, so the worktrees it integrates are the ones the attempts actually worked in.
    */
+  /**
+   * MD-014 WP-07 — integration is an approval-gated action.
+   *
+   * `integrate` merged every completed attempt into a branch and never consulted the approval store, so a
+   * mission whose policy said `requireApprovalFor: ['PUSH']` still wrote to `main`. Integration is precisely
+   * the moment work leaves the mission's own worktree and becomes shared history, which is what `PUSH`
+   * governs; the gate therefore reuses `ensureControlApproval` rather than introducing a second approval
+   * authority.
+   *
+   * Refusal returns the pending request instead of throwing after a partial merge: nothing is integrated
+   * until the approval exists, so a refused call leaves the repository untouched.
+   */
   async integrate(
     missionId: string,
     options: { readonly target?: string } = {},
-  ): Promise<import('../integration/ChangesetIntegration.js').IntegrationRecord> {
+  ): Promise<
+    | import('../integration/ChangesetIntegration.js').IntegrationRecord
+    | { readonly approvalRequired: { readonly id: string; readonly action: string; readonly reason: string } }
+  > {
     const snapshot = this.missions.snapshot(missionId);
+    const policy = await this.getPolicy(missionId);
+    const pending = await this.ensureControlApproval(
+      missionId,
+      policy,
+      'PUSH',
+      undefined,
+      `Human approval required before integrating ${missionId} into ${options.target ?? 'main'}.`,
+    );
+    if (pending) {
+      return { approvalRequired: { id: pending.id, action: pending.action, reason: pending.reason } };
+    }
     const driver = this.driverFor(snapshot.mission.workingDir);
     return driver.integrate(missionId, {
       repositoryRoot: snapshot.mission.workingDir,
