@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'events';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type http from 'http';
@@ -29,6 +30,8 @@ import {
   parseMessage,
 } from './protocol.js';
 import { NodeCapabilityScanner } from './NodeCapabilityScanner.js';
+import { ExplainableError } from '../errors/ExplainableError.js';
+import { createServer as createHttpsServer } from 'node:https';
 
 type EventHandler = (...args: unknown[]) => void;
 
@@ -87,8 +90,15 @@ export class NetworkManager extends EventEmitter {
   }
 
   private validateTLS(address: string): void {
+    /**
+     * MD-014 WP-07 — this used a `require()` in ESM source.
+     *
+     * `require` does not exist in an ES module, so the refusal did not report INSECURE_CONNECTION: it threw
+     * `ReferenceError: require is not defined`. The security check still refused the connection, so it did not
+     * fail open — but the operator got a stack trace instead of the reason and the fix, which is precisely the
+     * case ExplainableError exists for.
+     */
     if (this.config.security.requireTLS && address.startsWith('ws://')) {
-      const { ExplainableError } = require('../errors/ExplainableError.js');
       throw new ExplainableError({
         code: 'INSECURE_CONNECTION',
         title: 'TLS Required',
@@ -197,12 +207,106 @@ export class NetworkManager extends EventEmitter {
     this.updateNodeMetrics(nodeId, success, latencyMs);
   }
 
+  /**
+   * MD-014 WP-07 — the controller side existed as an event emission only.
+   *
+   * `startController` announced a port and opened nothing, so a controller could "start" successfully while no
+   * worker could ever connect to it. It now listens, with the same TLS rule the dial side enforces: a
+   * controller told to require TLS must not accept plaintext, so it refuses to start without a certificate
+   * rather than accepting `ws://` while believing it is secure.
+   */
   async startController(port?: number): Promise<void> {
     if (this.role !== 'controller') {
       throw new Error('Cannot start controller on a worker node');
     }
 
-    this.emit('network:controller-started', { port: port || this.config.worker?.port || 7890 });
+    const resolvedPort = port ?? this.config.worker?.port ?? 7890;
+    const host = this.config.worker?.host ?? '0.0.0.0';
+    const tls = this.resolveTlsOptions();
+
+    return new Promise((resolve, reject) => {
+      /**
+       * An explicit HTTPS server, not TLS options handed to `ws`.
+       *
+       * Passing `key`/`cert` to `WebSocketServer` alongside `port` does not create a TLS listener in the
+       * version in use: the socket came back unencrypted and a plaintext client completed the upgrade while
+       * the controller believed it required TLS. Constructing the HTTPS server here makes the transport
+       * unambiguous — a plaintext client fails the TLS handshake and never reaches HTTP.
+       */
+      const httpsServer = tls === undefined ? undefined : createHttpsServer(tls);
+      const wss =
+        httpsServer === undefined
+          ? new WebSocketServer({ host, port: resolvedPort })
+          : // `ws` refuses `server` together with `host`/`port`/`path`: the HTTPS server owns the bind.
+            new WebSocketServer({ server: httpsServer });
+
+      if (httpsServer !== undefined) httpsServer.listen(resolvedPort, host);
+      wss.on('listening', () => {
+        this.wss = wss;
+        this.emit('network:controller-started', { port: resolvedPort, host, tls: tls !== undefined });
+        resolve();
+      });
+
+      wss.on('error', (err: NodeJS.ErrnoException) => {
+        if (err.code === 'EADDRINUSE') {
+          reject(new Error(`Port ${resolvedPort} is already in use — is another eamilos controller already running?`));
+        } else {
+          reject(err);
+        }
+      });
+
+      wss.on('connection', (socket: WebSocket, request: http.IncomingMessage, ...rest: unknown[]) => {
+        /**
+         * MD-014 WP-07 — a TLS controller must not accept a plaintext client.
+         *
+         * `ws` completes the HTTP upgrade and THEN emits `connection`. With a `server` option the socket is
+         * already a TLSSocket; without one, the same `WebSocketServer` happily serves a plaintext upgrade. A
+         * plaintext client therefore reached this handler and only failed later at authentication — and since
+         * authentication is a capability check, not a confidentiality check, the downgrade would be invisible
+         * to the message layer. Refusing here is the only place the transport can be inspected.
+         */
+        if (tls !== undefined) {
+          const underlying = (request.socket as { encrypted?: boolean }).encrypted;
+          // Belt and braces: with an HTTPS server this is always true, and if it ever is not, the connection
+          // is refused rather than served in plaintext under a TLS-required policy.
+          if (underlying !== true) {
+            this.emit('network:plaintext-refused', {
+              remoteAddress: request.socket.remoteAddress,
+              reason: 'controller requires TLS but the client connected in plaintext',
+            });
+            socket.close(1002, 'TLS required');
+            return;
+          }
+        }
+        void rest;
+        this.handleIncomingConnection(socket, request);
+      });
+    });
+  }
+
+  /**
+   * TLS options for the server side, read from the certificate paths the config already declared.
+   *
+   * `requireTLS` without a certificate is a configuration contradiction: the operator asked for confidentiality
+   * and supplied nothing to provide it with. Refusing is the only honest answer — silently serving plaintext
+   * under `requireTLS: true` would be a downgrade that reports itself as secure.
+   */
+  private resolveTlsOptions(): { cert: Buffer; key: Buffer } | undefined {
+    const certPath = this.config.security.tlsCertPath;
+    const keyPath = this.config.security.tlsKeyPath;
+    if (certPath === undefined && keyPath === undefined) {
+      if (this.config.security.requireTLS) {
+        throw new Error(
+          'security.requireTLS is set but no tlsCertPath/tlsKeyPath is configured: refusing to serve plaintext ' +
+            'while claiming to require TLS. Supply a certificate or unset requireTLS.',
+        );
+      }
+      return undefined;
+    }
+    if (certPath === undefined || keyPath === undefined) {
+      throw new Error('tlsCertPath and tlsKeyPath must both be configured, or neither.');
+    }
+    return { cert: readFileSync(certPath), key: readFileSync(keyPath) };
   }
 
   async startWorker(port?: number): Promise<void> {
@@ -214,11 +318,22 @@ export class NetworkManager extends EventEmitter {
     const host = this.config.worker?.host || '0.0.0.0';
 
     return new Promise((resolve, reject) => {
-      const wss = new WebSocketServer({ host, port: resolvedPort });
+      /**
+       * The worker listens with the same transport rule as the controller: a worker told to require TLS serves
+       * TLS, and does not come up in plaintext because the option was only checked on the dial side.
+       */
+      const tls = this.resolveTlsOptions();
+      const httpsServer = tls === undefined ? undefined : createHttpsServer(tls);
+      const wss =
+        httpsServer === undefined
+          ? new WebSocketServer({ host, port: resolvedPort })
+          : // `ws` refuses `server` together with `host`/`port`/`path`: the HTTPS server owns the bind.
+            new WebSocketServer({ server: httpsServer });
+      if (httpsServer !== undefined) httpsServer.listen(resolvedPort, host);
 
       wss.on('listening', () => {
         this.wss = wss;
-        this.emit('network:worker-started', { port: resolvedPort, host });
+        this.emit('network:worker-started', { port: resolvedPort, host, tls: tls !== undefined });
         resolve();
       });
 
