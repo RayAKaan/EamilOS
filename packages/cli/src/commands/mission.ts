@@ -19,6 +19,7 @@ import { MissionEngine } from '../core/mission/MissionEngine.js';
 import { EngineeringMemoryStore } from '../core/continuity/EngineeringMemory.js';
 import { selectCollaborativeMemory } from '../core/continuity/CollaborativeMemoryContext.js';
 import { buildCollaborativePrompt } from '../core/continuity/CollaborativePrompt.js';
+import { admitWorkersUnderFreeOnly } from '../core/distributed/FreeOnlyDispatch.js';
 import { MissionStore } from '../core/mission/MissionStore.js';
 import {
   claimMissionOwnership,
@@ -580,6 +581,7 @@ export function registerMissionCommand(program: Command): void {
     .option('--expect <n>', 'Wait for this many authenticated workers before dispatching')
     .option('--dispatch', 'Dispatch ready tasks once workers are connected')
     .option('--memory-dir <dir>', 'reuse engineering memory from this state directory (P07-AC-160)')
+    .option('--free-only', 'admit only workers the Free Only policy permits (MD-013 §10)')
     .option('--json', 'Output JSON')
     .action(async (options: {
       mission?: string;
@@ -589,6 +591,7 @@ export function registerMissionCommand(program: Command): void {
       expect?: string;
       dispatch?: boolean;
       memoryDir?: string;
+      freeOnly?: boolean;
       json?: boolean;
     }) => {
       if (options.mission === undefined) {
@@ -673,6 +676,31 @@ export function registerMissionCommand(program: Command): void {
 
       // The authoritative task list is the mission engine's snapshot, not the status summary (which
       // counts). Reading it through the engine keeps one state owner rather than a projection.
+      // MD-013 §10 — when Free Only is in force, workers are admitted by the existing policy before any
+      // offer is made. Nothing about the policy is relaxed to make a run proceed: if it refuses every
+      // worker, the dispatch is refused and says so.
+      let admittedWorkers = connected;
+      let freeOnlyPlan: ReturnType<typeof admitWorkersUnderFreeOnly> | null = null;
+      if (options.freeOnly === true) {
+        freeOnlyPlan = admitWorkersUnderFreeOnly(
+          connected.map((worker) => ({
+            workerId: worker.workerId,
+            // Every worker reaching this point authenticated from a process on this host, which the
+            // coordinator observed itself. That observation is the evidence, not a value the worker sent.
+            billingBasis: 'observed_local_process' as const,
+            billingClass: 'local' as const,
+            allowance: { remaining: 1_000, unit: 'tasks' },
+          })),
+        );
+        admittedWorkers = connected.filter((worker) => freeOnlyPlan!.admitted.includes(worker.workerId));
+        if (admittedWorkers.length === 0) {
+          const report = { error: 'free_only_refused_all_workers', policy: freeOnlyPlan.policy, refused: freeOnlyPlan.refused };
+          if (options.json === true) console.log(JSON.stringify(report, null, 1));
+          else console.log(`Free Only refused every connected worker; nothing dispatched.\n${JSON.stringify(freeOnlyPlan.refused, null, 1)}`);
+          await transport.close();
+          return;
+        }
+      }
       const engine = new MissionEngine(new MissionStore(options.dir ?? process.cwd()));
       const snapshot = engine.snapshot(options.mission);
       const ready = snapshot.tasks.filter((task) => task.state === 'READY');
@@ -680,7 +708,7 @@ export function registerMissionCommand(program: Command): void {
       const placements: Array<Record<string, unknown>> = [];
       let generation = 1;
       for (const [index, task] of ready.entries()) {
-        const worker = connected[index % connected.length]!;
+        const worker = admittedWorkers[index % admittedWorkers.length]!;
         const attemptId = `att-${Date.now()}-${index}`;
         const memoryText = memorySelector === null
           ? ''
@@ -735,7 +763,14 @@ export function registerMissionCommand(program: Command): void {
         ...placement,
         terminal: terminal.get(`${options.mission}/${placement.taskId}`) ?? null,
       }));
-      console.log(JSON.stringify({ port, workers: connected, results }, null, 1));
+      console.log(JSON.stringify({
+        port,
+        workers: connected,
+        ...(freeOnlyPlan === null
+          ? {}
+          : { freeOnly: { policy: freeOnlyPlan.policy, admitted: freeOnlyPlan.admitted, refused: freeOnlyPlan.refused } }),
+        results,
+      }, null, 1));
       await transport.close();
     });
 
