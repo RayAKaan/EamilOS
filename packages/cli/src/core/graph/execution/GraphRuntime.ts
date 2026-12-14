@@ -41,6 +41,18 @@ import { statePath } from '../../stateRoot.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+const ELEVATED_INTERPRETERS = new Set([
+  'sh', 'bash', 'dash', 'zsh', 'fish', 'ksh', 'csh', 'tcsh',
+  'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe',
+  'python', 'python2', 'python3', 'python.exe', 'python3.exe', 'node', 'node.exe',
+  'deno', 'bun', 'ruby', 'perl', 'php', 'lua', 'rscript', 'julia', 'java', 'jshell',
+]);
+
+function requiresElevatedCommandConsent(executable: string): boolean {
+  const leaf = executable.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? executable.toLowerCase();
+  return ELEVATED_INTERPRETERS.has(leaf) || /^python(?:3?\.\d+)?(?:\.exe)?$/.test(leaf);
+}
+
 export interface StartGraphOptions {
   readonly revisionId: string;
   /** Distinguishes repeated starts from distinct ones. Required: guessing an identity is how duplicates happen. */
@@ -348,7 +360,9 @@ export class GraphRuntime {
       permissions: [...new Set(options.permissions ?? [])].sort(),
       authorizedCommandInvocations: plan.tasks.flatMap((task) => {
         if (task.nodeType !== 'command.run' || typeof task.configuration.command !== 'string'
-          || !(options.permissions ?? []).includes(`command.run:${task.configuration.command}`)) return [];
+          || !(options.permissions ?? []).includes(`command.run:${task.configuration.command}`)
+          || (requiresElevatedCommandConsent(task.configuration.command)
+            && !(options.permissions ?? []).includes(`command.run:elevated:${task.configuration.command}`))) return [];
         const args = Array.isArray(task.configuration.args) ? task.configuration.args : [];
         if (args.some((arg) => typeof arg !== 'string')) return [];
         return [{ nodeId: task.nodeId, executable: task.configuration.command, argumentFingerprint: sha256(canonicalJson(args)) }];
@@ -915,6 +929,15 @@ export class GraphRuntime {
             break;
           }
           const commandArgumentFingerprint = sha256(canonicalJson(args));
+          if (requiresElevatedCommandConsent(command)
+            && !(record.permissions ?? []).includes(`command.run:elevated:${command}`)) {
+            blockedReason = `${compiled.name}: execution refused; broad shell/interpreter execution requires a separate elevated consent grant`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            continueScheduling = true;
+            stopThisPass = true;
+            break;
+          }
           const invocationAuthorized = (record.authorizedCommandInvocations ?? []).some((grant) =>
             grant.nodeId === compiled.nodeId && grant.executable === command && grant.argumentFingerprint === commandArgumentFingerprint);
           if (!invocationAuthorized) {

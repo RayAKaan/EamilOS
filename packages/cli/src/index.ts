@@ -537,10 +537,9 @@ program.addCommand(createMultiAgentCommands());
     .option('--key <key>', 'Idempotency key; the same key never starts a second mission')
     .option('--workspace <dir>', 'Workspace root', process.cwd())
     .option('--allow-command <executable>', 'Explicitly authorize a command.run executable (repeatable)', (value: string, previous: string[]) => [...previous, value], [])
+    .option('--allow-interpreter <executable>', 'Separately authorize broad shell/interpreter execution (repeatable)', (value: string, previous: string[]) => [...previous, value], [])
     .option('--json', 'Output JSON')
-    .action(async (options: { revision?: string; key?: string; workspace?: string; permissions?: string[]; json?: boolean }) => {
-      try { await workflowRun(options); } catch (error) { handleFatalError(error); }
-    });
+    .action(async (options: { revision?: string; key?: string; workspace?: string; allowCommand?: string[]; allowInterpreter?: string[]; json?: boolean }) => { try { await workflowRun({ ...options, permissions: options.allowCommand, elevatedPermissions: options.allowInterpreter }); } catch (error) { handleFatalError(error); } });
   workflowCommand
     .command('approvals <graphExecutionId>')
     .description('List the authoritative approval requests for a graph execution')

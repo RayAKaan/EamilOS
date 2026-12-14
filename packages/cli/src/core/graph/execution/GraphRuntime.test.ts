@@ -694,7 +694,7 @@ describe('typed artifact admission and verification', () => {
       inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
     };
     const revision = graphs.publish(document, NOW);
-    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'artifact-verification', workspaceRoot: workspace, permissions: [`command.run:${command}`] });
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'artifact-verification', workspaceRoot: workspace, permissions: [`command.run:${command}`, `command.run:elevated:${command}`] });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
     const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
     expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
@@ -724,7 +724,7 @@ describe('typed artifact admission and verification', () => {
       ], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
     };
     const tamperRevision = graphs.publish(tamperDoc, NOW);
-    const tamperStart = await runtime.start({ revisionId: tamperRevision.id, idempotencyKey: 'artifact-tamper', workspaceRoot: workspace, permissions: [`command.run:${command}`] });
+    const tamperStart = await runtime.start({ revisionId: tamperRevision.id, idempotencyKey: 'artifact-tamper', workspaceRoot: workspace, permissions: [`command.run:${command}`, `command.run:elevated:${command}`] });
     expect((await runtime.run(tamperStart.graphExecutionId, { workingDir: workspace })).state).toBe('WAITING');
     writeFileSync(join(workspace, 'result.txt'), 'ALTERED_AFTER_ADMISSION');
     const tamperResult = await runtime.resume(tamperStart.graphExecutionId, wait.id, { workingDir: workspace });
@@ -863,12 +863,27 @@ describe('permission-bound command node', () => {
     expect(refused.accepted).toBe(true);
     const refusedSummary = await runtime.run(refused.graphExecutionId);
     expect(refusedSummary.state).toBe('BLOCKED');
-    expect(refusedSummary.blockedReason).toContain('did not authorize this exact executable and argument vector');
+    expect(refusedSummary.blockedReason).toContain('requires a separate elevated consent grant');
     expect(missions.snapshot(refused.missionId!).tasks[0]?.state).toBe('BLOCKED');
+
+    const elevatedRefused = await runtime.start({
+      revisionId: revision.id, idempotencyKey: 'command-without-elevated-grant', workspaceRoot: workspace,
+      permissions: [`command.run:${command}`],
+    });
+    const elevatedRefusedSummary = await runtime.run(elevatedRefused.graphExecutionId);
+    expect(elevatedRefusedSummary.state).toBe('BLOCKED');
+    expect(elevatedRefusedSummary.blockedReason).toContain('requires a separate elevated consent grant');
+    const exactRefused = await runtime.start({
+      revisionId: revision.id, idempotencyKey: 'command-elevated-without-exact-grant', workspaceRoot: workspace,
+      permissions: [`command.run:elevated:${command}`],
+    });
+    const exactRefusedSummary = await runtime.run(exactRefused.graphExecutionId);
+    expect(exactRefusedSummary.state).toBe('BLOCKED');
+    expect(exactRefusedSummary.blockedReason).toContain('did not authorize this exact executable and argument vector');
 
     const authorized = await runtime.start({
       revisionId: revision.id, idempotencyKey: 'command-explicit-grant', workspaceRoot: workspace,
-      permissions: [`command.run:${command}`],
+      permissions: [`command.run:${command}`, `command.run:elevated:${command}`],
     });
     expect(authorized.accepted).toBe(true);
     expect(executions.get(authorized.graphExecutionId)?.authorizedCommandInvocations).toEqual([{

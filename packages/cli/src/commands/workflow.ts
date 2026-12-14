@@ -27,6 +27,7 @@ export interface WorkflowCommandOptions {
   skillId?: string;
   name?: string;
   permissions?: string[];
+  elevatedPermissions?: string[];
   reason?: string;
   actor?: string;
   approvalRevision?: number;
@@ -75,7 +76,10 @@ export async function workflowRun(options: WorkflowCommandOptions = {}): Promise
 
   const workspace = options.workspace ?? process.cwd();
   const runtime = new GraphRuntime();
-  const start = await runtime.start({ revisionId, idempotencyKey: options.key, workspaceRoot: workspace, permissions: (options.permissions ?? []).map((command) => `command.run:${command}`) });
+  const start = await runtime.start({ revisionId, idempotencyKey: options.key, workspaceRoot: workspace, permissions: [
+    ...(options.permissions ?? []).map((command) => `command.run:${command}`),
+    ...(options.elevatedPermissions ?? []).map((command) => `command.run:elevated:${command}`),
+  ] });
 
   if (!start.accepted) {
     if (options.json) {
