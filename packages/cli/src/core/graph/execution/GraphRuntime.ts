@@ -397,7 +397,7 @@ export class GraphRuntime {
    * passes it to the scheduler, which passes it to the harness. Skill delivery therefore happens on the same path
    * as every other prompt, not on a parallel one.
    */
-  async run(graphExecutionId: string, options: { maxPasses?: number; timeoutMs?: number; workingDir?: string } = {}): Promise<GraphRunSummary> {
+  async run(graphExecutionId: string, options: { maxPasses?: number; maxConcurrency?: number; timeoutMs?: number; workingDir?: string } = {}): Promise<GraphRunSummary> {
     const record = this.executions.require(graphExecutionId);
     const revision = this.graphs.loadRevision(record.revisionId);
     const plan = compileRevision(revision);
@@ -495,6 +495,27 @@ export class GraphRuntime {
       }
       lastReadySignature = signature;
       passes += 1;
+
+      // Independent harness nodes in one ready wave may overlap, but all launches still pass through the
+      // same MissionRuntimeDriver → MissionTaskDispatcher → HarnessScheduler and its admission authorities.
+      // The default remains serial; callers must explicitly opt into bounded parallelism.
+      const requestedConcurrency = Math.max(1, Math.min(64, Math.floor(options.maxConcurrency ?? 1)));
+      const harnessReady = ready.filter((candidate) => {
+        const nodeId = record.taskToNode[candidate.id];
+        return plan.tasks.some((compiled) => compiled.nodeId === nodeId && compiled.executionMode === 'harness');
+      });
+      // Only prelaunch when the entire ready wave consists of independently eligible harness nodes. A
+      // deterministic/runtime refusal must not occur after we have already launched a sibling process.
+      const maxConcurrency = harnessReady.length === ready.length ? requestedConcurrency : 1;
+      const prefetchedExecutions = new Map<string, Awaited<ReturnType<typeof driver.execute>>>();
+      for (let offset = 0; offset < harnessReady.length; offset += maxConcurrency) {
+        const wave = harnessReady.slice(offset, offset + maxConcurrency);
+        const results = await Promise.all(wave.map(async (candidate) => ({
+          taskId: candidate.id,
+          execution: await driver.execute(record.missionId, candidate.id),
+        })));
+        for (const result of results) prefetchedExecutions.set(result.taskId, result.execution);
+      }
 
       let stopThisPass = false;
       let retryQueuedThisPass = false;
@@ -691,7 +712,7 @@ export class GraphRuntime {
         }
 
         // Agent nodes alone reach the harness dispatcher. Deterministic work above does not request a provider.
-        const execution = await driver.execute(record.missionId, task.id);
+        const execution = prefetchedExecutions.get(task.id) ?? await driver.execute(record.missionId, task.id);
 
         /**
          * Do not validate work that did not run.
@@ -705,7 +726,8 @@ export class GraphRuntime {
         if (execution.blockedOnHarness === true || execution.blockedReason !== undefined || execution.status === 'FAILED') {
           blockedReason = `${compiled.name}: ${execution.blockedReason ?? `execution reported ${execution.status}`}`;
           stopThisPass = true;
-          break;
+          // Other members of a concurrent wave have already executed and must still be reconciled below.
+          continue;
         }
 
         /**
@@ -731,7 +753,9 @@ export class GraphRuntime {
             blockedReason = `${compiled.name}: validation did not pass and the bounded attempt budget is exhausted (${failedChecks.join('; ') || 'no checks reported'})`;
           }
           stopThisPass = true;
-          break;
+          // Continue reconciling every already-launched task in this wave; the outer pass decides whether
+          // to requeue or block after all in-flight siblings have reached an authoritative state.
+          continue;
         }
 
         // Publish an observed structured result only after authoritative validation passed. Downstream nodes read

@@ -396,6 +396,60 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
   }, 60_000);
 });
 
+describe('parallel graph wave execution', () => {
+  it('overlaps independent agent nodes through the shared production scheduler when explicitly bounded', async () => {
+    const harnessScript = join(dir, 'parallel-harness.sh');
+    const timingFile = join(dir, 'parallel-times.csv');
+    writeFileSync(harnessScript, [
+      '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
+      'started=$(date +%s%N)', 'sleep 0.35', 'finished=$(date +%s%N)',
+      `printf "%s,%s\\n" "$started" "$finished" >> '${timingFile}'`, 'exit 0',
+    ].join('\n'));
+    chmodSync(harnessScript, 0o755);
+    const agentRegistry = new UniversalAgentRegistry();
+    const registration = registerCustomHarness(agentRegistry, {
+      id: 'custom:parallel-wave', name: 'Controlled parallel-wave harness',
+      invocation: { executable: harnessScript, flags: [], promptPlacement: 'append' },
+      capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
+    });
+    expect(registration.registered, registration.refusals.join('; ')).toBe(true);
+    const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
+    const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
+    const registry = new HarnessRegistry(false, agentRegistry);
+    for (const adapter of createUniversalHarnessAdapters(agentRegistry)) registry.register(adapter);
+    const parallelRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'parallel-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry });
+    const input = node('input.objective', 'input', { objective: 'parallel tasks' }, { outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }] });
+    const agents = ['agent-a', 'agent-b'].map((name) => node('harness.execute', name, { objective: name, role: 'implementation' }, {
+      inputs: [{ name: 'objective', type: 'text', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }, { name: 'outcome', type: 'outcome', required: true }],
+    }));
+    const outputs = agents.map((agent, index) => node('output.result', `output-${index}`, { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    }));
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'parallel-graph-wave', revision: 1,
+      nodes: [input, ...agents, ...outputs],
+      edges: [
+        ...agents.map((agent, index) => ({ id: `input-${index}`, from: { nodeId: input.id, port: 'objective' }, to: { nodeId: agent.id, port: 'objective' }, kind: 'data' as const })),
+        ...agents.map((agent, index) => ({ id: `output-${index}`, from: { nodeId: agent.id, port: 'result' }, to: { nodeId: outputs[index]!.id, port: 'value' }, kind: 'data' as const })),
+      ],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await parallelRuntime.start({ revisionId: revision.id, idempotencyKey: 'parallel-real', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await parallelRuntime.run(started.graphExecutionId, { workingDir: workspace, maxConcurrency: 2 });
+    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
+    const timings = readFileSync(timingFile, 'utf8').trim().split('\n').map((row) => row.split(',').map(BigInt));
+    expect(timings).toHaveLength(2);
+    const starts = timings.map(([start]) => start!);
+    const finishes = timings.map(([, finish]) => finish!);
+    expect(starts[1]! - starts[0]!).toBeLessThan(250_000_000n);
+    expect(starts[0]! < finishes[1]! && starts[1]! < finishes[0]!).toBe(true);
+  }, 15000);
+});
+
 describe('bounded retry through production graph dispatch', () => {
   it('runs a real controlled process twice, preserving task identity and completing after remediation', async () => {
     const harnessScript = join(dir, 'retry-harness.sh');

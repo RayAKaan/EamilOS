@@ -280,3 +280,17 @@ inherited CLI suite after this fix: **244 test files, 2,044 discovered, 1,998 pa
 skips, conditional Herdr unavailable). Current type checks passed: production `tsc -p tsconfig.build.json`, CLI
 `tsc -p tsconfig.json --noEmit`, and UI `tsc -p tsconfig.ui.json --noEmit`. This establishes the integrated retry slice
 and full regression at this candidate; it does not close remaining CPs or any missing browser/installed/distributed gates.
+
+## Order 007 — bounded parallel graph execution increment
+
+`GraphRuntime.run` now accepts an explicit `maxConcurrency` (default 1, capped at 64). When an entire ready wave consists
+of harness-backed nodes, it pre-dispatches independent tasks in bounded waves through the same `MissionRuntimeDriver`,
+`MissionTaskDispatcher`, `HarnessScheduler`, resource and lease authorities. Results are then independently verified and
+persisted task-by-task. Runtime/deterministic mixed waves remain serial to avoid prelaunching agents before deterministic
+refusals. The loop reconciles other already-launched siblings even when one outcome fails.
+
+Real-process test: two independent agent nodes use one custom controlled harness, record nanosecond process start/end
+values, and both actually overlap with `maxConcurrency=2`; workflow reaches VERIFIED_COMPLETE. Targeted graph+mission
+regression **6 files / 112 passed / 0 failed**; production build, CLI and UI typechecks pass. This proves one local parallel
+composition only; competitive/collaborative and distributed graph execution and the complete concurrency matrix remain
+open.
