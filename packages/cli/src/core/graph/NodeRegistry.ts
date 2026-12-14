@@ -223,9 +223,10 @@ const REGISTRY: readonly NodeTypeDefinition[] = [
     available: true,
     configuration: [
       { name: 'strategy', type: 'enum', required: true, description: 'Integration strategy.', options: ['merge', 'squash'] },
-      { name: 'requireApproval', type: 'boolean', required: false, description: 'Require an approval node first.', default: true },
+      { name: 'targetBranch', type: 'string', required: false, description: 'Protected branch receiving verified task changesets.', default: 'main' },
+      { name: 'requireApproval', type: 'boolean', required: false, description: 'Require a target-scoped approval node first.', default: true },
     ],
-    inputs: [port('approval', 'approval'), port('workspace', 'workspace', true)],
+    inputs: [port('approval', 'approval'), port('workspace', 'workspace')],
     outputs: [port('revision', 'record', true)],
     sideEffects: ['write'],
     supportsSkills: false,

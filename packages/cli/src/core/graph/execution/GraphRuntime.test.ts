@@ -402,6 +402,26 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
   }, 60_000);
 });
 
+describe('protected Git integration gate', () => {
+  it('refuses an unapproved protected-branch integration before reaching the Git authority', async () => {
+    const integrate = node('git.integrate', 'integrate protected branch', { strategy: 'merge', targetBranch: 'main', requireApproval: true }, {
+      inputs: [{ name: 'approval', type: 'approval' }, { name: 'workspace', type: 'workspace' }],
+      outputs: [{ name: 'revision', type: 'record', required: true }],
+    });
+    const graph: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'unapproved protected integration', revision: 1,
+      nodes: [integrate], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(graph, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'git-no-approval', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    expect(result.blockedReason).toContain("requires a completed human approval explicitly scoped to target 'main'");
+    expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${integrate.id}`)?.state).toBe('BLOCKED');
+  });
+});
+
 describe('pinned subworkflow invocation', () => {
   it('runs a published child revision once through the graph and mission authorities and records its result', async () => {
     const childOutput = node('output.result', 'child result', { format: 'record' });

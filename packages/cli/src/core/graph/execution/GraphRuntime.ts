@@ -919,6 +919,68 @@ export class GraphRuntime {
           continue;
         }
 
+        if (compiled.nodeType === 'git.integrate') {
+          const target = compiled.configuration.targetBranch ?? 'main';
+          const requireApproval = compiled.configuration.requireApproval !== false;
+          if (typeof target !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(target)
+            || target.includes('..') || target.endsWith('.lock') || target.endsWith('/')) {
+            blockedReason = `${compiled.name}: target branch name is invalid`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          if (!requireApproval && !(record.permissions ?? []).includes(`git.integrate:${target}`)) {
+            blockedReason = `${compiled.name}: disabling approval requires explicit git.integrate:${target} permission`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          if (requireApproval) {
+            const approvalEdge = revision.document.edges.find((edge) => edge.to.nodeId === compiled.nodeId && edge.to.port === 'approval');
+            const approvalTaskId = approvalEdge === undefined ? undefined : record.nodeToTask[approvalEdge.from.nodeId];
+            const approvalTask = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === approvalTaskId);
+            const approval = approvalTask?.outputs.approval as Record<string, unknown> | undefined;
+            if (!approvalTask || approvalTask.state !== 'COMPLETED' || typeof approval?.approvalId !== 'string'
+              || typeof approval.decisionBy !== 'string' || typeof approval.action !== 'string' || !approval.action.toLowerCase().includes('integrat')
+              || typeof approval.scope !== 'string' || !approval.scope.includes(target)) {
+              blockedReason = `${compiled.name}: integration requires a completed human approval explicitly scoped to target '${target}'`;
+              this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+              this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+              stopThisPass = true;
+              break;
+            }
+          }
+          this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
+          this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
+          try {
+            const mission = this.missions.snapshot(record.missionId).mission;
+            const integration = await driver.integrate(record.missionId, { target, repositoryRoot: mission.workingDir });
+            if (integration.conflicts.length > 0 || integration.skipped.length > 0 || integration.integrated.length === 0) {
+              throw new Error(`integration did not safely complete (${integration.integrated.length} integrated, ${integration.skipped.length} skipped, ${integration.conflicts.length} conflicts)`);
+            }
+            this.missions.updateTask(record.missionId, task.id, { outputs: { revision: {
+              target: integration.target,
+              integrated: integration.integrated,
+              order: integration.order,
+              recordedAt: integration.recordedAt,
+              requiresDownstreamVerification: true,
+            } } });
+            this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
+            this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
+            continue;
+          } catch (error) {
+            blockedReason = `${compiled.name}: protected Git integration refused: ${error instanceof Error ? error.message : String(error)}`;
+            this.missions.updateTask(record.missionId, task.id, { error: blockedReason });
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            continueScheduling = true;
+            stopThisPass = true;
+            break;
+          }
+        }
+
         if (compiled.nodeType === 'command.run') {
           const command = compiled.configuration.command;
           const args = compiled.configuration.args ?? [];
