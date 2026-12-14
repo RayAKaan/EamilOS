@@ -32,6 +32,7 @@ import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionRuntimeDriver } from '../../runtime/MissionRuntimeDriver.js';
 import { evaluate, evaluateCondition, parseExpression } from '../expression.js';
 import { canonicalJson, sha256 } from '../types.js';
+import { AcceptanceVerifier } from '../../verification/AcceptanceVerifier.js';
 
 export interface StartGraphOptions {
   readonly revisionId: string;
@@ -641,9 +642,44 @@ export class GraphRuntime {
           }
         }
 
-        // Only registered agent-execution nodes may use the harness dispatcher. Command, verification, approval,
-        // Git and subworkflow nodes require their own existing-authority adapters; until an adapter is composed,
-        // refuse them rather than asking an AI to simulate a protected deterministic operation.
+        // Verification uses the existing AcceptanceVerifier authority against the caller's bounded workspace.
+        // It is a separate graph task: an agent's self-report can never satisfy this node.
+        if (compiled.nodeType === 'verification.check') {
+          const checks = compiled.configuration.checks;
+          if (!Array.isArray(checks) || checks.length === 0 || checks.some((criterion) => typeof criterion !== 'string')) {
+            blockedReason = `${compiled.name}: verification requires a non-empty list of typed acceptance criteria`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          if (options.workingDir === undefined) {
+            blockedReason = `${compiled.name}: verification requires an explicit bounded workingDir`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          const workspace = resolve(options.workingDir);
+          const verdict = await new AcceptanceVerifier().verify(checks as string[], workspace);
+          const results = verdict.results.map((result) => ({ criterion: result.criterion, outcome: result.outcome, detail: result.detail }));
+          this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
+          this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
+          this.missions.updateTask(record.missionId, task.id, { outputs: { result: { passed: verdict.passed, inconclusive: verdict.inconclusive, results } } });
+          this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
+          if (!verdict.passed) {
+            blockedReason = `${compiled.name}: independent criteria did not all pass`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
+          continue;
+        }
+
+        // Only registered agent-execution nodes may use the harness dispatcher. Command, approval, Git and
+        // subworkflow nodes still require their own existing-authority adapters; refuse rather than simulating them.
         if (compiled.executionMode !== 'harness') {
           blockedReason = `${compiled.name}: no production runtime adapter is registered for ${compiled.nodeType}`;
           const current = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === task.id);

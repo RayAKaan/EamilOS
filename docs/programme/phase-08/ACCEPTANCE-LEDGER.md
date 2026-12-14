@@ -215,3 +215,16 @@ Targeted graph suite: **5 files / 101 passed / 0 failed**. `tsc -p packages/cli/
 against the same immutable revision: only the selected branch completes, the other is SKIPPED, durable decision selects
 the expected edge, join and final output complete. This test uses deterministic branch outputs, not an actual failed test
 and agent remediation. Bounded retry, failure branch correction, fan-out, wait/resume and subworkflows remain open.
+
+## Directive 005 — graph-owned independent verification adapter (incremental)
+
+Composed the existing `AcceptanceVerifier` into `GraphRuntime` for `verification.check`. This is a dedicated graph task,
+not a harness claim: it accepts only a non-empty list of existing verifier grammar criteria, requires the caller to pass
+an explicit `workingDir` (no silent cwd fallback), persists criterion outcomes, and only transitions to COMPLETED when
+every criterion passes. Failed or inconclusive results block the graph. This is component-composition evidence only;
+artifact-subject binding, independent verifier process identity, and integrated installed-product/browser execution are
+not established. Command, approval, Git, retry, fan-out, wait/resume and subworkflow execution remain outstanding.
+
+Validation: graph suite **5 files / 101 passed / 0 failed**; CLI build and package typecheck both exit 0; `git diff --check`
+clean. Existing graph tests do not yet exercise the new verification node end to end; add a focused integration test before
+claiming this adapter gate as verified.
