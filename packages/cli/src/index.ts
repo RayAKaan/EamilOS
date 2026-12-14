@@ -28,7 +28,7 @@ import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
 import { studioServe } from './commands/studio.js';
-import { workflowCreateFromTemplate, workflowExport, workflowImport, workflowImportSkill, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
+import { workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -494,6 +494,20 @@ program.addCommand(createMultiAgentCommands());
     .option('--json', 'Output JSON')
     .action(async (locator: string, options: { json?: boolean }) => {
       try { await workflowImportSkill(locator, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-import <file>')
+    .description('Import a digest-verified portable skill revision bundle')
+    .option('--json', 'Output JSON')
+    .action(async (file: string, options: { json?: boolean }) => {
+      try { await workflowImportSkillBundle(file, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-export <skillId> <revisionId> <file>')
+    .description('Export one immutable skill revision without local source paths')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, revisionId: string, file: string, options: { json?: boolean }) => {
+      try { await workflowExportSkill(skillId, revisionId, file, options); } catch (error) { handleFatalError(error); }
     });
   workflowCommand
     .command('plan <revisionId>')

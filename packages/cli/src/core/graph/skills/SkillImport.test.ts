@@ -213,6 +213,31 @@ describe('CP-05 — skill store', () => {
     expect(store.readEntry(skillId, result.revision.id)).toContain('Always run the tests');
   });
 
+  it('exports and imports a complete portable revision with digest-preserved resources', () => {
+    const imported = importFolder({ locator: skillRoot, importedAt: NOW });
+    const source = store.publish(skillId, imported, collectContents(imported));
+    const target = new SkillStore({ root: join(storeDir, 'portable-target') });
+    const exported = store.exportPortable(skillId, source.revision.id);
+    expect(exported).not.toContain(skillRoot);
+    const transferred = target.importPortable(exported);
+    expect(transferred.revision.id).toBe(source.revision.id);
+    expect(target.readEntry(skillId, source.revision.id)).toBe(store.readEntry(skillId, source.revision.id));
+    expect(target.readFile(skillId, source.revision.id, 'references/checklist.md').toString()).toContain('tests pass');
+    expect(target.readFile(skillId, source.revision.id, 'scripts/helper.sh').toString()).toContain('echo hi');
+  });
+
+  it('refuses tampered portable file bytes and traversal paths', () => {
+    const imported = importFolder({ locator: skillRoot, importedAt: NOW });
+    const source = store.publish(skillId, imported, collectContents(imported));
+    const bundle = JSON.parse(store.exportPortable(skillId, source.revision.id)) as { files: Array<Record<string, unknown>> };
+    bundle.files[0] = { ...bundle.files[0], contentBase64: Buffer.from('tampered').toString('base64') };
+    const target = new SkillStore({ root: join(storeDir, 'tamper-target') });
+    expect(() => target.importPortable(JSON.stringify(bundle))).toThrow(/does not match its manifest/);
+    const traversal = JSON.parse(store.exportPortable(skillId, source.revision.id)) as { files: Array<Record<string, unknown>> };
+    traversal.files[0] = { ...traversal.files[0], path: '../escape' };
+    expect(() => target.importPortable(JSON.stringify(traversal))).toThrow(/traversal/);
+  });
+
   it('S-08 pins an immutable revision: re-publishing identical content reuses the object', () => {
     const imported = importFolder({ locator: skillRoot, importedAt: NOW });
     const first = store.publish(skillId, imported, collectContents(imported));

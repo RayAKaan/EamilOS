@@ -231,6 +231,19 @@ export async function workflowPublish(graphId: string, options: WorkflowCommandO
   }
 }
 
+export async function workflowExportSkill(skillId: string, revisionId: string, file: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const bundle = new SkillStore().exportPortable(skillId, revisionId);
+  writeFileSync(file, `${bundle}\\n`, { encoding: 'utf8', flag: 'wx' });
+  if (options.json) process.stdout.write(`${JSON.stringify({ skillId, revisionId, file, format: 'eamilos.skill', formatVersion: 1 })}\\n`);
+  else process.stdout.write(`Exported ${skillId} @ ${revisionId} to ${file}\\n`);
+}
+
+export async function workflowImportSkillBundle(file: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const result = new SkillStore().importPortable(readFileSync(file, 'utf8'));
+  if (options.json) process.stdout.write(`${JSON.stringify({ skillId: result.skill.id, revisionId: result.revision.id, files: result.revision.files.length })}\\n`);
+  else process.stdout.write(`Imported ${result.skill.id} @ ${result.revision.id} (${result.revision.files.length} files)\\n`);
+}
+
 export async function workflowImportSkill(locator: string, options: WorkflowCommandOptions = {}): Promise<void> {
   const store = new SkillStore();
   const imported = importFolder({ locator, importedAt: new Date().toISOString() });

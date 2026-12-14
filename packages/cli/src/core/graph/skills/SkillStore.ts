@@ -34,6 +34,8 @@ import { statePath } from '../../stateRoot.js';
 import {
   SkillError,
   sha256Hex,
+  deriveSkillRevisionId,
+  assertSafeRelativePath,
   type SkillFile,
   type SkillId,
   type SkillRecord,
@@ -209,6 +211,85 @@ export class SkillStore {
 
   hasRevision(id: SkillRevisionId): boolean {
     return /^srev_[0-9a-f]{64}$/.test(id) && existsSync(join(this.revisionsDir(), `${id}.json`));
+  }
+
+  /** Portable skill revision with verified file bytes; does not include mutable execution state. */
+  exportPortable(skillId: SkillId, revisionId: SkillRevisionId): string {
+    const skill = this.requireSkill(skillId);
+    if (!skill.revisions.includes(revisionId)) throw new SkillError(`revision ${revisionId} is not registered to ${skillId}`, 'revision_not_owned');
+    const revision = this.getRevision(revisionId);
+    const portableSkill: SkillRecord = {
+      ...skill, sourceType: 'custom', revisions: [revisionId], currentRevision: revisionId,
+    };
+    const portableRevision: SkillRevision = {
+      ...revision, source: { type: 'custom', locator: 'portable-bundle', importedAt: revision.source.importedAt },
+    };
+    const files = revision.files.map((file) => ({ ...file, contentBase64: this.readFile(skillId, revisionId, file.path).toString('base64') }));
+    return JSON.stringify({ format: 'eamilos.skill', formatVersion: 1, skill: portableSkill, revision: portableRevision, files }, null, 2);
+  }
+
+  /** Import a self-contained skill bundle only after path, size, file and content identities all verify. */
+  importPortable(serialized: string): PublishResult {
+    const MAX_BUNDLE_BYTES = 36 * 1024 * 1024;
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_BUNDLE_BYTES) throw new SkillError('portable skill exceeds the 36 MiB import limit', 'size_limit');
+    let bundle: unknown;
+    try { bundle = JSON.parse(serialized); } catch { throw new SkillError('portable skill is not valid JSON', 'invalid_bundle'); }
+    if (bundle === null || typeof bundle !== 'object' || Array.isArray(bundle)) throw new SkillError('portable skill must be a JSON object', 'invalid_bundle');
+    const value = bundle as Record<string, unknown>;
+    if (value.format !== 'eamilos.skill' || value.formatVersion !== 1 || !Array.isArray(value.files)
+      || value.skill === null || typeof value.skill !== 'object' || value.revision === null || typeof value.revision !== 'object') {
+      throw new SkillError('unsupported or incomplete portable skill bundle', 'invalid_bundle');
+    }
+    const skill = value.skill as SkillRecord;
+    const revision = value.revision as SkillRevision;
+    if (typeof skill.id !== 'string' || typeof skill.displayName !== 'string' || !Array.isArray(skill.revisions)
+      || typeof revision.id !== 'string' || revision.skillId !== skill.id || revision.validation?.ok !== true
+      || !Array.isArray(revision.files) || !Array.isArray(revision.validation.checks)) {
+      throw new SkillError('portable skill identity or validation manifest is invalid', 'invalid_bundle');
+    }
+    if (value.files.length > 500 || revision.files.length !== value.files.length) throw new SkillError('portable skill file count is invalid or exceeds 500', 'size_limit');
+    const contents: Record<string, Buffer> = {};
+    const seen = new Set<string>();
+    let totalBytes = 0;
+    for (const raw of value.files) {
+      if (raw === null || typeof raw !== 'object') throw new SkillError('portable skill file entry is invalid', 'invalid_bundle');
+      const item = raw as Record<string, unknown>;
+      if (typeof item.path !== 'string' || typeof item.contentBase64 !== 'string') throw new SkillError('portable skill file is missing path or bytes', 'invalid_bundle');
+      assertSafeRelativePath(item.path);
+      if (item.path.split('/').length > 8) throw new SkillError(`portable path '${item.path}' exceeds the maximum depth`, 'unsafe_path');
+      const folded = item.path.toLowerCase();
+      if (seen.has(folded)) throw new SkillError(`duplicate or case-colliding path '${item.path}'`, 'unsafe_path');
+      seen.add(folded);
+      const content = Buffer.from(item.contentBase64, 'base64');
+      const manifestFile = revision.files.find((file) => file.path === item.path);
+      if (manifestFile === undefined || content.toString('base64') !== item.contentBase64 || content.byteLength !== manifestFile.bytes
+        || sha256Hex(content) !== manifestFile.digest) throw new SkillError(`portable content for '${item.path}' does not match its manifest`, 'digest_mismatch');
+      if (content.byteLength > 5 * 1024 * 1024) throw new SkillError(`portable file '${item.path}' exceeds 5 MiB`, 'size_limit');
+      totalBytes += content.byteLength;
+      contents[item.path] = content;
+    }
+    if (totalBytes > 25 * 1024 * 1024) throw new SkillError('portable skill content exceeds 25 MiB', 'size_limit');
+    const manifestPaths = new Set<string>();
+    for (const file of revision.files) {
+      if (typeof file.path !== 'string' || typeof file.bytes !== 'number' || !Number.isInteger(file.bytes)
+        || typeof file.digest !== 'string' || !/^[0-9a-f]{64}$/.test(file.digest)
+        || !['entry', 'resource', 'script'].includes(file.role) || typeof file.executable !== 'boolean') {
+        throw new SkillError('portable skill manifest contains an invalid file entry', 'invalid_bundle');
+      }
+      assertSafeRelativePath(file.path);
+      const folded = file.path.toLowerCase();
+      if (manifestPaths.has(folded)) throw new SkillError(`duplicate or case-colliding manifest path '${file.path}'`, 'unsafe_path');
+      manifestPaths.add(folded);
+    }
+    if (!revision.files.some((file) => file.path === revision.entryPath && file.role === 'entry')) throw new SkillError('portable skill entry file is missing', 'invalid_bundle');
+    if (deriveSkillRevisionId(revision.files) !== revision.id) throw new SkillError('portable skill revision id does not match its manifest', 'digest_mismatch');
+    const digest = sha256Hex(revision.files.map((file) => `${file.path}:${file.digest}`).sort().join('\n'));
+    if (digest !== revision.digest) throw new SkillError('portable skill digest does not match its manifest', 'digest_mismatch');
+    const imported: ImportedSkill = {
+      files: revision.files, entryPath: revision.entryPath, metadata: revision.metadata, source: revision.source,
+      digest, revisionId: revision.id, checks: revision.validation.checks,
+    };
+    return this.publish(skill.id, imported, contents, { displayName: skill.displayName, tags: skill.tags });
   }
 
   listSkills(): SkillRecord[] {
