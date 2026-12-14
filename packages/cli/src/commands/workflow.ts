@@ -231,6 +231,24 @@ export async function workflowPublish(graphId: string, options: WorkflowCommandO
   }
 }
 
+export async function workflowSkillAdopt(skillId: string, revisionId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const skill = new SkillStore().adoptRevision(skillId, revisionId);
+  const result = { skillId, currentRevision: skill.currentRevision, revisions: skill.revisions };
+  process.stdout.write(options.json ? `${JSON.stringify(result, null, 2)}\\n` : `Current revision for ${skillId} is now ${revisionId}\\n`);
+}
+
+export async function workflowSkillDelete(skillId: string, options: WorkflowCommandOptions & { confirmed?: boolean } = {}): Promise<void> {
+  if (!options.confirmed) throw new Error('skill deletion requires the explicit --yes confirmation flag');
+  const graphs = new GraphStore();
+  const references = graphs.listRevisions()
+    .filter((revision) => revision.document.nodes.some((node) => node.skills.some((binding) => binding.skillId === skillId)))
+    .map((revision) => revision.id);
+  const store = new SkillStore();
+  store.deleteSkill(skillId, references);
+  const result = { skillId, deleted: true, removedObjectFiles: store.sweepObjects() };
+  process.stdout.write(options.json ? `${JSON.stringify(result, null, 2)}\\n` : `Deleted ${skillId}; removed ${result.removedObjectFiles} unreferenced content object(s).\\n`);
+}
+
 export async function workflowExportSkill(skillId: string, revisionId: string, file: string, options: WorkflowCommandOptions = {}): Promise<void> {
   const bundle = new SkillStore().exportPortable(skillId, revisionId);
   writeFileSync(file, `${bundle}\\n`, { encoding: 'utf8', flag: 'wx' });

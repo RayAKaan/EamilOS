@@ -262,6 +262,23 @@ describe('CP-05 — skill store', () => {
     expect(store.readEntry(skillId, second.revision.id)).toContain('v2 instructions');
   });
 
+  it('adopts only revisions owned by the selected skill', () => {
+    const importedA = importFolder({ locator: skillRoot, importedAt: NOW });
+    const first = store.publish(skillId, importedA, collectContents(importedA));
+    writeFileSync(join(skillRoot, 'SKILL.md'), '---\\nname: software-testing\\ndescription: v2\\n---\\n\\nupdated instructions\\n');
+    const importedB = importFolder({ locator: skillRoot, importedAt: NOW });
+    const second = store.publish(skillId, importedB, collectContents(importedB));
+    expect(store.adoptRevision(skillId, first.revision.id).currentRevision).toBe(first.revision.id);
+    const otherId = `skill_${'b1b2c3d4-e5f6-7890-abcd-ef1234567890'}`;
+    writeFileSync(join(skillRoot, 'SKILL.md'), '---\\nname: other\\ndescription: independent\\n---\\n\\nindependent content\\n');
+    const importedOther = importFolder({ locator: skillRoot, importedAt: NOW });
+    store.publish(otherId, importedOther, collectContents(importedOther));
+    expect(() => store.adoptRevision(skillId, store.requireSkill(otherId).currentRevision)).toThrow(/belongs to/);
+    expect(() => store.readEntry(skillId, store.requireSkill(otherId).currentRevision)).toThrow(/belongs to/);
+    expect(store.requireSkill(skillId).currentRevision).toBe(first.revision.id);
+    expect(second.revision.id).not.toBe(first.revision.id);
+  });
+
   it('refuses to publish content whose digest does not match the manifest', () => {
     const imported = importFolder({ locator: skillRoot, importedAt: NOW });
     const contents = collectContents(imported);

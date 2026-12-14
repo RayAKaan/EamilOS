@@ -170,6 +170,7 @@ export class SkillStore {
    */
   readFile(skillId: SkillId, revisionId: SkillRevisionId, path: string): Buffer {
     const revision = this.getRevision(revisionId);
+    if (revision.skillId !== skillId) throw new SkillError(`revision ${revisionId} belongs to ${revision.skillId}, not ${skillId}`, 'revision_owner_mismatch');
     const file = revision.files.find((f) => f.path === path);
     if (file === undefined) throw new SkillError(`revision ${revisionId} has no file '${path}'`, 'missing_file');
     const objectPath = join(this.objectsDir(), file.digest);
@@ -328,7 +329,8 @@ export class SkillStore {
   /** Adopt a new current revision without touching any revision a graph has pinned. */
   adoptRevision(skillId: SkillId, revisionId: SkillRevisionId): SkillRecord {
     const record = this.requireSkill(skillId);
-    this.getRevision(revisionId); // throws if absent
+    const revision = this.getRevision(revisionId); // throws if absent
+    if (revision.skillId !== skillId) throw new SkillError(`revision ${revisionId} belongs to ${revision.skillId}, not ${skillId}`, 'revision_owner_mismatch');
     const updated: SkillRecord = { ...record, currentRevision: revisionId, revisions: Array.from(new Set([...record.revisions, revisionId])) };
     writeAtomic(join(this.skillsDir(), `${skillId}.json`), JSON.stringify(updated, null, 2));
     return updated;

@@ -28,7 +28,7 @@ import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
 import { studioServe } from './commands/studio.js';
-import { workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
+import { workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkillAdopt, workflowSkillDelete, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -494,6 +494,21 @@ program.addCommand(createMultiAgentCommands());
     .option('--json', 'Output JSON')
     .action(async (locator: string, options: { json?: boolean }) => {
       try { await workflowImportSkill(locator, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-adopt <skillId> <revisionId>')
+    .description('Set the default attached revision without mutating pinned graphs')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, revisionId: string, options: { json?: boolean }) => {
+      try { await workflowSkillAdopt(skillId, revisionId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-delete <skillId>')
+    .description('Delete an unreferenced skill (requires --yes)')
+    .option('--yes', 'Confirm deletion after checking all pinned graph revisions')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, options: { yes?: boolean; json?: boolean }) => {
+      try { await workflowSkillDelete(skillId, { confirmed: options.yes, json: options.json }); } catch (error) { handleFatalError(error); }
     });
   workflowCommand
     .command('skill-import <file>')
