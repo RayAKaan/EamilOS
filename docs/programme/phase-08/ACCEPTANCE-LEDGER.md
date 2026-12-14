@@ -163,6 +163,16 @@ The new deterministic integration test exercises `Input → Data transformation 
 tasks reach COMPLETED, and the workspace contains no controlled harness log. This is evidence that this test path did not
 launch its harness process; it does not establish provider reservation accounting or every deterministic node type.
 
+**Pinned skill resource integration test.** The controlled skill contains `references/unique-value.md` with
+`RESOURCE-ONLY-ORANGE-7319`, absent from its instructions, plus `scripts/unauthorized.sh`. After import and content-addressed
+publish, the original skill source folder is removed. Before agent dispatch, the resolver revalidates revision identity,
+full manifest digest and every file digest; the attempt gets a fresh temp package containing entry and resources (0600
+files, per-attempt 0700 root), preserving relative paths. Script objects are integrity-checked but intentionally omitted
+from the execution-visible stage. The controlled harness receives the exact staged root, reads the reference with `cat`,
+and writes the value to the mission workspace. Test asserts exact value, source absence, script absence, one harness process,
+and verified graph completion. This is controlled-process evidence of actual supporting-resource access, not a sandbox
+claim: the harness runs as the same local user, so untrusted harness filesystem isolation remains unestablished.
+
 A graph agent node's validated structured result is now persisted on its MissionEngine task under `outputs.result`, so a
 downstream runtime node can consume it. This does **not** solve the `record` versus `artifact` type incompatibility; no
 artifact is inferred from a generic result.

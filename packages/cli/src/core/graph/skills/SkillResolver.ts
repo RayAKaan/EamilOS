@@ -14,7 +14,10 @@
  * competitive candidate and a future loop stage, so it lives here and any prompt builder *consumes* it.
  */
 import { SkillStore } from './SkillStore.js';
-import { SkillError, type SkillId, type SkillRevisionId } from './types.js';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { deriveSkillRevisionId, SkillError, sha256Hex, type SkillId, type SkillRevisionId } from './types.js';
 import type { SkillBinding } from '../types.js';
 
 export interface ResolvedSkill {
@@ -122,6 +125,66 @@ export function resolveSkills(
   return { ok: true, skills: resolved, warnings };
 }
 
+export interface MaterializedSkillPackage {
+  readonly root: string;
+  readonly directories: Readonly<Record<string, string>>;
+}
+
+/**
+ * Verify the complete pinned manifest and materialize the entry point plus non-executable supporting resources for
+ * one attempt. Bundled scripts are integrity-checked but deliberately not copied into the execution-visible package.
+ * The caller owns cleanup of the fresh per-attempt staging root.
+ */
+export function materializeSkillPackage(
+  skills: readonly ResolvedSkill[],
+  store: SkillStore,
+): MaterializedSkillPackage {
+  const root = mkdtempSync(join(tmpdir(), 'eamilos-skill-attempt-'));
+  const directories: Record<string, string> = {};
+  try {
+    for (const skill of skills) {
+      const revision = store.getRevision(skill.revision);
+      if (revision.skillId !== skill.skillId || deriveSkillRevisionId(revision.files) !== revision.id) {
+        throw new SkillError(`skill manifest identity mismatch for ${skill.skillId}@${skill.revision}`, 'revision_mismatch');
+      }
+      const expectedDigest = sha256Hex(revision.files.map((file) => `${file.path}:${file.digest}`).sort().join('\n'));
+      if (expectedDigest !== revision.digest) throw new SkillError(`skill package manifest digest mismatch for ${skill.skillId}`, 'corrupt_content');
+      if (revision.validation.ok !== true || new Set(revision.files.map((file) => file.path)).size !== revision.files.length) {
+        throw new SkillError(`skill package manifest is invalid for ${skill.skillId}`, 'corrupt_content');
+      }
+      const entryFiles = revision.files.filter((file) => file.path === revision.entryPath && file.role === 'entry');
+      if (entryFiles.length !== 1) throw new SkillError(`skill entry manifest is ambiguous for ${skill.skillId}`, 'corrupt_content');
+      const skillRoot = join(root, skill.skillId, skill.revision);
+      directories[`${skill.skillId}@${skill.revision}`] = skillRoot;
+      for (const file of revision.files) {
+        // Read every manifest entry to validate all object digests, including scripts that are intentionally omitted.
+        const bytes = store.readFile(skill.skillId, skill.revision, file.path);
+        if (bytes.byteLength !== file.bytes) throw new SkillError(`byte count mismatch for ${file.path}`, 'corrupt_content');
+        if (sha256Hex(bytes) !== file.digest) throw new SkillError(`digest mismatch for ${file.path}`, 'corrupt_content');
+        if (file.role === 'script') continue;
+        if (isAbsolute(file.path) || file.path.split(/[\\/]/).includes('..')) {
+          throw new SkillError(`unsafe package path '${file.path}'`, 'unsafe_path');
+        }
+        const destination = resolve(skillRoot, file.path);
+        const rel = relative(skillRoot, destination);
+        if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+          throw new SkillError(`package path escapes attempt root: '${file.path}'`, 'unsafe_path');
+        }
+        mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+        writeFileSync(destination, bytes, { mode: 0o600, flag: 'wx' });
+      }
+      if (store.readEntry(skill.skillId, skill.revision) !== skill.instructions) {
+        throw new SkillError(`resolved instructions differ from the pinned entry for ${skill.skillId}`, 'corrupt_content');
+      }
+    }
+    return { root, directories };
+  } catch (error) {
+    // Caller never receives a partial package; best-effort remove only the directory this function created.
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /**
  * Render resolved skills into the prompt section a harness receives.
  *
@@ -147,7 +210,7 @@ export function renderSkillSection(skills: readonly ResolvedSkill[]): string {
     }
     if (skill.scripts.length > 0) {
       parts.push('');
-      parts.push('Scripts bundled with this skill (available, NOT authorized to run):');
+      parts.push('Scripts bundled with this skill (not materialized into the attempt and not authorized to run):');
       for (const path of skill.scripts) parts.push(`  - ${path}`);
     }
   }

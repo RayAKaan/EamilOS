@@ -26,7 +26,8 @@ import { compileRevision, type ExecutionPlan } from '../GraphCompiler.js';
 import { validateGraph } from '../GraphValidator.js';
 import type { Diagnostic } from '../GraphValidator.js';
 import { SkillStore } from '../skills/SkillStore.js';
-import { resolveSkills, renderSkillSection, describeDelivery } from '../skills/SkillResolver.js';
+import { resolveSkills, renderSkillSection, describeDelivery, materializeSkillPackage } from '../skills/SkillResolver.js';
+import { rmSync } from 'node:fs';
 import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionRuntimeDriver } from '../../runtime/MissionRuntimeDriver.js';
 import { evaluate, evaluateCondition, parseExpression } from '../expression.js';
@@ -358,6 +359,7 @@ export class GraphRuntime {
     this.executions.update(record.id, { state: 'RUNNING', reason: 'driven by graph runtime' });
 
     const deliveries: Record<string, string[]> = {};
+    const stagedSkillRoots: string[] = [];
     let passes = 0;
     let blockedReason: string | undefined;
 
@@ -378,14 +380,28 @@ export class GraphRuntime {
      */
     const prompts = new Map<string, string>();
     const skillSections = new Map<string, string>();
-    for (const compiled of plan.tasks) {
+    try {
+      for (const compiled of plan.tasks) {
       const resolution = resolveSkills(compiled.skills, this.skills);
       if (!resolution.ok) {
         blockedReason = `${compiled.name}: ${resolution.reason} (${resolution.detail.join('; ')})`;
         continue;
       }
       deliveries[compiled.name] = describeDelivery(resolution.skills);
-      const section = renderSkillSection(resolution.skills);
+      let section = renderSkillSection(resolution.skills);
+      if (compiled.executionMode === 'harness' && resolution.skills.length > 0) {
+        try {
+          const materialized = materializeSkillPackage(resolution.skills, this.skills);
+          stagedSkillRoots.push(materialized.root);
+          const paths = Object.entries(materialized.directories)
+            .map(([identity, path]) => `  - ${identity}: ${path}`)
+            .join('\n');
+          section = `${section}\n\nPinned skill packages materialized for this attempt (read-only inputs):\n${paths}`;
+        } catch (error) {
+          blockedReason = `${compiled.name}: skill package could not be materialized: ${error instanceof Error ? error.message : String(error)}`;
+          continue;
+        }
+      }
       const taskId = record.nodeToTask[compiled.nodeId];
       if (taskId === undefined) continue;
       // The adapter composes the final prompt from context, so the skill section travels in the request context
@@ -628,6 +644,9 @@ export class GraphRuntime {
       ...(blockedReason === undefined ? {} : { blockedReason }),
       skillDeliveries: deliveries,
     };
+    } finally {
+      for (const root of stagedSkillRoots) rmSync(root, { recursive: true, force: true });
+    }
   }
 
   get(graphExecutionId: string): GraphExecutionRecord | undefined {

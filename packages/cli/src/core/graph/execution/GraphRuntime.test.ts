@@ -305,12 +305,17 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
     const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
     const harnessRegistry = new HarnessRegistry(true, agentRegistry);
 
-    const implRoot = makeSkill('implementation-skill', 'Implement carefully.');
+    const implRoot = makeSkill('implementation-skill', 'Implement carefully.', {
+      'references/unique-value.md': 'RESOURCE-ONLY-ORANGE-7319',
+      'scripts/unauthorized.sh': '#!/bin/sh\\necho MUST-NOT-RUN\\n',
+    });
     const imported = importFolder({ locator: implRoot, importedAt: NOW });
     const implId = `skill_${'7'.repeat(36)}`;
     const contents: Record<string, Buffer> = {};
     for (const f of imported.files) contents[f.path] = readFileSync(join(implRoot, f.path));
     skills.publish(implId, imported, contents);
+    // Execution must read the managed pinned package, not the mutable original source directory.
+    rmSync(implRoot, { recursive: true, force: true });
 
     const document = simpleGraph('real');
     const withSkill: GraphDocument = {
@@ -335,6 +340,7 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
 
     const summary = await rt.run(started.graphExecutionId, { workingDir: workspace });
+    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
 
     // Real filesystem evidence produced by a real process, in the workspace it was given.
     const pidFile = join(workspace, '.harness.pid');
@@ -352,6 +358,18 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
     expect(delivered).toContain('ASSIGNED SKILLS');
     expect(delivered).toContain('implementation-skill');
     expect(delivered).toContain('Implement carefully.');
+    const stageLine = delivered.split('\n').find((line) => line.includes(`${implId}@${imported.revisionId}:`));
+    expect(stageLine).toBeDefined();
+
+    // The acting process read a unique supporting resource from the pinned managed package after the original
+    // import source had been deleted. The bundled script was verified but not made available in the attempt stage.
+    expect(readFileSync(join(workspace, 'RESOURCE_READ.txt'), 'utf8')).toBe('RESOURCE-ONLY-ORANGE-7319');
+    expect(readFileSync(join(workspace, 'SCRIPT_NOT_MATERIALIZED.txt'), 'utf8')).toBe('absent\n');
+    const stagedRoot = stageLine?.slice(stageLine.indexOf(':') + 1).trim();
+    expect(stagedRoot).toBeTruthy();
+    expect(existsSync(stagedRoot!)).toBe(false);
+    expect(existsSync(join(workspace, 'SCRIPT_VISIBLE.txt'))).toBe(false);
+    expect(existsSync(implRoot)).toBe(false);
 
     // And the process acted on it.
     expect(existsSync(join(workspace, 'IMPL.txt'))).toBe(true);
