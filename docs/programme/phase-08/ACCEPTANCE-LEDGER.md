@@ -128,7 +128,7 @@ PASS  independent verification ran                        3 harness invocations,
 15/15 checks passed
 ```
 
-**Node-scoped delivery, proved by process identity (latest controlled run).** After deterministic execution was added, the complete Demo A harness log contains one row: `with-skills`, for the agent node only. The process identity was `17045`; it wrote `IMPL.txt`, while deterministic input/output nodes did not invoke the harness. This demonstrates node-scoped delivery and no unnecessary input/output harness launch for this path. The distinct full three-skill workflow remains NOT demonstrated.
+**Node-scoped delivery, proved by process identity (latest controlled run).** After deterministic execution was added, the complete Demo A harness log contains one row: `with-skills`, for the agent node only. The process identity was `29115`; it wrote `IMPL.txt`, while deterministic input/output nodes did not invoke the harness. This demonstrates node-scoped delivery and no unnecessary input/output harness launch for this path. The distinct full three-skill workflow remains NOT demonstrated.
 
 **Durable identity survives process exit.** `/tmp/demoA/state/graph-executions/gexec_9e5845dc….json` persists the
 full pin chain (`graphId`, `revisionId`, `planFingerprint`, `missionId`, `nodeToTask`, `taskToNode`, `skillPins`)
