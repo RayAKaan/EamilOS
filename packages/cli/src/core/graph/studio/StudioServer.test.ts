@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { StudioServer } from './StudioServer.js';
+import { resolveStudioAssetPath, StudioServer } from './StudioServer.js';
 import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionStore } from '../../mission/MissionStore.js';
 import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
@@ -27,6 +27,23 @@ async function request(base: string, path: string, method = 'GET', body?: unknow
   });
   return { status: response.status, body: await response.json() as Record<string, any> };
 }
+
+describe('Studio static asset path security', () => {
+  it('rejects encoded traversal and symlinks that resolve outside the asset root', () => {
+    const root = mkdtempSync(join(tmpdir(), 'studio-assets-'));
+    roots.push(root);
+    const assets = join(root, 'assets');
+    const sibling = join(root, 'assets-private');
+    mkdirSync(assets);
+    mkdirSync(sibling);
+    writeFileSync(join(assets, 'index.html'), 'ok');
+    writeFileSync(join(sibling, 'secret.txt'), 'private');
+    expect(resolveStudioAssetPath(assets, '/index.html')).toBe(join(assets, 'index.html'));
+    expect(resolveStudioAssetPath(assets, '/%2e%2e%2fassets-private%2fsecret.txt')).toBeUndefined();
+    symlinkSync(sibling, join(assets, 'linked'));
+    expect(resolveStudioAssetPath(assets, '/linked/secret.txt')).toBeUndefined();
+  });
+});
 
 describe('Studio authoritative execution API', () => {
   it('starts, runs and inspects a pinned deterministic workflow through GraphRuntime and MissionEngine', async () => {

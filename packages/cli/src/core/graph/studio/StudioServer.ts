@@ -22,8 +22,8 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
-import { join, dirname, extname } from 'node:path';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
+import { join, dirname, extname, resolve, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GraphStore } from '../GraphStore.js';
 import { GraphRuntime } from '../execution/GraphRuntime.js';
@@ -47,6 +47,26 @@ export interface StudioOptions {
   readonly missions?: MissionEngine;
   /** Directory holding the built frontend. Defaults to `studio-dist` beside this module. */
   readonly assetsDir?: string;
+}
+
+/** Resolve a request path beneath the asset root, refusing encoded traversal and symlink escape. */
+export function resolveStudioAssetPath(assetsDir: string, requestPath: string): string | undefined {
+  let decoded: string;
+  try { decoded = decodeURIComponent(requestPath); } catch { return undefined; }
+  const root = resolve(assetsDir);
+  const relativeRequest = decoded === '/' ? 'index.html' : decoded.startsWith('/') ? decoded.slice(1) : decoded;
+  const target = resolve(root, relativeRequest);
+  const rel = relative(root, target);
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
+  if (existsSync(target)) {
+    try {
+      const realRoot = realpathSync(root);
+      const realTarget = realpathSync(target);
+      const realRel = relative(realRoot, realTarget);
+      if (realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) return undefined;
+    } catch { return undefined; }
+  }
+  return target;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -401,17 +421,15 @@ export class StudioServer {
   }
 
   private serveStatic(path: string, res: ServerResponse): void {
-    const relative = path === '/' ? 'index.html' : path.replace(/^\//, '');
-    // Path traversal guard: the resolved path must stay inside the assets directory.
-    const target = join(this.assetsDir, relative);
-    if (!target.startsWith(this.assetsDir)) {
-      this.sendJson(res, 403, { error: 'path escapes asset directory' });
+    const target = resolveStudioAssetPath(this.assetsDir, path);
+    if (target === undefined) {
+      this.sendJson(res, 403, { error: 'path escapes asset directory or is invalid' });
       return;
     }
     if (!existsSync(target)) {
       // SPA fallback: an unknown route serves the app shell, not a 404 page.
-      const shell = join(this.assetsDir, 'index.html');
-      if (existsSync(shell)) {
+      const shell = resolveStudioAssetPath(this.assetsDir, '/index.html');
+      if (shell !== undefined && existsSync(shell)) {
         this.sendText(res, 200, readFileSync(shell), 'text/html; charset=utf-8');
         return;
       }
