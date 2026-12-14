@@ -419,6 +419,14 @@ describe('protected Git integration gate', () => {
     expect(result.state).toBe('BLOCKED');
     expect(result.blockedReason).toContain("requires a completed human approval explicitly scoped to target 'main'");
     expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${integrate.id}`)?.state).toBe('BLOCKED');
+
+    const unsupportedNode = { ...integrate, id: newNodeId(), configuration: { strategy: 'squash', targetBranch: 'main', requireApproval: false } };
+    const unsupportedGraph: GraphDocument = { ...graph, id: newGraphId(), name: 'unsupported squash integration', nodes: [unsupportedNode] };
+    const unsupportedRevision = graphs.publish(unsupportedGraph, NOW);
+    const unsupportedStart = await runtime.start({ revisionId: unsupportedRevision.id, idempotencyKey: 'git-unsupported-strategy', workspaceRoot: workspace });
+    const unsupported = await runtime.run(unsupportedStart.graphExecutionId);
+    expect(unsupported.state).toBe('BLOCKED');
+    expect(unsupported.blockedReason).toContain('only the existing Git authority');
   });
 });
 

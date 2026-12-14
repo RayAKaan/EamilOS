@@ -922,6 +922,13 @@ export class GraphRuntime {
         if (compiled.nodeType === 'git.integrate') {
           const target = compiled.configuration.targetBranch ?? 'main';
           const requireApproval = compiled.configuration.requireApproval !== false;
+          if (compiled.configuration.strategy !== 'merge') {
+            blockedReason = `${compiled.name}: only the existing Git authority's verified merge strategy is supported`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
           if (typeof target !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(target)
             || target.includes('..') || target.endsWith('.lock') || target.endsWith('/')) {
             blockedReason = `${compiled.name}: target branch name is invalid`;
