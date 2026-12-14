@@ -188,7 +188,14 @@ input-to-agent context binding remain open.
 
 **Verification on working source:** graph suite `5 files / 100 passed / 0 failed`; production CLI build
 `tsc -p packages/cli/tsconfig.build.json` exit 0; package typecheck `tsc -p packages/cli/tsconfig.json --noEmit` exit 0;
-Demo A still 15/15 after the production build (one real controlled harness invocation; input/output ran deterministically).
-A separate root `tsc -p tsconfig.json --noEmit` run is not the package typecheck: it includes UI TSX without JSX/browser
-compiler options and inherited unused-declaration checks; do not use that command as the product typecheck. Browser
-interaction remains **NOT RUN**; installed-product verification remains **NOT RUN**.
+Demo A rerun 15/15 after the production build (one real controlled harness invocation; input/output ran deterministically).
+The full inherited suite was rerun after these changes: **244 files, 1,994 passed, 0 failed, 46 skipped, 2,040 discovered**.
+The earlier 2,038-discovered/1,992-passed report is historical; the two additional discovered tests are the new conflict and
+deterministic execution tests. All 46 skips are conditional Herdr integration cases, grouped as: ProductionHandoff 3,
+RecoveryHandoff 4, StartupRecovery 5, HandoffEndToEnd 3, BackendRestart 3, Observation 10, ProductionIntegration 1,
+MultiSession 5, HerdrTerminalBackend integration 9, ResourceGateIntegration 3. The Herdr binary is installed, but the
+Herdr core reports no systemd user manager and has no live core/terminal; these tests skip with `herdr-core unavailable`
+rather than count as passing evidence. This is an external-environment limitation, not a waiver for missing Phase 08
+implementation. A separate root `tsc -p tsconfig.json --noEmit` is not the product typecheck: it includes Studio TSX
+without JSX/browser compiler options and inherited unused-declaration checks. Browser interaction remains **NOT RUN**;
+installed-product verification remains **NOT RUN**.
