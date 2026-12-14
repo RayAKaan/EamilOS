@@ -6,36 +6,51 @@ Maintained continuously per Directive 001 §19/§23. Updated as evidence is prod
 **Base (Phase 07 tip):** `364bb2e`
 **Checkpoints:** 24, weights sum 100. **Programme points:** 9 pp. **Cumulative after Phase 07:** 69%.
 
-## Evidence levels
+## Evidence levels (MD-008 Revision 002)
 
 | Level | Meaning |
 |---|---|
-| L0 | Nothing — claim only |
-| L1 | Code exists in the repository |
-| L2 | Unit test asserts the behaviour in isolation |
-| L3 | Integration test through the real production chain |
-| L4 | Real OS process / real filesystem artifact produced |
-| L5 | Independently verified outcome, not the producer's own report |
-| L6 | Live UI interaction in a real browser |
-| L7 | Installed-product demonstration from a clean install |
+| L0 | Documentation or design |
+| L1 | Implementation exists |
+| L2 | Component verification |
+| L3 | Controlled integrated verification |
+| L4 | Production composition verification |
+| L5 | Installed controlled-product verification |
+| L6 | Actual external environment verification |
+| L7 | Independent validation |
 
-## Status by checkpoint
+Real browser interaction is tracked separately as `Browser: NOT RUN / PASS`, not implied by an evidence level.
 
-| CP | Weight | Title | Status | Evidence | Level |
-|---|---|---|---|---|---|
-| CP-01 | 5 | Predecessor reconciliation | PASS | `CP-01-CP-02-RECONCILIATION-AND-AUDIT.md` | L3 |
-| CP-02 | 4 | Architecture + inventory | PASS | same document, §architecture | L3 |
-| CP-03 | 5 | Identity separation | PARTIAL | graph/mission/task/execution ids distinct; `GraphExecutionStore` guard | L3 |
-| CP-04 | 5 | Graph model + registry | PASS | `GraphModel.test.ts`, 13 node types | L3 |
-| CP-05 | 5 | Expression + validator | PASS | `expression.test.ts`, `GraphValidator` codes | L3 |
-| CP-06 | 7 | **Production runtime bridge** | **PASS** | `GraphRuntime.test.ts` 9/9 + Demonstration A 15/15 | **L5** |
-| CP-07 | 4 | Deterministic compilation | PASS | `GraphCompiler.test.ts`, `plan_<sha256>` | L3 |
-| CP-08 | 5 | Skill import + store | PASS | `SkillImport.test.ts` 29/29 | L3 |
-| CP-09 | 6 | Skill resolution + delivery | PASS | `SkillResolver.ts`; node-scoped delivery proven by pid in Demo A | **L5** |
-| CP-10 | 5 | Independent verification | PASS | `AcceptanceVerifier` is the only path to COMPLETED | **L5** |
-| CP-11..CP-16 | — | workflow semantics, durability, Studio execution | IN PROGRESS | — | — |
-| CP-17 | 6 | Studio (authoring) | PARTIAL | live 200/200, 12 node types; **no browser interaction yet** | L4 |
-| CP-18..CP-24 | — | remaining scope | NOT STARTED | — | — |
+## Authoritative checkpoint mapping (24 checkpoints, weights total 100)
+
+| CP | Original checkpoint | Weight | Current disposition | Evidence currently established |
+|---|---|---:|---|---|
+| 01 | Predecessor recovery and dependency reconciliation | 5 | PARTIAL | predecessor reconciliation document; audit evidence only |
+| 02 | Architecture and production-path audit | 4 | PARTIAL | architecture inventory; production caller coverage incomplete |
+| 03 | Canonical graph and skill identities | 5 | PARTIAL | content-addressed revisions; idempotency key is now bound to normalized request fingerprint; cross-process atomicity open |
+| 04 | Validation, types and safe skill import | 5 | PARTIAL | validators/import tests; source coverage and runtime package checks open |
+| 05 | Node registry and personal skill library | 5 | PARTIAL | registry and local store exist; full search/management UX open |
+| 06 | Graph compilation and runtime composition | 7 | PARTIAL | production bridge; Demo A still passes 15/15; deterministic runtime slice has targeted real execution test |
+| 07 | Data flow, context and skill resolution | 4 | PARTIAL | mission-persisted inputs; restricted scalar transformation; verified harness results become downstream record values; artifact/context contract open |
+| 08 | Conditional control and bounded execution | 5 | PARTIAL | restricted expression evaluation exists; branch skipping/retry/expansion/wait open |
+| 09 | Harness, resource and skill delivery | 6 | PARTIAL | node-scoped instruction delivery; complete resources/compatibility/distributed materialization open |
+| 10 | Command execution, Git and workspace integration | 5 | PARTIAL | authorities exist; graph execution integration open |
+| 11 | Parallel, competitive and distributed graphs | 5 | NOT_STARTED | graph-level parallel execution not established |
+| 12 | Verification and human approvals | 5 | PARTIAL | AcceptanceVerifier bridge exists; dedicated graph verification/approval composition open |
+| 13 | Artifacts, skill packages and subworkflows | 4 | PARTIAL | skill package store exists; attributable artifacts and bounded subworkflows open |
+| 14 | Persistence, recovery and execution history | 6 | PARTIAL | durable identity and mission tasks; interruption recovery incomplete |
+| 15 | Import, export, revisions and templates | 4 | PARTIAL | graph/skill revisions exist; portable export/templates incomplete |
+| 16 | AI-assisted graph authoring | 3 | NOT_STARTED | no complete validated proposal interface established |
+| 17 | Functional visual graph and skill editor | 6 | PARTIAL | React Flow authoring exists; live execution/browser acceptance open |
+| 18 | CLI, TUI and headless integration | 3 | PARTIAL | workflow CLI group exists; full management/runtime controls open |
+| 19 | Security and permission enforcement | 3 | PARTIAL | import/path protections exist; local session/execution security gates open |
+| 20 | Performance and bounded resource consumption | 2 | PARTIAL | inherited benchmark suite; Phase 08 measures incomplete |
+| 21 | Integrated production workloads | 3 | PARTIAL | Demo A controlled path only; B–H open |
+| 22 | Installed-product verification | 2 | NOT_STARTED | no independent install evidence |
+| 23 | Regression reconciliation and defect closure | 2 | PARTIAL | current graph suite 100/100; CLI production build and package tsconfig check pass; full suite revalidation and root-wide config scope remain |
+| 24 | Governance, archive and Phase 09 handoff | 1 | IN_PROGRESS | ledger maintained; final bundle/handoff not prepared |
+
+**Total weight: 100.** Checkpoint status is not a weighted earned score; no PASS is inferred from adjacent module tests. `Browser: NOT RUN` at this checkpoint.
 
 ## CP-06 — the decisive evidence
 
@@ -53,15 +68,7 @@ The chain exercised, end to end, with no component stubbed:
    → `HarnessScheduler.execute` → `UniversalHarnessAdapter` → **real shell process**.
 8. `MissionRuntimeDriver.validate` → `AcceptanceVerifier` → COMPLETED only on real evidence.
 
-**Observed artifacts** (from the actual run, not asserted by construction):
-
-```
-/harness.pid                → 295705            (real OS pid)
-IMPL.txt                    → "implemented by 295705"   (written BY that process)
-.harness-prompt-*.txt       → contains "ASSIGNED SKILLS" … "Implement carefully."
-.harness-log                → two distinct pids, one per node that ran
-graph execution state       → VERIFIED_COMPLETE
-```
+**Observed artifacts (historical evidence from 0844799).** That initial run launched controlled harnesses for input, agent and output nodes; it established an end-to-end result but not deterministic execution semantics. The log and pid claims below are retained as historical artifacts only and are superseded by the Directive 003 test described later in this ledger.
 
 ## Two real defects found and fixed by this work
 
@@ -85,7 +92,7 @@ travel in the request context (the same channel `engineeringMemory` already uses
 
 Historical Phase 08 run after CP-06 corrections: **244 files, 1,995 passed, 0 failed, 43 skipped**; `tsc --noEmit` exit 0 (as recorded at `0844799`).
 
-Directive 002 revalidation on candidate `0844799`: full suite **244 files, 1,992 passed, 0 failed, 46 skipped**. Three tests that previously ran are skipped in this environment; total discovered remains 2,038. Demonstration A reran **15/15**, but still uses source checkout and controlled harness (not installed-product evidence). Current `tsc -p tsconfig.json --noEmit` **fails** with numerous TS6133/TS6196 unused declarations across the inherited tree, including `workflow.ts`'s unused `options`; an earlier parallel typecheck process was terminated under load. Therefore the historical clean typecheck is not reproduced, and typecheck is currently **GAP/FAIL**, not green. Baseline of 1,940 discovered Phase 07 tests remains exceeded, not replaced.
+Directive 002 revalidation on candidate `0844799`: full suite **244 files, 1,992 passed, 0 failed, 46 skipped**. Three tests that previously ran are skipped in that environment; total discovered remains 2,038. The root `tsc -p tsconfig.json --noEmit` invocation produced diagnostics because it applies root settings to the CLI and Studio sources together. The applicable CLI check is `tsc -p packages/cli/tsconfig.json --noEmit`; it passes on the current source, as does the production build. The 0844799 baseline discrepancy remains recorded; a fresh full-suite run on the current source is still outstanding. Baseline of 1,940 discovered Phase 07 tests remains exceeded, not replaced.
 
 ## Honest gaps
 
@@ -121,16 +128,7 @@ PASS  independent verification ran                        3 harness invocations,
 15/15 checks passed
 ```
 
-**Node-scoped delivery, proved by process identity.** The harness log records every invocation:
-
-```
-1797197420057363279  319932  no-skills     ← input.objective
-1797197420226132814  320026  with-skills   ← harness.execute  (the only node with a binding)
-1797197420403287230  320121  no-skills     ← output.result
-```
-
-Only `320026` received `ASSIGNED SKILLS`, and only `320026` wrote `IMPL.txt`. Delivery is per-node, not
-per-mission — a skill attached to one node does not leak into its neighbours.
+**Node-scoped delivery, proved by process identity (latest controlled run).** After deterministic execution was added, the complete Demo A harness log contains one row: `with-skills`, for the agent node only. The process identity was `16046`; it wrote `IMPL.txt`, while deterministic input/output nodes did not invoke the harness. This demonstrates node-scoped delivery and no unnecessary input/output harness launch for this path. The distinct full three-skill workflow remains NOT demonstrated.
 
 **Durable identity survives process exit.** `/tmp/demoA/state/graph-executions/gexec_9e5845dc….json` persists the
 full pin chain (`graphId`, `revisionId`, `planFingerprint`, `missionId`, `nodeToTask`, `taskToNode`, `skillPins`)
@@ -147,3 +145,37 @@ verification on the producing node (`verification: { required: true, checks: [..
 This is a genuine authoring limitation, not a demo shortcut. It is recorded rather than worked around, and a
 conversion node (or an `artifact` output on `harness.execute`) is required before a `verification.check` node can be
 used in the position the node catalogue implies.
+
+## Directive 003 implementation evidence — deterministic execution and request binding
+
+**Current candidate:** source changes are uncommitted at this entry. Do not treat this section as a final gate closure.
+
+`GraphRuntime` now branches on the canonical compiled `executionMode`: deterministic nodes execute via restricted in-process
+runtime operations and the MissionEngine lifecycle, while agent nodes alone reach `MissionRuntimeDriver.execute` and the
+existing dispatcher/scheduler/harness. The deterministic path currently covers `input.objective`, `data.transform`,
+`control.condition`, `control.join`, and `output.result`. It reads completed predecessor outputs, checks required source
+values, evaluates scalar mappings with the restricted expression parser, and persists results to MissionEngine task
+outputs. This is an initial bounded implementation, not completion of control-flow, command, approval, artifact or retry
+semantics.
+
+The new deterministic integration test exercises `Input → Data transformation → Condition → Output`: caller variables
+`amount=3` produce `{total:7}`, the condition evaluates true, the output persists the selected boolean, all four mission
+tasks reach COMPLETED, and the workspace contains no controlled harness log. This is evidence that this test path did not
+launch its harness process; it does not establish provider reservation accounting or every deterministic node type.
+
+A graph agent node's validated structured result is now persisted on its MissionEngine task under `outputs.result`, so a
+downstream runtime node can consume it. This does **not** solve the `record` versus `artifact` type incompatibility; no
+artifact is inferred from a generic result.
+
+Graph start now computes a canonical request fingerprint covering revision, normalized workspace paths, inputs, resource
+policy, sorted permissions, execution constraints, pass bound and timeout. The durable record stores the fingerprint and
+exact caller inputs. A repeated key with a different fingerprint refuses with `idempotency_conflict`; the targeted test
+asserts that it points at the original execution and creates no second mission. Cross-process atomic creation, crash
+reconciliation and full input-to-agent context binding remain open.
+
+**Verification on working source:** graph suite `5 files / 100 passed / 0 failed`; production CLI build
+`tsc -p packages/cli/tsconfig.build.json` exit 0; package typecheck `tsc -p packages/cli/tsconfig.json --noEmit` exit 0;
+Demo A still 15/15 after the production build (one real controlled harness invocation; input/output ran deterministically).
+A separate root `tsc -p tsconfig.json --noEmit` run is not the package typecheck: it includes UI TSX without JSX/browser
+compiler options and inherited unused-declaration checks; do not use that command as the product typecheck. Browser
+interaction remains **NOT RUN**; installed-product verification remains **NOT RUN**.

@@ -42,6 +42,7 @@ export interface CompiledTask {
   readonly requiredCapabilities: readonly string[];
   readonly skills: readonly SkillBinding[];
   readonly executionMode: 'deterministic' | 'harness' | 'runtime';
+  readonly configuration: Readonly<Record<string, unknown>>;
   readonly resourcePolicy?: Readonly<Record<string, unknown>>;
   readonly verification?: Readonly<{ required: boolean; checks?: readonly string[] }>;
   readonly maxAttempts: number;
@@ -164,6 +165,7 @@ export function compileRevision(revision: GraphRevision, options: CompileOptions
       requiredCapabilities: [...definition.requiredCapabilities],
       skills: [...node.skills].sort((a, b) => a.order - b.order),
       executionMode: definition.executionMode,
+      configuration: node.configuration,
       ...(node.resourcePolicy === undefined ? {} : { resourcePolicy: node.resourcePolicy }),
       ...(node.verification === undefined ? {} : { verification: node.verification }),
       maxAttempts: node.retry?.maxAttempts ?? 1,

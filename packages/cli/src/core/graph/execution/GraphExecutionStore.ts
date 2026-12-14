@@ -40,6 +40,9 @@ export interface GraphExecutionRecord {
   readonly revisionId: string;
   /** Fingerprint of the compiled plan, so a recompile that would differ is detectable. */
   readonly planFingerprint: string;
+  /** Canonical caller request identity bound to the idempotency key. */
+  readonly requestFingerprint: string;
+  readonly inputs: Readonly<Record<string, unknown>>;
   readonly missionId: string;
   readonly nodeToTask: Readonly<Record<string, string>>;
   readonly taskToNode: Readonly<Record<string, string>>;
@@ -123,7 +126,10 @@ export class GraphExecutionStore {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  update(id: string, patch: Partial<Omit<GraphExecutionRecord, 'id'>>): GraphExecutionRecord {
+  update(
+    id: string,
+    patch: Partial<Omit<GraphExecutionRecord, 'id' | 'graphId' | 'revisionId' | 'planFingerprint' | 'requestFingerprint' | 'inputs' | 'missionId' | 'nodeToTask' | 'taskToNode' | 'skillPins' | 'idempotencyKey' | 'createdAt'>>,
+  ): GraphExecutionRecord {
     const current = this.require(id);
     const next = { ...current, ...patch, id, updatedAt: new Date().toISOString() };
     writeAtomic(this.path(id), JSON.stringify(next, null, 2));

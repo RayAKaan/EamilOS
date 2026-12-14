@@ -154,6 +154,27 @@ describe('CP-06 — start: identity, idempotency and refusal', () => {
     expect(missionStore.list().length).toBe(1);
   });
 
+  it('refuses an idempotency key reused for a conflicting execution request', async () => {
+    const revision = graphs.publish(simpleGraph(), NOW);
+    const first = await runtime.start({
+      revisionId: revision.id,
+      idempotencyKey: 'bound-key',
+      workspaceRoot: workspace,
+      inputs: { target: 'alpha' },
+    });
+    const conflict = await runtime.start({
+      revisionId: revision.id,
+      idempotencyKey: 'bound-key',
+      workspaceRoot: workspace,
+      inputs: { target: 'beta' },
+    });
+    expect(first.accepted).toBe(true);
+    expect(conflict.accepted).toBe(false);
+    expect(conflict.refusal?.code).toBe('idempotency_conflict');
+    expect(conflict.graphExecutionId).toBe(first.graphExecutionId);
+    expect(missionStore.list()).toHaveLength(1);
+  });
+
   it('a different key creates a genuinely separate execution, not a collapsed one', async () => {
     const revision = graphs.publish(simpleGraph(), NOW);
     const a = await runtime.start({ revisionId: revision.id, idempotencyKey: 'alpha', workspaceRoot: workspace });
@@ -347,10 +368,60 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
     const implPid = Number(readFileSync(join(workspace, 'IMPL.txt'), 'utf8').replace('implemented by ', '').trim());
     expect(Number.isInteger(implPid)).toBe(true);
     expect(implPid).toBeGreaterThan(0);
-    // Two nodes ran, so two distinct processes are recorded in the harness log.
+    // Only the agent node should invoke a harness; input and output are deterministic runtime operations.
     const logLines = readFileSync(join(workspace, '.harness-log'), 'utf8').trim().split('\n');
-    expect(logLines.length).toBeGreaterThanOrEqual(2);
+    expect(logLines.length).toBe(1);
     const loggedPids = logLines.map((line) => Number(line.split('\t')[1]));
     expect(new Set(loggedPids).size).toBe(loggedPids.length);
   }, 60_000);
+});
+
+describe('deterministic graph operations', () => {
+  it('moves typed runtime data through a transform, condition and output without launching a harness', async () => {
+    const input = node('input.objective', 'input', { objective: 'numeric input', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const transform = node('data.transform', 'transform', { mapping: { total: 'variables.amount + 4' } }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const condition = node('control.condition', 'condition', { expression: 'total == 7' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'true', type: 'boolean', required: true }, { name: 'false', type: 'boolean', required: true }],
+    });
+    const output = node('output.result', 'output', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record' }, { name: 'decision', type: 'boolean' }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1,
+      id: newGraphId(),
+      name: 'deterministic-only',
+      revision: 1,
+      nodes: [input, transform, condition, output],
+      edges: [
+        { id: 'e-input-map', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
+        { id: 'e-map-condition', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: condition.id, port: 'value' }, kind: 'data' },
+        { id: 'e-condition-output', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: output.id, port: 'decision' }, kind: 'data' },
+      ],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({
+      revisionId: revision.id,
+      idempotencyKey: 'deterministic-only',
+      workspaceRoot: workspace,
+      inputs: { variables: { amount: 3 } },
+    });
+    expect(started.accepted).toBe(true);
+
+    const summary = await runtime.run(started.graphExecutionId);
+    expect(summary.state).toBe('VERIFIED_COMPLETE');
+    expect(summary.tasks.every((task) => task.state === 'COMPLETED')).toBe(true);
+    const snapshot = missions.snapshot(started.missionId!);
+    const byId = new Map(snapshot.tasks.map((task) => [task.id, task.outputs]));
+    expect(byId.get(`gt_${document.id}_${transform.id}`)?.result).toEqual({ total: 7 });
+    expect(byId.get(`gt_${document.id}_${condition.id}`)?.selected).toBe(true);
+    expect(byId.get(`gt_${document.id}_${output.id}`)?.result).toEqual({ true: true });
+    expect(existsSync(join(workspace, '.harness-log'))).toBe(false);
+  });
 });

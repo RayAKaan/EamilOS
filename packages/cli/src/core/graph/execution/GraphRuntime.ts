@@ -19,8 +19,7 @@
  * decides.
  */
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { GraphStore } from '../GraphStore.js';
 import { GraphExecutionStore, type GraphExecutionRecord, type GraphExecutionState } from './GraphExecutionStore.js';
 import { compileRevision, type ExecutionPlan } from '../GraphCompiler.js';
@@ -30,13 +29,18 @@ import { SkillStore } from '../skills/SkillStore.js';
 import { resolveSkills, renderSkillSection, describeDelivery } from '../skills/SkillResolver.js';
 import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionRuntimeDriver } from '../../runtime/MissionRuntimeDriver.js';
-import { statePath } from '../../stateRoot.js';
+import { evaluate, evaluateCondition, parseExpression } from '../expression.js';
+import { canonicalJson, sha256 } from '../types.js';
 
 export interface StartGraphOptions {
   readonly revisionId: string;
   /** Distinguishes repeated starts from distinct ones. Required: guessing an identity is how duplicates happen. */
   readonly idempotencyKey: string;
   readonly workspaceRoot: string;
+  readonly inputs?: Readonly<Record<string, unknown>>;
+  readonly resourcePolicy?: Readonly<Record<string, unknown>>;
+  readonly permissions?: readonly string[];
+  readonly executionConstraints?: Readonly<Record<string, unknown>>;
   /** Passed to each attempt as its working directory when the node has no workspace policy of its own. */
   readonly workingDir?: string;
   readonly resourceGate?: import('../../execution/ResourceGate.js').ResourceGate;
@@ -129,9 +133,37 @@ export class GraphRuntime {
       };
     }
 
-    // 1. Idempotent replay.
-    const existing = this.executions.findByIdempotencyKey(options.idempotencyKey);
+    const normalizedKey = options.idempotencyKey.trim();
+    const requestFingerprint = sha256(canonicalJson({
+      revisionId: options.revisionId,
+      workspaceRoot: resolve(options.workspaceRoot),
+      workingDir: options.workingDir === undefined ? undefined : resolve(options.workingDir),
+      inputs: options.inputs ?? {},
+      resourcePolicy: options.resourcePolicy ?? {},
+      permissions: [...(options.permissions ?? [])].sort(),
+      executionConstraints: options.executionConstraints ?? {},
+      maxPasses: options.maxPasses ?? 20,
+      timeoutMs: options.timeoutMs ?? null,
+    }));
+
+    // 1. An idempotency key is bound to one normalized request. It cannot silently authorize a different
+    // workspace, input, policy, permission or constraint set.
+    const existing = this.executions.findByIdempotencyKey(normalizedKey);
     if (existing !== undefined) {
+      if (existing.requestFingerprint !== requestFingerprint) {
+        return {
+          accepted: false,
+          graphExecutionId: existing.id,
+          missionId: existing.missionId,
+          planFingerprint: existing.planFingerprint,
+          state: existing.state,
+          refusal: {
+            code: 'idempotency_conflict',
+            reason: 'this idempotency key is already bound to a different normalized execution request',
+            detail: [`existing=${existing.requestFingerprint}`, `requested=${requestFingerprint}`],
+          },
+        };
+      }
       return {
         accepted: true,
         graphExecutionId: existing.id,
@@ -231,7 +263,7 @@ export class GraphRuntime {
     const mission = this.missions.createMission({
       goal: `graph:${revision.document.name}`,
       workingDir: options.workspaceRoot,
-      metadata: { graphId: revision.graphId, revisionId: revision.id, planFingerprint: plan.fingerprint },
+      metadata: { graphId: revision.graphId, revisionId: revision.id, planFingerprint: plan.fingerprint, requestFingerprint },
     });
 
     const nodeToTask: Record<string, string> = {};
@@ -266,6 +298,8 @@ export class GraphRuntime {
       graphId: revision.graphId,
       revisionId: revision.id,
       planFingerprint: plan.fingerprint,
+      requestFingerprint,
+      inputs: options.inputs ?? {},
       missionId: mission.id,
       nodeToTask,
       taskToNode,
@@ -274,7 +308,8 @@ export class GraphRuntime {
       createdAt: now,
       updatedAt: now,
       state: 'ACCEPTED',
-      idempotencyKey: options.idempotencyKey,
+      idempotencyKey: normalizedKey,
+      ...(options.resourcePolicy === undefined ? {} : { resourcePolicy: options.resourcePolicy }),
     };
     this.executions.save(record);
 
@@ -386,8 +421,110 @@ export class GraphRuntime {
         const compiled = plan.tasks.find((t) => t.nodeId === nodeId);
         if (compiled === undefined) continue;
 
-        // The prompt — including this node's resolved skills — is supplied by `driver.promptFor` above, so the
-        // harness receives it through the ordinary scheduler path.
+        // Deterministic nodes are canonical mission tasks too, but they do not consume a harness or provider
+        // reservation. Their operation is evaluated by this bounded runtime dispatcher and their result is
+        // persisted on the authoritative MissionEngine task before the valid lifecycle is closed.
+        if (compiled.executionMode === 'deterministic') {
+          try {
+            const snapshotBefore = this.missions.snapshot(record.missionId);
+            const sourceEdges = revision.document.edges.filter((edge) => edge.to.nodeId === compiled.nodeId);
+            const scope: Record<string, unknown> = {};
+            const incoming: Record<string, unknown> = {};
+            for (const edge of sourceEdges) {
+              const sourceTaskId = record.nodeToTask[edge.from.nodeId];
+              const sourceTask = snapshotBefore.tasks.find((candidate) => candidate.id === sourceTaskId);
+              if (sourceTask === undefined || sourceTask.state !== 'COMPLETED') {
+                throw new Error(`required predecessor ${edge.from.nodeId} has no completed output`);
+              }
+              const value = sourceTask.outputs[edge.from.port];
+              if (value === undefined) throw new Error(`required output ${edge.from.port} is absent`);
+              incoming[edge.from.port] = value;
+              scope[edge.from.port] = value;
+              scope[edge.from.nodeId] = sourceTask.outputs;
+              if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+                Object.assign(scope, value);
+              }
+            }
+
+            let outputs: Record<string, unknown>;
+            switch (compiled.nodeType) {
+              case 'input.objective': {
+                const defaults = compiled.configuration.variables;
+                const supplied = record.inputs.variables;
+                outputs = {
+                  objective: typeof record.inputs.objective === 'string' ? record.inputs.objective : compiled.configuration.objective,
+                  variables: {
+                    ...(defaults !== null && typeof defaults === 'object' && !Array.isArray(defaults) ? defaults as Record<string, unknown> : {}),
+                    ...(supplied !== null && typeof supplied === 'object' && !Array.isArray(supplied) ? supplied as Record<string, unknown> : {}),
+                  },
+                };
+                break;
+              }
+              case 'data.transform': {
+                const mapping = compiled.configuration.mapping;
+                if (mapping === null || typeof mapping !== 'object' || Array.isArray(mapping)) {
+                  throw new Error('mapping must be a record of restricted scalar expressions');
+                }
+                const result: Record<string, unknown> = {};
+                for (const [key, expression] of Object.entries(mapping as Record<string, unknown>)) {
+                  if (typeof expression !== 'string') throw new Error(`mapping '${key}' must be an expression string`);
+                  result[key] = evaluate(parseExpression(expression), scope);
+                }
+                outputs = { result };
+                break;
+              }
+              case 'control.condition': {
+                const expression = compiled.configuration.expression;
+                if (typeof expression !== 'string') throw new Error('condition expression is missing');
+                const selected = evaluateCondition(expression, scope);
+                outputs = { true: selected, false: !selected, selected };
+                break;
+              }
+              case 'control.join':
+                outputs = { joined: incoming };
+                break;
+              case 'output.result':
+                outputs = { result: { ...incoming } };
+                break;
+              default:
+                throw new Error(`no deterministic executor is registered for ${compiled.nodeType}`);
+            }
+
+            this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
+            this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
+            this.missions.updateTask(record.missionId, task.id, { outputs });
+            this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
+            this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
+            continue;
+          } catch (error) {
+            blockedReason = `${compiled.name}: deterministic operation refused: ${error instanceof Error ? error.message : String(error)}`;
+            const current = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === task.id);
+            if (current !== undefined && !['COMPLETED', 'FAILED', 'CANCELLED', 'BLOCKED'].includes(current.state)) {
+              try {
+                this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+              } catch {
+                // Keep the operation failure authoritative; the task's existing lifecycle state remains inspectable.
+              }
+            }
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+        }
+
+        // Only registered agent-execution nodes may use the harness dispatcher. Command, verification, approval,
+        // Git and subworkflow nodes require their own existing-authority adapters; until an adapter is composed,
+        // refuse them rather than asking an AI to simulate a protected deterministic operation.
+        if (compiled.executionMode !== 'harness') {
+          blockedReason = `${compiled.name}: no production runtime adapter is registered for ${compiled.nodeType}`;
+          const current = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === task.id);
+          if (current?.state === 'READY') this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+          this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+          stopThisPass = true;
+          break;
+        }
+
+        // Agent nodes alone reach the harness dispatcher. Deterministic work above does not request a provider.
         const execution = await driver.execute(record.missionId, task.id);
 
         /**
@@ -420,6 +557,18 @@ export class GraphRuntime {
           stopThisPass = true;
           break;
         }
+
+        // Publish an observed structured result only after authoritative validation passed. Downstream nodes read
+        // this value from the MissionEngine record; the harness's self-report alone is not treated as verified.
+        this.missions.updateTask(record.missionId, task.id, {
+          outputs: {
+            result: {
+              executionId: execution.executionId,
+              status: execution.status,
+              verified: true,
+            },
+          },
+        });
 
         // `driver.execute` never marks COMPLETED; validation is the only path there. We therefore only report what
         // actually happened to the task's own state.
