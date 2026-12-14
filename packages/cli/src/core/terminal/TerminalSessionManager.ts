@@ -159,11 +159,16 @@ export class TerminalSessionManager extends EventEmitter {
       };
       const onExited = (event: TerminalEventMap['session:exited']) => { if (event.sessionId === id) finish(); };
       const onFailed = (event: TerminalEventMap['session:failed']) => { if (event.sessionId === id) finish(); };
-      const timer = setTimeout(() => {
+      const timer = setTimeout(async () => {
         if (settled) return;
         settled = true;
         cleanup();
-        void this.stopSession(id).finally(() => reject(new Error(`terminal session ${id} exceeded ${timeoutMs}ms and was stopped`)));
+        const stopped = await this.stopSession(id);
+        if (!stopped.terminated) {
+          reject(new Error(`terminal session ${id} exceeded ${timeoutMs}ms; stop could not be confirmed: ${stopped.uncertainty ?? 'unknown process state'}`));
+          return;
+        }
+        reject(new Error(`terminal session ${id} exceeded ${timeoutMs}ms and was stopped`));
       }, Math.max(1, timeoutMs));
       this.on('session:exited', onExited);
       this.on('session:failed', onFailed);
