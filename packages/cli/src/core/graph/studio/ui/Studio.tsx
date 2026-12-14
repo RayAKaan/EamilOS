@@ -225,6 +225,8 @@ export function Studio() {
   const [plan, setPlan] = useState<string | null>(null);
   const [skillQuery, setSkillQuery] = useState('');
   const [importPath, setImportPath] = useState('');
+  const [workspaceRoot, setWorkspaceRoot] = useState('');
+  const [executionDetails, setExecutionDetails] = useState<string | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -354,6 +356,44 @@ export function Studio() {
     }
   }, [currentDoc]);
 
+  const runGraph = useCallback(async () => {
+    const doc = currentDoc();
+    const workspace = workspaceRoot.trim();
+    if (!doc || !workspace) return;
+    setExecutionDetails(null);
+    try {
+      const published = await api('/api/graphs/publish', { method: 'POST', body: JSON.stringify({ graph: doc }) });
+      const started = await api('/api/executions/start', {
+        method: 'POST',
+        body: JSON.stringify({ revisionId: published.revision.id, idempotencyKey: `studio-${crypto.randomUUID()}`, workspaceRoot: workspace }),
+      });
+      setStatus(`Execution ${started.graphExecutionId} accepted; running through MissionEngine`);
+      await api(`/api/executions/${started.graphExecutionId}/run`, {
+        method: 'POST', body: JSON.stringify({ workingDir: workspace }),
+      });
+      let active = true;
+      while (active) {
+        const observed = await api(`/api/executions/${started.graphExecutionId}`);
+        active = observed.active;
+        const live = {
+          executionId: observed.execution.id,
+          state: observed.execution.state,
+          nodes: observed.mission.tasks.map((task: { id: string; state: string; attempt: number; maxAttempts: number; error?: string }) => ({
+            taskId: task.id, nodeId: observed.execution.taskToNode[task.id], state: task.state,
+            attempt: task.attempt, maxAttempts: task.maxAttempts, error: task.error,
+          })),
+          ...(observed.summary === undefined ? {} : { summary: observed.summary }),
+          ...(observed.runError === undefined ? {} : { runError: observed.runError }),
+        };
+        setExecutionDetails(JSON.stringify(live, null, 2));
+        setStatus(`Execution ${observed.execution.state}${active ? ' · live' : ''}`);
+        if (active) await new Promise((resolve) => window.setTimeout(resolve, 600));
+      }
+    } catch (error) {
+      setStatus(`Execution refused: ${(error as Error).message}`);
+    }
+  }, [currentDoc, workspaceRoot]);
+
   const attachSkill = useCallback(
     (skill: SkillRecord) => {
       if (!selected) return;
@@ -434,7 +474,12 @@ export function Studio() {
         <button onClick={() => void validate()}>Validate</button>
         <button onClick={() => void publish()}>Publish revision</button>
         <button onClick={() => void previewPlan()}>Preview plan</button>
-        <span style={{ color: errors.length > 0 ? '#f87171' : '#a1a1aa', font: '12px ui-sans-serif' }}>{status}</span>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#a1a1aa', fontSize: 11 }}>
+          Workspace
+          <input aria-label="Execution workspace path" placeholder="absolute workspace path" value={workspaceRoot} onChange={(event) => setWorkspaceRoot(event.target.value)} style={{ width: 180 }} />
+        </label>
+        <button disabled={!workspaceRoot.trim()} onClick={() => void runGraph()}>Run workflow</button>
+        <span role="status" aria-live="polite" style={{ color: errors.length > 0 ? '#f87171' : '#a1a1aa', font: '12px ui-sans-serif' }}>{status}</span>
       </header>
 
       <aside style={{ borderRight: '1px solid #27272a', overflow: 'auto', background: '#0c0c0f', padding: 10 }}>
@@ -475,6 +520,11 @@ export function Studio() {
         {plan !== null && (
           <pre style={{ position: 'absolute', right: 10, bottom: 10, maxHeight: '45%', overflow: 'auto', margin: 0, padding: 10, background: '#09090bcc', border: '1px solid #3f3f46', borderRadius: 6, color: '#d4d4d8', fontSize: 11 }}>
             {plan}
+          </pre>
+        )}
+        {executionDetails !== null && (
+          <pre aria-label="Execution summary" style={{ position: 'absolute', left: 10, bottom: 10, maxHeight: '45%', overflow: 'auto', margin: 0, padding: 10, background: '#09090cee', border: '1px solid #22c55e', borderRadius: 6, color: '#d4d4d8', fontSize: 11 }}>
+            {executionDetails}
           </pre>
         )}
       </main>

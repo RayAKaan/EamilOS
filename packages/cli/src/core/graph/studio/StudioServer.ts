@@ -26,6 +26,8 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GraphStore } from '../GraphStore.js';
+import { GraphRuntime } from '../execution/GraphRuntime.js';
+import { MissionEngine } from '../../mission/MissionEngine.js';
 import { SkillStore } from '../skills/SkillStore.js';
 import { NODE_REGISTRY } from '../NodeRegistry.js';
 import { validateGraph } from '../GraphValidator.js';
@@ -42,6 +44,7 @@ export interface StudioOptions {
   readonly host?: string;
   readonly graphRoot?: string;
   readonly skillRoot?: string;
+  readonly missions?: MissionEngine;
   /** Directory holding the built frontend. Defaults to `studio-dist` beside this module. */
   readonly assetsDir?: string;
 }
@@ -59,11 +62,22 @@ export class StudioServer {
   private readonly server: Server;
   private readonly graphs: GraphStore;
   private readonly skills: SkillStore;
+  private readonly missions: MissionEngine;
+  private readonly runtime: GraphRuntime;
+  private readonly activeRuns = new Set<string>();
+  private readonly runSummaries = new Map<string, import('../execution/GraphRuntime.js').GraphRunSummary>();
+  private readonly runErrors = new Map<string, string>();
   private readonly assetsDir: string;
 
   constructor(private readonly options: StudioOptions = {}) {
     this.graphs = new GraphStore(options.graphRoot === undefined ? {} : { root: options.graphRoot });
     this.skills = new SkillStore(options.skillRoot === undefined ? {} : { root: options.skillRoot });
+    this.missions = options.missions ?? new MissionEngine();
+    this.runtime = new GraphRuntime({
+      missions: this.missions,
+      ...(options.graphRoot === undefined ? {} : { graphRoot: options.graphRoot }),
+      ...(options.skillRoot === undefined ? {} : { skillRoot: options.skillRoot }),
+    });
     this.assetsDir = options.assetsDir ?? pathJoin(HERE, 'studio-dist');
     this.server = createServer((req, res) => {
       void this.handle(req, res).catch((error: unknown) => {
@@ -118,6 +132,33 @@ export class StudioServer {
     // --- read only ---
     if (path === '/api/node-types') {
       this.sendJson(res, 200, { types: NODE_REGISTRY.list() });
+      return;
+    }
+    if (path === '/api/executions') {
+      const executions = this.runtime.list().map((record) => ({
+        ...record,
+        tasks: this.missions.snapshot(record.missionId).tasks.map((task) => ({
+          id: task.id, state: task.state, attempt: task.attempt, maxAttempts: task.maxAttempts, error: task.error,
+          outputs: task.outputs, artifacts: task.artifacts,
+        })),
+      }));
+      this.sendJson(res, 200, { executions });
+      return;
+    }
+    if (path.startsWith('/api/executions/') && req.method === 'GET') {
+      const id = path.slice('/api/executions/'.length);
+      const record = this.runtime.get(id);
+      if (record === undefined) {
+        this.sendJson(res, 404, { error: `execution not found: ${id}` });
+        return;
+      }
+      this.sendJson(res, 200, {
+        execution: record,
+        mission: this.missions.snapshot(record.missionId),
+        active: this.activeRuns.has(id),
+        ...(this.runSummaries.has(id) ? { summary: this.runSummaries.get(id) } : {}),
+        ...(this.runErrors.has(id) ? { runError: this.runErrors.get(id) } : {}),
+      });
       return;
     }
     if (path === '/api/graphs') {
@@ -188,6 +229,43 @@ export class StudioServer {
 
     // --- mutations ---
     const body = await this.readBody(req);
+
+    if (path === '/api/executions/start' && req.method === 'POST') {
+      const revisionId = body.revisionId;
+      const idempotencyKey = body.idempotencyKey;
+      const workspaceRoot = body.workspaceRoot;
+      if (typeof revisionId !== 'string' || typeof idempotencyKey !== 'string' || typeof workspaceRoot !== 'string') {
+        this.sendJson(res, 400, { error: 'revisionId, idempotencyKey and workspaceRoot are required strings' });
+        return;
+      }
+      const started = await this.runtime.start({ revisionId, idempotencyKey, workspaceRoot });
+      this.sendJson(res, started.accepted ? 202 : 422, started);
+      return;
+    }
+    const runPrefix = '/api/executions/';
+    if (path.startsWith(runPrefix) && path.endsWith('/run') && req.method === 'POST') {
+      const executionId = path.slice(runPrefix.length, -'/run'.length);
+      const workspace = body.workingDir;
+      if (typeof workspace !== 'string' || workspace.trim().length === 0) {
+        this.sendJson(res, 400, { error: 'workingDir is required to execute the pinned graph' });
+        return;
+      }
+      if (this.activeRuns.has(executionId)) {
+        this.sendJson(res, 409, { error: `execution ${executionId} is already running` });
+        return;
+      }
+      if (this.runtime.get(executionId) === undefined) {
+        this.sendJson(res, 404, { error: `execution not found: ${executionId}` });
+        return;
+      }
+      this.activeRuns.add(executionId);
+      void this.runtime.run(executionId, { workingDir: workspace })
+        .then((summary) => { this.runSummaries.set(executionId, summary); })
+        .catch((error: unknown) => { this.runErrors.set(executionId, error instanceof Error ? error.message : String(error)); })
+        .finally(() => { this.activeRuns.delete(executionId); });
+      this.sendJson(res, 202, { accepted: true, executionId, state: 'RUNNING' });
+      return;
+    }
 
     if (path === '/api/graphs/create' && req.method === 'POST') {
       const now = new Date().toISOString();
