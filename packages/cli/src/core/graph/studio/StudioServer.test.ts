@@ -15,9 +15,14 @@ afterEach(async () => {
 });
 
 async function request(base: string, path: string, method = 'GET', body?: unknown) {
+  let csrfToken: string | undefined;
+  if (body !== undefined) {
+    const session = await fetch(`${base}/api/session`);
+    csrfToken = ((await session.json()) as { csrfToken: string }).csrfToken;
+  }
   const response = await fetch(`${base}${path}`, {
     method,
-    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-eamilos-studio': '1' }) },
+    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-eamilos-studio': csrfToken! }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   return { status: response.status, body: await response.json() as Record<string, any> };
@@ -37,6 +42,12 @@ describe('Studio authoritative execution API', () => {
     servers.push(server);
     const port = await server.listen();
     const base = `http://127.0.0.1:${port}`;
+    const denied = await fetch(`${base}/api/graphs/create`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-eamilos-studio': '1' }, body: JSON.stringify({ name: 'forged' }),
+    });
+    expect(denied.status).toBe(403);
+    const crossOrigin = await fetch(`${base}/api/graphs`, { headers: { origin: 'https://attacker.invalid' } });
+    expect(crossOrigin.status).toBe(403);
 
     const inputId = newNodeId();
     const waitId = newNodeId();

@@ -103,12 +103,19 @@ export interface SkillRecord {
   revisions: string[];
 }
 
+let studioCsrfToken: string | null = null;
+
 const api = async (path: string, init?: RequestInit): Promise<any> => {
+  if (studioCsrfToken === null) {
+    const session = await fetch('/api/session', { cache: 'no-store' });
+    if (!session.ok) throw new Error(`studio session initialization failed: ${session.status}`);
+    studioCsrfToken = (await session.json()).csrfToken as string;
+  }
   const res = await fetch(path, {
     ...init,
     headers: {
       'content-type': 'application/json',
-      'x-eamilos-studio': '1',
+      'x-eamilos-studio': studioCsrfToken,
       ...(init?.headers ?? {}),
     },
   });

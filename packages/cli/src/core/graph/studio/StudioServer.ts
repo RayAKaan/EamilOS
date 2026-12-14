@@ -15,10 +15,10 @@
  *
  * ## Request safety
  *
- * The browser is a hostile input source like any other: a page the user has open can POST to localhost. So every
- * mutating request must carry a custom header (`x-eamilos-studio`), which a cross-origin form cannot set without a
- * CORS preflight this server never grants. The `Origin` header is checked when present. This is a deliberate,
- * documented local-CSRF control, not a security claim beyond what it is.
+ * The browser is a hostile input source like any other: a page the user has open can POST to localhost. Mutating
+ * requests require a per-server random token in a custom header, which cross-origin forms cannot set and cross-origin
+ * scripts cannot read from `/api/session`. The `Origin` header is also checked when present. This is a local CSRF
+ * control, not user authentication or an authorization boundary between local OS users.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -67,6 +67,7 @@ export class StudioServer {
   private readonly activeRuns = new Set<string>();
   private readonly runSummaries = new Map<string, import('../execution/GraphRuntime.js').GraphRunSummary>();
   private readonly runErrors = new Map<string, string>();
+  private readonly csrfToken = randomUUID();
   private readonly assetsDir: string;
 
   constructor(private readonly options: StudioOptions = {}) {
@@ -112,8 +113,8 @@ export class StudioServer {
         this.sendJson(res, 403, { error: 'cross-origin requests are refused' });
         return;
       }
-      if (req.method !== 'GET' && req.headers['x-eamilos-studio'] !== '1') {
-        this.sendJson(res, 403, { error: 'mutating requests require the studio header' });
+      if (req.method !== 'GET' && req.headers['x-eamilos-studio'] !== this.csrfToken) {
+        this.sendJson(res, 403, { error: 'mutating requests require the per-server studio token' });
         return;
       }
       await this.handleApi(req, res, path, url);
@@ -129,6 +130,12 @@ export class StudioServer {
     path: string,
     url: URL,
   ): Promise<void> {
+    // Token is same-origin readable to the Studio UI but protected from cross-origin page scripts by the browser SOP.
+    if (path === '/api/session' && req.method === 'GET') {
+      this.sendJson(res, 200, { csrfToken: this.csrfToken });
+      return;
+    }
+
     // --- read only ---
     if (path === '/api/node-types') {
       this.sendJson(res, 200, { types: NODE_REGISTRY.list() });
