@@ -113,6 +113,31 @@ export class GraphRuntime {
     this.resourceGate = options.resourceGate;
   }
 
+  private replayResult(existing: GraphExecutionRecord, requestFingerprint: string): StartResult {
+    if (existing.requestFingerprint !== requestFingerprint) {
+      return {
+        accepted: false,
+        graphExecutionId: existing.id,
+        missionId: existing.missionId,
+        planFingerprint: existing.planFingerprint,
+        state: existing.state,
+        refusal: {
+          code: 'idempotency_conflict',
+          reason: 'this idempotency key is already bound to a different normalized execution request',
+          detail: [`existing=${existing.requestFingerprint}`, `requested=${requestFingerprint}`],
+        },
+      };
+    }
+    return {
+      accepted: true,
+      graphExecutionId: existing.id,
+      missionId: existing.missionId,
+      planFingerprint: existing.planFingerprint,
+      state: existing.state,
+      idempotentReplay: true,
+    };
+  }
+
   /**
    * Validate the pinned revision, compile it, persist the mapping, and create the mission.
    *
@@ -146,33 +171,29 @@ export class GraphRuntime {
       timeoutMs: options.timeoutMs ?? null,
     }));
 
+    // A same-process concurrent call may arrive after the first synchronous transaction has published its record
+    // but before its `finally` releases the filesystem lock. Replay directly in that case instead of blocking the
+    // Node event loop that must release the lock.
+    const alreadyCommitted = this.executions.findByIdempotencyKey(normalizedKey);
+    if (alreadyCommitted !== undefined) return this.replayResult(alreadyCommitted, requestFingerprint);
+
+    const releaseKey = this.executions.acquireIdempotencyLock(normalizedKey);
+    try {
+      return await this.startWithIdentity(options, normalizedKey, requestFingerprint);
+    } finally {
+      releaseKey();
+    }
+  }
+
+  private async startWithIdentity(
+    options: StartGraphOptions,
+    normalizedKey: string,
+    requestFingerprint: string,
+  ): Promise<StartResult> {
     // 1. An idempotency key is bound to one normalized request. It cannot silently authorize a different
     // workspace, input, policy, permission or constraint set.
     const existing = this.executions.findByIdempotencyKey(normalizedKey);
-    if (existing !== undefined) {
-      if (existing.requestFingerprint !== requestFingerprint) {
-        return {
-          accepted: false,
-          graphExecutionId: existing.id,
-          missionId: existing.missionId,
-          planFingerprint: existing.planFingerprint,
-          state: existing.state,
-          refusal: {
-            code: 'idempotency_conflict',
-            reason: 'this idempotency key is already bound to a different normalized execution request',
-            detail: [`existing=${existing.requestFingerprint}`, `requested=${requestFingerprint}`],
-          },
-        };
-      }
-      return {
-        accepted: true,
-        graphExecutionId: existing.id,
-        missionId: existing.missionId,
-        planFingerprint: existing.planFingerprint,
-        state: existing.state,
-        idempotentReplay: true,
-      };
-    }
+    if (existing !== undefined) return this.replayResult(existing, requestFingerprint);
 
     // 2. Load and verify the pinned revision. Never compile the editable draft.
     let revision;

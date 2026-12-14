@@ -128,7 +128,7 @@ PASS  independent verification ran                        3 harness invocations,
 15/15 checks passed
 ```
 
-**Node-scoped delivery, proved by process identity (latest controlled run).** After deterministic execution was added, the complete Demo A harness log contains one row: `with-skills`, for the agent node only. The process identity was `16046`; it wrote `IMPL.txt`, while deterministic input/output nodes did not invoke the harness. This demonstrates node-scoped delivery and no unnecessary input/output harness launch for this path. The distinct full three-skill workflow remains NOT demonstrated.
+**Node-scoped delivery, proved by process identity (latest controlled run).** After deterministic execution was added, the complete Demo A harness log contains one row: `with-skills`, for the agent node only. The process identity was `17045`; it wrote `IMPL.txt`, while deterministic input/output nodes did not invoke the harness. This demonstrates node-scoped delivery and no unnecessary input/output harness launch for this path. The distinct full three-skill workflow remains NOT demonstrated.
 
 **Durable identity survives process exit.** `/tmp/demoA/state/graph-executions/gexec_9e5845dc….json` persists the
 full pin chain (`graphId`, `revisionId`, `planFingerprint`, `missionId`, `nodeToTask`, `taskToNode`, `skillPins`)
@@ -170,8 +170,11 @@ artifact is inferred from a generic result.
 Graph start now computes a canonical request fingerprint covering revision, normalized workspace paths, inputs, resource
 policy, sorted permissions, execution constraints, pass bound and timeout. The durable record stores the fingerprint and
 exact caller inputs. A repeated key with a different fingerprint refuses with `idempotency_conflict`; the targeted test
-asserts that it points at the original execution and creates no second mission. Cross-process atomic creation, crash
-reconciliation and full input-to-agent context binding remain open.
+asserts that it points at the original execution and creates no second mission. A per-key exclusive lock is now acquired
+before mission creation. A separate-process probe using two actual Node pids confirmed that the second process waited
+117 ms for the first process to release the same identity lock, then acquired it. This verifies the lock primitive, not a
+full two-process `GraphRuntime.start()` race. Crash reconciliation across mission creation/record publication and full
+input-to-agent context binding remain open.
 
 **Verification on working source:** graph suite `5 files / 100 passed / 0 failed`; production CLI build
 `tsc -p packages/cli/tsconfig.build.json` exit 0; package typecheck `tsc -p packages/cli/tsconfig.json --noEmit` exit 0;

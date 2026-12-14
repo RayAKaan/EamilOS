@@ -15,7 +15,8 @@
  * `mission.tasks` for state and joins it through `nodeToTask`.
  */
 import { join } from 'node:path';
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, readdirSync, rmSync, openSync, closeSync, unlinkSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import { statePath } from '../../stateRoot.js';
 
 export type GraphExecutionState =
@@ -104,6 +105,51 @@ export class GraphExecutionStore {
     const record = this.get(id);
     if (record === undefined) throw new GraphExecutionStoreError(`graph execution not found: ${id}`);
     return record;
+  }
+
+  /**
+   * Cross-process exclusive lock for an idempotency identity. A dead owner is reclaimed only when the OS confirms
+   * ESRCH; permission errors and malformed locks remain blocking rather than being treated as stale.
+   */
+  acquireIdempotencyLock(key: string, waitMs = 30_000): () => void {
+    mkdirSync(this.root, { recursive: true });
+    const digest = createHash('sha256').update(key, 'utf8').digest('hex');
+    const lockPath = join(this.root, `.start-${digest}.lock`);
+    const token = randomUUID();
+    const deadline = Date.now() + waitMs;
+    const sleeper = new Int32Array(new SharedArrayBuffer(4));
+    while (true) {
+      try {
+        const fd = openSync(lockPath, 'wx', 0o600);
+        writeFileSync(fd, JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() }), 'utf8');
+        return () => {
+          try { closeSync(fd); } catch { /* already closed */ }
+          try {
+            const current = JSON.parse(readFileSync(lockPath, 'utf8')) as { token?: string };
+            if (current.token === token) unlinkSync(lockPath);
+          } catch { /* do not remove a lock we cannot prove we own */ }
+        };
+      } catch (error) {
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error;
+        try {
+          const current = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid?: number };
+          if (!Number.isInteger(current.pid) || (current.pid ?? 0) <= 0) throw new Error('lock owner is unknown');
+          try {
+            process.kill(current.pid as number, 0);
+          } catch (probe) {
+            if (probe instanceof Error && 'code' in probe && probe.code === 'ESRCH') {
+              unlinkSync(lockPath);
+              continue;
+            }
+            throw new Error('lock owner liveness is unknown');
+          }
+        } catch {
+          // A malformed or unreadable lock is not permission to create a concurrent start.
+        }
+        if (Date.now() >= deadline) throw new GraphExecutionStoreError(`timed out waiting for idempotency lock '${digest.slice(0, 12)}'`);
+        Atomics.wait(sleeper, 0, 0, 10);
+      }
+    }
   }
 
   /** Look up by idempotency key. Returns the existing record so a repeated start cannot duplicate a mission. */

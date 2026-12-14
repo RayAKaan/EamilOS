@@ -144,8 +144,10 @@ describe('CP-06 — start: identity, idempotency and refusal', () => {
 
   it('the same idempotency key returns the same execution instead of creating a second mission', async () => {
     const revision = graphs.publish(simpleGraph(), NOW);
-    const first = await runtime.start({ revisionId: revision.id, idempotencyKey: 'same', workspaceRoot: workspace });
-    const second = await runtime.start({ revisionId: revision.id, idempotencyKey: 'same', workspaceRoot: workspace });
+    const [first, second] = await Promise.all([
+      runtime.start({ revisionId: revision.id, idempotencyKey: 'same', workspaceRoot: workspace }),
+      runtime.start({ revisionId: revision.id, idempotencyKey: 'same', workspaceRoot: workspace }),
+    ]);
 
     expect(second.graphExecutionId).toBe(first.graphExecutionId);
     expect(second.missionId).toBe(first.missionId);
