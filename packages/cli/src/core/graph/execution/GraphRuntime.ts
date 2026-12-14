@@ -330,6 +330,13 @@ export class GraphRuntime {
       requestFingerprint,
       inputs: options.inputs ?? {},
       permissions: [...new Set(options.permissions ?? [])].sort(),
+      authorizedCommandInvocations: plan.tasks.flatMap((task) => {
+        if (task.nodeType !== 'command.run' || typeof task.configuration.command !== 'string'
+          || !(options.permissions ?? []).includes(`command.run:${task.configuration.command}`)) return [];
+        const args = Array.isArray(task.configuration.args) ? task.configuration.args : [];
+        if (args.some((arg) => typeof arg !== 'string')) return [];
+        return [{ nodeId: task.nodeId, executable: task.configuration.command, argumentFingerprint: sha256(canonicalJson(args)) }];
+      }),
       missionId: mission.id,
       nodeToTask,
       taskToNode,
@@ -730,8 +737,11 @@ export class GraphRuntime {
             stopThisPass = true;
             break;
           }
-          if (!(record.permissions ?? []).includes(`command.run:${command}`)) {
-            blockedReason = `${compiled.name}: execution refused; caller did not grant command.run:${command}`;
+          const commandArgumentFingerprint = sha256(canonicalJson(args));
+          const invocationAuthorized = (record.authorizedCommandInvocations ?? []).some((grant) =>
+            grant.nodeId === compiled.nodeId && grant.executable === command && grant.argumentFingerprint === commandArgumentFingerprint);
+          if (!invocationAuthorized) {
+            blockedReason = `${compiled.name}: execution refused; caller did not authorize this exact executable and argument vector`;
             this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
             this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
             continueScheduling = true;

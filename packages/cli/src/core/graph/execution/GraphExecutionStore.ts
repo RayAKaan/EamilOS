@@ -46,6 +46,12 @@ export interface SkillPin {
   readonly activation: 'required' | 'optional';
 }
 
+export interface AuthorizedCommandInvocation {
+  readonly nodeId: string;
+  readonly executable: string;
+  readonly argumentFingerprint: string;
+}
+
 export interface GraphExecutionRecord {
   readonly id: string;
   readonly graphId: string;
@@ -57,6 +63,8 @@ export interface GraphExecutionRecord {
   readonly inputs: Readonly<Record<string, unknown>>;
   /** Explicit caller grants bound to the idempotent request; never inferred from graph configuration. */
   readonly permissions?: readonly string[];
+  /** Exact node/executable/argument pins authorized by the caller's executable-level consent. */
+  readonly authorizedCommandInvocations?: readonly AuthorizedCommandInvocation[];
   readonly missionId: string;
   readonly nodeToTask: Readonly<Record<string, string>>;
   readonly taskToNode: Readonly<Record<string, string>>;

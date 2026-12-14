@@ -656,7 +656,7 @@ describe('permission-bound command node', () => {
     expect(refused.accepted).toBe(true);
     const refusedSummary = await runtime.run(refused.graphExecutionId);
     expect(refusedSummary.state).toBe('BLOCKED');
-    expect(refusedSummary.blockedReason).toContain('caller did not grant');
+    expect(refusedSummary.blockedReason).toContain('did not authorize this exact executable and argument vector');
     expect(missions.snapshot(refused.missionId!).tasks[0]?.state).toBe('BLOCKED');
 
     const authorized = await runtime.start({
@@ -664,6 +664,11 @@ describe('permission-bound command node', () => {
       permissions: [`command.run:${command}`],
     });
     expect(authorized.accepted).toBe(true);
+    expect(executions.get(authorized.graphExecutionId)?.authorizedCommandInvocations).toEqual([{
+      nodeId: commandNode.id,
+      executable: command,
+      argumentFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+    }]);
     const summary = await runtime.run(authorized.graphExecutionId);
     expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
     expect(missions.snapshot(authorized.missionId!).tasks[0]).toMatchObject({
