@@ -63,6 +63,7 @@ export class TaskGraph {
     title: string;
     description: string;
     dependencies?: string[];
+    dependencyPolicy?: 'all_succeeded' | 'all_settled';
     parentTaskId?: string;
     priority?: TaskPriority;
     requiredCapabilities?: string[];
@@ -83,6 +84,7 @@ export class TaskGraph {
       state: 'PENDING',
       priority: input.priority ?? 'MEDIUM',
       dependencies: [...new Set(input.dependencies ?? [])],
+      ...(input.dependencyPolicy === undefined ? {} : { dependencyPolicy: input.dependencyPolicy }),
       requiredCapabilities: [...new Set(input.requiredCapabilities ?? [])],
       acceptanceCriteria: [...input.acceptanceCriteria ?? []],
       inputs: input.inputs ?? {},
@@ -151,6 +153,7 @@ export class TaskGraph {
           state: 'PENDING',
           priority: input.priority ?? 'MEDIUM',
           dependencies: [...new Set(input.dependencies ?? [])],
+          ...(input.dependencyPolicy === undefined ? {} : { dependencyPolicy: input.dependencyPolicy }),
           requiredCapabilities: [...new Set(input.requiredCapabilities ?? [])],
           acceptanceCriteria: [...input.acceptanceCriteria ?? []],
           inputs: input.inputs ?? {},
@@ -244,12 +247,16 @@ export class TaskGraph {
   }
 
   isDependencySatisfied(task: TaskNode): boolean {
-    // SKIPPED is a settled conditional route: downstream joins may evaluate the selected branches, while
-    // GraphRuntime propagates a skipped predecessor through ordinary non-join descendants.
-    return task.dependencies.every((id) => ['COMPLETED', 'SKIPPED'].includes(this.get(id)?.state ?? ''));
+    // Conditional route SKIPPED is settled. Join nodes may explicitly opt into all_settled so a failed
+    // predecessor is observed as data instead of poisoning the join's readiness.
+    const settled = task.dependencyPolicy === 'all_settled'
+      ? ['COMPLETED', 'SKIPPED', 'FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED']
+      : ['COMPLETED', 'SKIPPED'];
+    return task.dependencies.every((id) => settled.includes(this.get(id)?.state ?? ''));
   }
 
   hasFailedDependency(task: TaskNode): boolean {
+    if (task.dependencyPolicy === 'all_settled') return false;
     return task.dependencies.some((id) => FAILED.has(this.get(id)?.state as TaskState));
   }
 

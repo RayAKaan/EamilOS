@@ -67,6 +67,8 @@ export const TaskNodeSchema = z.object({
   state: TaskStateSchema,
   priority: TaskPrioritySchema.default('MEDIUM'),
   dependencies: z.array(z.string()).default([]),
+  /** Join-only dependency contract. Undefined preserves the legacy all-success semantics. */
+  dependencyPolicy: z.enum(['all_succeeded', 'all_settled']).optional(),
   requiredCapabilities: z.array(z.string()).default([]),
   acceptanceCriteria: z.array(z.string()).default([]),
   inputs: z.record(z.string(), z.unknown()).default({}),

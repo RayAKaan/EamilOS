@@ -298,5 +298,4 @@ open.
 Join semantics hardening: `all_succeeded` now requires every selected (non-SKIPPED) predecessor to be COMPLETED, not
 merely one success; `all_settled` refuses to produce output until every predecessor is terminal and reports pending node
 states. Existing true/false route test proves selected-success plus skipped-route handling. Graph suite remains **112/112**;
-production and package typechecks pass. A failed predecessor still cannot make a join READY in the generic TaskGraph
-readiness model; production all_settled recovery from failed dependencies remains an open integration requirement.
+production and package typechecks pass. The TaskGraph now carries an explicit opt-in `dependencyPolicy: all_settled` for graph joins: readiness waits until every dependency is terminal, then allows failed/blocked/cancelled outcomes to be inspected by the join; default tasks retain fail-fast dependency behavior. GraphRuntime omits unavailable failed predecessor outputs and exposes a `settledStatuses` map to the deterministic join result. A TaskGraph regression test verifies the policy and default behavior, and GraphRuntime regressions pass. This remains local, in-memory runtime evidence; durable restart/recovery behavior and broader graph acceptance remain open.

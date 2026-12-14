@@ -150,6 +150,7 @@ export class MissionEngine {
     title: string;
     description: string;
     dependencies?: string[];
+    dependencyPolicy?: 'all_succeeded' | 'all_settled';
     parentTaskId?: string;
     priority?: TaskPriority;
     requiredCapabilities?: string[];
@@ -205,6 +206,7 @@ export class MissionEngine {
       title: string;
       description: string;
       dependencies?: string[];
+      dependencyPolicy?: 'all_succeeded' | 'all_settled';
       parentTaskId?: string;
       priority?: TaskPriority;
       requiredCapabilities?: string[];
