@@ -281,6 +281,18 @@ skips, conditional Herdr unavailable). Current type checks passed: production `t
 `tsc -p tsconfig.json --noEmit`, and UI `tsc -p tsconfig.ui.json --noEmit`. This establishes the integrated retry slice
 and full regression at this candidate; it does not close remaining CPs or any missing browser/installed/distributed gates.
 
+## Active continuation — 2026-12-10 (Asia/Calcutta)
+
+- **Branch:** `engineering/phase-08-graph-and-skill-engineering`
+- **HEAD:** `ea11ae6 security(phase08): pin command grants to exact graph invocations`
+- **Working tree:** clean at the recorded HEAD; no controlled processes intentionally left running.
+- **Active batch/checkpoint:** Batch 1, CP-10 command/workspace and CP-12/13 protected operations/artifacts.
+- **Completed in this continuation:** real TerminalSessionManager timeout regression with an actual parent + descendant process, awaited stop outcome and PID disappearance; command timeout configuration bound; 64 KiB per-stream capture with truncation evidence; persisted per-node executable + argument-vector fingerprint grants. Relevant paths: `core/terminal/TerminalSessionManager.ts` and `.test.ts`, `core/graph/execution/GraphRuntime.ts` and `.test.ts`, `core/graph/execution/GraphExecutionStore.ts`, `core/graph/NodeRegistry.ts`.
+- **Latest successful verification:** `vitest run src/core/graph/execution/GraphRuntime.test.ts src/core/terminal/TerminalSessionManager.test.ts` (20 passed), `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.build.json`; commits after prior reported `cf37bb2`: `dd72fab`, `4b43fd7`, `ea11ae6`.
+- **Outstanding Batch 1:** elevated consent semantics for broad shells/interpreters; integrate existing ApprovalStore/Controller with graph human.approval wait/resume; actual typed artifact admission → verification.check flow and tamper refusal; protected Git integration; resource reconciliation for retry; finite fan-out and durable expansion; bounded pinned subworkflow; wait/recovery restart proof; targeted integrated verification.
+- **Next executable action:** inspect existing `ApprovalTypes`, `ApprovalStore` production composition and `ApprovalGate` bindings, then add a GraphRuntime adapter that creates a durable approval request bound to execution/node/action fingerprint and blocks in WAITING until the existing controller resolves it. Do not add a parallel approval store or claim approval complete until rejection, stale/replay and restart cases pass.
+- **Blockers:** no known tool/test blocker. Live Herdr and actual distributed/installed/browser gates remain unverified and are not to be counted as passes.
+
 ## Order 007 — bounded parallel graph execution increment
 
 `GraphRuntime.run` now accepts an explicit `maxConcurrency` (default 1, capped at 64). When an entire ready wave consists
