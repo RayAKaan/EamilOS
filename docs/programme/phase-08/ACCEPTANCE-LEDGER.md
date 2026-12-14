@@ -244,3 +244,5 @@ changing harness result.
 
 Verification: MissionEngine + GraphRuntime tests **2 files / 21 passed / 0 failed**; production build and package
 typecheck passed; `git diff --check` clean. Retry is a component-lifecycle increment, not completion of CP-08.
+
+**Continuation point at 914dd9c:** retry implementation has unit/lifecycle evidence but lacks end-to-end retry proof. Next executable action: add a controlled harness integration fixture whose first invocation intentionally fails one declared criterion and whose second invocation repairs it, then assert the persisted attempt count, retry event, verified completion, and exactly two real process invocations. Do not mark CP-08 complete from the current unit evidence. After that, continue required bounded fan-out/wait/subworkflow and the other open mandatory requirements; browser automation/independent install tooling availability must be verified when those gates are reached.
