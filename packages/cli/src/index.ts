@@ -28,7 +28,7 @@ import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
 import { studioServe } from './commands/studio.js';
-import { workflowImport, workflowImportSkill, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowValidate } from './commands/workflow.js';
+import { workflowExport, workflowImport, workflowImportSkill, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -466,6 +466,13 @@ program.addCommand(createMultiAgentCommands());
     .option('--json', 'Output JSON')
     .action(async (file: string, options: { json?: boolean }) => {
       try { await workflowImport(file, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('export <revisionId> <file>')
+    .description('Export a content-addressed portable workflow bundle without execution state')
+    .option('--json', 'Output JSON')
+    .action(async (revisionId: string, file: string, options: { json?: boolean }) => {
+      try { await workflowExport(revisionId, file, options); } catch (error) { handleFatalError(error); }
     });
   workflowCommand
     .command('validate <graphId>')

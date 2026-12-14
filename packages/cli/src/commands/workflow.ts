@@ -6,7 +6,7 @@
  * confused, so the help text says which is which.
  */
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GraphRuntime } from '../core/graph/execution/GraphRuntime.js';
 import { validateGraph } from '../core/graph/GraphValidator.js';
@@ -112,8 +112,28 @@ export async function workflowSkills(options: WorkflowCommandOptions = {}): Prom
   }
 }
 
+export async function workflowExport(revisionId: string, file: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const store = new GraphStore();
+  const portable = store.exportPortable(revisionId);
+  writeFileSync(file, `${portable}\\n`, { encoding: 'utf8', flag: 'wx' });
+  if (options.json) process.stdout.write(`${JSON.stringify({ revisionId, file, format: 'eamilos.workflow', formatVersion: 1 })}\\n`);
+  else process.stdout.write(`Exported ${revisionId} to ${file}\\n`);
+}
+
 export async function workflowImport(file: string, options: WorkflowCommandOptions = {}): Promise<void> {
-  const document = JSON.parse(readFileSync(file, 'utf8')) as GraphDocument;
+  const source = readFileSync(file, 'utf8');
+  const parsed = JSON.parse(source) as unknown;
+  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+    && (parsed as Record<string, unknown>).format === 'eamilos.workflow') {
+    const revision = new GraphStore().importPortable(source);
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify({ graphId: revision.graphId, revisionId: revision.id, nodes: revision.document.nodes.length, importedRevision: true }, null, 2)}\\n`);
+    } else {
+      process.stdout.write(`Imported portable workflow ${revision.id} (${revision.document.nodes.length} nodes).\\n`);
+    }
+    return;
+  }
+  const document = parsed as GraphDocument;
   const validation = validateGraph(document);
   if (!validation.valid) {
     if (options.json) {
