@@ -19,7 +19,7 @@
  * decides.
  */
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { GraphStore } from '../GraphStore.js';
 import { GraphExecutionStore, type GraphExecutionRecord, type GraphExecutionState } from './GraphExecutionStore.js';
 import { compileRevision, type ExecutionPlan } from '../GraphCompiler.js';
@@ -27,12 +27,13 @@ import { validateGraph } from '../GraphValidator.js';
 import type { Diagnostic } from '../GraphValidator.js';
 import { SkillStore } from '../skills/SkillStore.js';
 import { resolveSkills, renderSkillSection, describeDelivery, materializeSkillPackage } from '../skills/SkillResolver.js';
-import { rmSync } from 'node:fs';
+import { rmSync, realpathSync, statSync } from 'node:fs';
 import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionRuntimeDriver } from '../../runtime/MissionRuntimeDriver.js';
 import { evaluate, evaluateCondition, parseExpression } from '../expression.js';
 import { canonicalJson, sha256 } from '../types.js';
 import { AcceptanceVerifier } from '../../verification/AcceptanceVerifier.js';
+import { admitArtifact, sha256OfFile } from '../../integration/ArtifactAdmission.js';
 import { getTerminalSessionManager } from '../../terminal/TerminalSessionManager.js';
 import { ApprovalController } from '../../approvals/ApprovalController.js';
 import { SqliteApprovalStore, type ApprovalStore } from '../../approvals/ApprovalStore.js';
@@ -664,6 +665,55 @@ export class GraphRuntime {
                 };
                 break;
               }
+              case 'artifact.publish': {
+                const relativePath = compiled.configuration.path;
+                const sourceEdge = sourceEdges.find((edge) => edge.to.port === 'source');
+                if (typeof relativePath !== 'string' || relativePath.trim() === '' || sourceEdge === undefined) {
+                  throw new Error('artifact admission requires a relative path and an actual source-record edge');
+                }
+                if (isAbsolute(relativePath)) throw new Error('artifact paths must be relative to the execution workspace');
+                const sourceNodeId = sourceEdge.from.nodeId;
+                const sourceTaskId = record.nodeToTask[sourceNodeId];
+                const sourceTask = snapshotBefore.tasks.find((candidate) => candidate.id === sourceTaskId);
+                if (!sourceTask || sourceTask.state !== 'COMPLETED' || incoming[sourceEdge.from.port] === undefined) {
+                  throw new Error(`artifact producer task and source output must be completed and attributable (state=${sourceTask?.state ?? 'missing'}, output=${incoming.source === undefined ? 'missing' : 'present'})`);
+                }
+                const workspaceRoot = realpathSync(resolve(snapshotBefore.mission.workingDir));
+                const artifactPath = resolve(workspaceRoot, relativePath);
+                const lexicalRelative = relative(workspaceRoot, artifactPath);
+                if (lexicalRelative === '' || lexicalRelative === '..' || lexicalRelative.startsWith(`..${sep}`) || isAbsolute(lexicalRelative)) {
+                  throw new Error('artifact path escapes the execution workspace');
+                }
+                const actualPath = realpathSync(artifactPath);
+                const actualRelative = relative(workspaceRoot, actualPath);
+                if (actualRelative === '..' || actualRelative.startsWith(`..${sep}`) || isAbsolute(actualRelative)) {
+                  throw new Error('artifact symlink resolves outside the execution workspace');
+                }
+                const fileStats = statSync(actualPath);
+                if (!fileStats.isFile() || fileStats.size > 10 * 1024 * 1024) throw new Error('artifact must be a regular file no larger than 10 MiB');
+                const admitted = admitArtifact({
+                  path: actualPath,
+                  taskId: sourceTask.id,
+                  attemptId: `${sourceTask.id}:attempt:${sourceTask.attempt}`,
+                  missionId: record.missionId,
+                });
+                if (!admitted.ok) throw new Error(`${admitted.refusal.code}: ${admitted.refusal.detail}`);
+                outputs = { artifact: {
+                  artifactId: admitted.value.artifactId,
+                  graphExecutionId: record.id,
+                  graphRevisionId: record.revisionId,
+                  producerNodeId: sourceNodeId,
+                  producerTaskId: admitted.value.taskId,
+                  producerAttemptId: admitted.value.attemptId,
+                  workspace: workspaceRoot,
+                  relativePath: actualRelative,
+                  sha256: admitted.value.sha256,
+                  bytes: admitted.value.bytes,
+                  admittedAt: admitted.value.admittedAt,
+                  integrityVerified: true,
+                } };
+                break;
+              }
               case 'output.result':
                 outputs = { result: { ...incoming } };
                 break;
@@ -673,7 +723,13 @@ export class GraphRuntime {
 
             this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
             this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
-            this.missions.updateTask(record.missionId, task.id, { outputs });
+            this.missions.updateTask(record.missionId, task.id, {
+              outputs,
+              ...(compiled.nodeType === 'artifact.publish' && outputs.artifact !== null && typeof outputs.artifact === 'object'
+                && typeof (outputs.artifact as Record<string, unknown>).artifactId === 'string'
+                ? { artifacts: [...task.artifacts, (outputs.artifact as Record<string, unknown>).artifactId as string] }
+                : {}),
+            });
             this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
             if (compiled.nodeType === 'control.condition') {
               const selected = outputs.selected;
@@ -898,6 +954,48 @@ export class GraphRuntime {
             break;
           }
           const workspace = resolve(options.workingDir);
+          const subjectEdge = revision.document.edges.find((edge) => edge.to.nodeId === compiled.nodeId && edge.to.port === 'subject');
+          if (subjectEdge) {
+            const sourceTaskId = record.nodeToTask[subjectEdge.from.nodeId];
+            const missionSnapshot = this.missions.snapshot(record.missionId);
+            const sourceTask = missionSnapshot.tasks.find((candidate) => candidate.id === sourceTaskId);
+            const artifact = sourceTask?.outputs[subjectEdge.from.port] as Record<string, unknown> | undefined;
+            const relativePath = artifact?.relativePath;
+            const digest = artifact?.sha256;
+            const producerNodeId = artifact?.producerNodeId;
+            const producerTaskId = typeof producerNodeId === 'string' ? record.nodeToTask[producerNodeId] : undefined;
+            const producerTask = missionSnapshot.tasks.find((candidate) => candidate.id === producerTaskId);
+            if (!sourceTask || sourceTask.state !== 'COMPLETED' || !artifact || typeof relativePath !== 'string' || typeof digest !== 'string'
+              || artifact.graphExecutionId !== record.id || artifact.graphRevisionId !== record.revisionId
+              || artifact.producerTaskId !== producerTaskId || producerNodeId !== record.taskToNode[artifact.producerTaskId as string]
+              || artifact.producerAttemptId !== `${producerTaskId}:attempt:${producerTask?.attempt ?? -1}`
+              || artifact.workspace !== realpathSync(resolve(missionSnapshot.mission.workingDir))) {
+              blockedReason = `${compiled.name}: artifact reference is missing, unattributed or not pinned to this execution`;
+              this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+              this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+              stopThisPass = true;
+              break;
+            }
+            if (resolve(workspace) !== artifact.workspace) {
+              blockedReason = `${compiled.name}: verification workspace differs from the admitted artifact workspace`;
+              this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+              this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+              stopThisPass = true;
+              break;
+            }
+            const artifactPath = resolve(workspace, relativePath);
+            const workspaceReal = realpathSync(workspace);
+            const fileReal = realpathSync(artifactPath);
+            const artifactRelative = relative(workspaceReal, fileReal);
+            if (artifactRelative === '..' || artifactRelative.startsWith(`..${sep}`) || isAbsolute(artifactRelative)
+              || sha256OfFile(fileReal) !== digest) {
+              blockedReason = `${compiled.name}: artifact integrity or workspace containment check failed`;
+              this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+              this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+              stopThisPass = true;
+              break;
+            }
+          }
           const verdict = await new AcceptanceVerifier().verify(checks as string[], workspace);
           const results = verdict.results.map((result) => ({ criterion: result.criterion, outcome: result.outcome, detail: result.detail }));
           this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');

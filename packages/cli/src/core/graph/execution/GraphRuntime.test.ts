@@ -530,6 +530,69 @@ describe('bounded retry through production graph dispatch', () => {
   });
 });
 
+describe('typed artifact admission and verification', () => {
+  it('admits a real producer file, transfers its digest-pinned reference and verifies through AcceptanceVerifier', async () => {
+    const command = process.execPath;
+    const producer = node('command.run', 'produce file', { command, args: ['-e', "require('node:fs').writeFileSync('result.txt', 'ARTIFACT_CONTENT_OK')"], expectExitCode: 0 }, {
+      outputs: [{ name: 'exitCode', type: 'number', required: true }, { name: 'stdout', type: 'text' }, { name: 'result', type: 'record', required: true }],
+    });
+    const artifactNode = node('artifact.publish', 'admit output', { path: 'result.txt' }, {
+      inputs: [{ name: 'source', type: 'record', required: true }],
+      outputs: [{ name: 'artifact', type: 'artifact', required: true }],
+    });
+    const verification = node('verification.check', 'verify artifact', { checks: ['file_contains:result.txt::ARTIFACT_CONTENT_OK'], requireIndependent: true }, {
+      inputs: [{ name: 'subject', type: 'artifact' }, { name: 'workspace', type: 'workspace' }],
+      outputs: [{ name: 'verified', type: 'verification', required: true }, { name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'artifact to verification', revision: 1,
+      nodes: [producer, artifactNode, verification],
+      edges: [
+        { id: 'producer-artifact', from: { nodeId: producer.id, port: 'result' }, to: { nodeId: artifactNode.id, port: 'source' }, kind: 'data' },
+        { id: 'artifact-verifier', from: { nodeId: artifactNode.id, port: 'artifact' }, to: { nodeId: verification.id, port: 'subject' }, kind: 'data' },
+      ],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'artifact-verification', workspaceRoot: workspace, permissions: [`command.run:${command}`] });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(readFileSync(join(workspace, 'result.txt'), 'utf8')).toBe('ARTIFACT_CONTENT_OK');
+    const tasks = missions.snapshot(started.missionId!).tasks;
+    const admitted = tasks.find((task) => task.id === `gt_${document.id}_${artifactNode.id}`)?.outputs.artifact as Record<string, unknown>;
+    expect(admitted).toMatchObject({
+      graphExecutionId: started.graphExecutionId, graphRevisionId: revision.id,
+      producerNodeId: producer.id, producerTaskId: `gt_${document.id}_${producer.id}`,
+      relativePath: 'result.txt', integrityVerified: true,
+    });
+    expect(admitted.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(tasks.find((task) => task.id === `gt_${document.id}_${artifactNode.id}`)?.artifacts).toContain(admitted.artifactId);
+    expect(tasks.find((task) => task.id === `gt_${document.id}_${verification.id}`)?.outputs.result).toMatchObject({ passed: true, inconclusive: false });
+
+    const producer2 = node('command.run', 'produce tamper-test file', { command, args: ['-e', "require('node:fs').writeFileSync('result.txt', 'ARTIFACT_CONTENT_OK')"], expectExitCode: 0 }, { outputs: producer.outputs });
+    const artifact2 = node('artifact.publish', 'admit tamper-test output', { path: 'result.txt' }, { inputs: artifactNode.inputs, outputs: artifactNode.outputs });
+    const wait = node('control.wait', 'pause before integrity check', { resumeKey: 'tamper-test' }, { inputs: [{ name: 'subject', type: 'artifact' }], outputs: [{ name: 'resumed', type: 'record', required: true }] });
+    const verify2 = node('verification.check', 'verify tamper-test artifact', { checks: ['file_contains:result.txt::ARTIFACT_CONTENT_OK'], requireIndependent: true }, { inputs: [{ name: 'subject', type: 'artifact' }, { name: 'workspace', type: 'workspace' }, { name: 'context', type: 'record' }], outputs: verification.outputs });
+    const tamperDoc: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'tampered artifact refusal', revision: 1,
+      nodes: [producer2, artifact2, wait, verify2], edges: [
+        { id: 'p-a', from: { nodeId: producer2.id, port: 'result' }, to: { nodeId: artifact2.id, port: 'source' }, kind: 'data' },
+        { id: 'a-w', from: { nodeId: artifact2.id, port: 'artifact' }, to: { nodeId: wait.id, port: 'subject' }, kind: 'data' },
+        { id: 'a-v', from: { nodeId: artifact2.id, port: 'artifact' }, to: { nodeId: verify2.id, port: 'subject' }, kind: 'data' },
+        { id: 'w-v', from: { nodeId: wait.id, port: 'resumed' }, to: { nodeId: verify2.id, port: 'context' }, kind: 'data' },
+      ], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const tamperRevision = graphs.publish(tamperDoc, NOW);
+    const tamperStart = await runtime.start({ revisionId: tamperRevision.id, idempotencyKey: 'artifact-tamper', workspaceRoot: workspace, permissions: [`command.run:${command}`] });
+    expect((await runtime.run(tamperStart.graphExecutionId, { workingDir: workspace })).state).toBe('WAITING');
+    writeFileSync(join(workspace, 'result.txt'), 'ALTERED_AFTER_ADMISSION');
+    const tamperResult = await runtime.resume(tamperStart.graphExecutionId, wait.id, { workingDir: workspace });
+    expect(tamperResult.state).toBe('BLOCKED');
+    expect(tamperResult.blockedReason).toContain('integrity or workspace containment');
+  });
+});
+
 describe('graph verification adapter', () => {
   it('runs bounded AcceptanceVerifier criteria as a separate graph task and blocks a failed criterion', async () => {
     writeFileSync(join(workspace, 'VERIFIED.txt'), 'independent criterion evidence');
