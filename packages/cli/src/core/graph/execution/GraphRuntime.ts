@@ -76,6 +76,8 @@ export interface GraphRunSummary {
     readonly durationMs?: number;
   }>;
   readonly blockedReason?: string;
+  readonly waitingReason?: string;
+  readonly waitingNodeId?: string;
   readonly skillDeliveries: Readonly<Record<string, string[]>>;
 }
 
@@ -331,6 +333,7 @@ export class GraphRuntime {
       taskToNode,
       skillPins: pins,
       branchDecisions: [],
+      resumedNodeIds: [],
       approvalRequired: plan.tasks.some((t) => t.nodeType === 'human.approval'),
       createdAt: now,
       updatedAt: now,
@@ -411,6 +414,8 @@ export class GraphRuntime {
     const stagedSkillRoots: string[] = [];
     let passes = 0;
     let blockedReason: string | undefined;
+    let waitingReason: string | undefined;
+    let waitingNodeId: string | undefined;
 
     const driver = MissionRuntimeDriver.create(
       this.missions,
@@ -685,6 +690,29 @@ export class GraphRuntime {
           }
         }
 
+        if (compiled.nodeType === 'control.wait') {
+          const resumeKey = compiled.configuration.resumeKey;
+          if (typeof resumeKey !== 'string' || resumeKey.trim().length === 0) {
+            blockedReason = `${compiled.name}: wait node requires a non-empty resumeKey`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          if (!(record.resumedNodeIds ?? []).includes(compiled.nodeId)) {
+            waitingNodeId = compiled.nodeId;
+            waitingReason = `${compiled.name}: waiting for explicit resume at node ${compiled.nodeId}`;
+            stopThisPass = true;
+            break;
+          }
+          this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
+          this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
+          this.missions.updateTask(record.missionId, task.id, { outputs: { resumed: { resumeKey, nodeId: compiled.nodeId } } });
+          this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
+          this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
+          continue;
+        }
+
         // Verification uses the existing AcceptanceVerifier authority against the caller's bounded workspace.
         // It is a separate graph task: an agent's self-report can never satisfy this node.
         if (compiled.nodeType === 'verification.check') {
@@ -814,13 +842,15 @@ export class GraphRuntime {
       ? 'VERIFIED_COMPLETE'
       : anyFailed
         ? 'FAILED'
-        : blockedReason !== undefined
-          ? 'BLOCKED'
-          : 'WAITING';
+        : waitingReason !== undefined
+          ? 'WAITING'
+          : blockedReason !== undefined
+            ? 'BLOCKED'
+            : 'WAITING';
 
     this.executions.update(record.id, {
       state,
-      ...(blockedReason === undefined ? {} : { reason: blockedReason }),
+      ...((waitingReason ?? blockedReason) === undefined ? {} : { reason: waitingReason ?? blockedReason }),
     });
 
     return {
@@ -830,11 +860,27 @@ export class GraphRuntime {
       passes,
       tasks,
       ...(blockedReason === undefined ? {} : { blockedReason }),
+      ...(waitingReason === undefined ? {} : { waitingReason }),
+      ...(waitingNodeId === undefined ? {} : { waitingNodeId }),
       skillDeliveries: deliveries,
     };
     } finally {
       for (const root of stagedSkillRoots) rmSync(root, { recursive: true, force: true });
     }
+  }
+
+  /** Persist an explicit continuation decision for one pinned wait node, then continue through the same runtime. */
+  async resume(graphExecutionId: string, nodeId: string, options: { workingDir?: string; maxPasses?: number } = {}): Promise<GraphRunSummary> {
+    const record = this.executions.require(graphExecutionId);
+    const revision = this.graphs.loadRevision(record.revisionId);
+    const node = revision.document.nodes.find((candidate) => candidate.id === nodeId);
+    if (node?.type !== 'control.wait') throw new Error(`node ${nodeId} is not a wait node in pinned revision ${record.revisionId}`);
+    const taskId = record.nodeToTask[nodeId];
+    if (taskId === undefined) throw new Error(`wait node ${nodeId} has no persisted mission task`);
+    const task = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === taskId);
+    if (task === undefined || !['READY', 'PENDING'].includes(task.state)) throw new Error(`wait node ${nodeId} cannot resume from ${task?.state ?? 'missing'}`);
+    this.executions.appendResumeDecision(record.id, nodeId);
+    return this.run(record.id, options);
   }
 
   get(graphExecutionId: string): GraphExecutionRecord | undefined {

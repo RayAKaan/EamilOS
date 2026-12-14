@@ -232,6 +232,23 @@ const REGISTRY: readonly NodeTypeDefinition[] = [
     executionMode: 'runtime',
   },
   {
+    type: 'control.wait',
+    version: 1,
+    family: 'control',
+    displayName: 'Wait for resume',
+    description: 'Durably pauses this node until an explicit operator resume action is recorded.',
+    available: true,
+    configuration: [
+      { name: 'resumeKey', type: 'string', required: true, description: 'Stable resume key identifying this wait gate.' },
+    ],
+    inputs: [],
+    outputs: [port('resumed', 'record', true)],
+    sideEffects: ['none'],
+    supportsSkills: false,
+    requiredCapabilities: [],
+    executionMode: 'runtime',
+  },
+  {
     type: 'data.transform',
     version: 1,
     family: 'data',

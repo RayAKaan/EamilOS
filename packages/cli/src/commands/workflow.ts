@@ -104,6 +104,14 @@ export async function workflowRun(options: WorkflowCommandOptions = {}): Promise
   if (summary.state !== 'VERIFIED_COMPLETE') process.exitCode = 1;
 }
 
+export async function workflowResume(graphExecutionId: string, nodeId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const runtime = new GraphRuntime();
+  const summary = await runtime.resume(graphExecutionId, nodeId, { ...(options.workspace === undefined ? {} : { workingDir: options.workspace }) });
+  if (options.json) process.stdout.write(`${JSON.stringify(summary, null, 2)}\\n`);
+  else process.stdout.write(`Graph execution ${summary.graphExecutionId}: ${summary.state}\\n`);
+  if (summary.state !== 'VERIFIED_COMPLETE' && summary.state !== 'WAITING') process.exitCode = 1;
+}
+
 export async function workflowInspect(graphExecutionId: string, options: WorkflowCommandOptions = {}): Promise<void> {
   const runtime = new GraphRuntime();
   const record = runtime.get(graphExecutionId);

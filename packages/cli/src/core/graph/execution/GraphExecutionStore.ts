@@ -60,6 +60,8 @@ export interface GraphExecutionRecord {
   readonly taskToNode: Readonly<Record<string, string>>;
   readonly skillPins: readonly SkillPin[];
   readonly branchDecisions: readonly BranchDecision[];
+  /** Explicit wait-node continuation decisions; authoritative and append-only across process restarts. */
+  readonly resumedNodeIds?: readonly string[];
   readonly resourcePolicy?: Readonly<Record<string, unknown>>;
   readonly approvalRequired: boolean;
   readonly createdAt: string;
@@ -204,6 +206,20 @@ export class GraphExecutionStore {
     const next: GraphExecutionRecord = {
       ...current,
       branchDecisions: [...current.branchDecisions, decision],
+      updatedAt: new Date().toISOString(),
+    };
+    writeAtomic(this.path(id), JSON.stringify(next, null, 2));
+    return next;
+  }
+
+  appendResumeDecision(id: string, nodeId: string): GraphExecutionRecord {
+    if (!nodeId.trim()) throw new GraphExecutionStoreError('resume node id is required');
+    const current = this.require(id);
+    const resumedNodeIds = current.resumedNodeIds ?? [];
+    if (resumedNodeIds.includes(nodeId)) return current;
+    const next: GraphExecutionRecord = {
+      ...current,
+      resumedNodeIds: [...resumedNodeIds, nodeId],
       updatedAt: new Date().toISOString(),
     };
     writeAtomic(this.path(id), JSON.stringify(next, null, 2));

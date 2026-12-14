@@ -243,6 +243,26 @@ export class StudioServer {
       return;
     }
     const runPrefix = '/api/executions/';
+    if (path.startsWith(runPrefix) && path.endsWith('/resume') && req.method === 'POST') {
+      const executionId = path.slice(runPrefix.length, -'/resume'.length);
+      const nodeId = body.nodeId;
+      const workspace = body.workingDir;
+      if (typeof nodeId !== 'string' || typeof workspace !== 'string' || workspace.trim().length === 0) {
+        this.sendJson(res, 400, { error: 'nodeId and workingDir are required to resume a wait node' });
+        return;
+      }
+      if (this.activeRuns.has(executionId)) {
+        this.sendJson(res, 409, { error: `execution ${executionId} is already running` });
+        return;
+      }
+      this.activeRuns.add(executionId);
+      void this.runtime.resume(executionId, nodeId, { workingDir: workspace })
+        .then((summary) => { this.runSummaries.set(executionId, summary); })
+        .catch((error: unknown) => { this.runErrors.set(executionId, error instanceof Error ? error.message : String(error)); })
+        .finally(() => { this.activeRuns.delete(executionId); });
+      this.sendJson(res, 202, { accepted: true, executionId, nodeId, state: 'RUNNING' });
+      return;
+    }
     if (path.startsWith(runPrefix) && path.endsWith('/run') && req.method === 'POST') {
       const executionId = path.slice(runPrefix.length, -'/run'.length);
       const workspace = body.workingDir;

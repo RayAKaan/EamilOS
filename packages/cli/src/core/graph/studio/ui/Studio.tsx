@@ -227,6 +227,8 @@ export function Studio() {
   const [importPath, setImportPath] = useState('');
   const [workspaceRoot, setWorkspaceRoot] = useState('');
   const [executionDetails, setExecutionDetails] = useState<string | null>(null);
+  const [waitingExecutionId, setWaitingExecutionId] = useState<string | null>(null);
+  const [waitingNodeId, setWaitingNodeId] = useState<string | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -361,6 +363,8 @@ export function Studio() {
     const workspace = workspaceRoot.trim();
     if (!doc || !workspace) return;
     setExecutionDetails(null);
+    setWaitingExecutionId(null);
+    setWaitingNodeId(null);
     try {
       const published = await api('/api/graphs/publish', { method: 'POST', body: JSON.stringify({ graph: doc }) });
       const started = await api('/api/executions/start', {
@@ -387,12 +391,49 @@ export function Studio() {
         };
         setExecutionDetails(JSON.stringify(live, null, 2));
         setStatus(`Execution ${observed.execution.state}${active ? ' · live' : ''}`);
+        if (!active && observed.summary?.state === 'WAITING' && observed.summary.waitingNodeId) {
+          setWaitingExecutionId(started.graphExecutionId);
+          setWaitingNodeId(observed.summary.waitingNodeId);
+        } else if (!active) {
+          setWaitingExecutionId(null);
+          setWaitingNodeId(null);
+        }
         if (active) await new Promise((resolve) => window.setTimeout(resolve, 600));
       }
     } catch (error) {
       setStatus(`Execution refused: ${(error as Error).message}`);
     }
   }, [currentDoc, workspaceRoot]);
+
+  const resumeWait = useCallback(async () => {
+    if (!waitingExecutionId || !waitingNodeId || !workspaceRoot.trim()) return;
+    try {
+      await api(`/api/executions/${waitingExecutionId}/resume`, {
+        method: 'POST', body: JSON.stringify({ nodeId: waitingNodeId, workingDir: workspaceRoot.trim() }),
+      });
+      setStatus(`Resuming ${waitingNodeId}`);
+      let active = true;
+      while (active) {
+        const observed = await api(`/api/executions/${waitingExecutionId}`);
+        active = observed.active;
+        setExecutionDetails(JSON.stringify({
+          executionId: observed.execution.id,
+          state: observed.execution.state,
+          nodes: observed.mission.tasks.map((task: { id: string; state: string; attempt: number; maxAttempts: number; error?: string }) => ({
+            taskId: task.id, nodeId: observed.execution.taskToNode[task.id], state: task.state,
+            attempt: task.attempt, maxAttempts: task.maxAttempts, error: task.error,
+          })),
+          ...(observed.summary === undefined ? {} : { summary: observed.summary }),
+        }, null, 2));
+        setStatus(`Execution ${observed.execution.state}${active ? ' · live' : ''}`);
+        if (active) await new Promise((resolve) => window.setTimeout(resolve, 600));
+      }
+      setWaitingExecutionId(null);
+      setWaitingNodeId(null);
+    } catch (error) {
+      setStatus(`Resume refused: ${(error as Error).message}`);
+    }
+  }, [waitingExecutionId, waitingNodeId, workspaceRoot]);
 
   const attachSkill = useCallback(
     (skill: SkillRecord) => {
@@ -479,6 +520,7 @@ export function Studio() {
           <input aria-label="Execution workspace path" placeholder="absolute workspace path" value={workspaceRoot} onChange={(event) => setWorkspaceRoot(event.target.value)} style={{ width: 180 }} />
         </label>
         <button disabled={!workspaceRoot.trim()} onClick={() => void runGraph()}>Run workflow</button>
+        {waitingNodeId !== null && <button disabled={!workspaceRoot.trim()} onClick={() => void resumeWait()}>Resume waiting node</button>}
         <span role="status" aria-live="polite" style={{ color: errors.length > 0 ? '#f87171' : '#a1a1aa', font: '12px ui-sans-serif' }}>{status}</span>
       </header>
 

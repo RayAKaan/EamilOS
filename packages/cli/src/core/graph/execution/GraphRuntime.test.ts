@@ -640,6 +640,38 @@ describe('conditional workflow routing', () => {
   });
 });
 
+describe('durable wait and resume', () => {
+  it('persists a wait-node resume decision and continues the pinned graph', async () => {
+    const wait = node('control.wait', 'operator-gate', { resumeKey: 'approval-complete' }, {
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const output = node('output.result', 'after-gate', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const graph: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'durable-wait-resume', revision: 1,
+      nodes: [wait, output],
+      edges: [{ id: 'wait-output', from: { nodeId: wait.id, port: 'resumed' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(graph, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'wait-resume', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const waiting = await runtime.run(started.graphExecutionId);
+    expect(waiting.state).toBe('WAITING');
+    expect(waiting.waitingReason).toContain('waiting for explicit resume');
+    expect(waiting.tasks.find((task) => task.nodeId === wait.id)?.state).toBe('READY');
+
+    const resumed = await runtime.resume(started.graphExecutionId, wait.id);
+    expect(resumed.state, resumed.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(resumed.tasks.every((task) => task.state === 'COMPLETED')).toBe(true);
+    expect(runtime.get(started.graphExecutionId)?.resumedNodeIds).toEqual([wait.id]);
+    expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${wait.id}`)?.outputs)
+      .toMatchObject({ resumed: { resumeKey: 'approval-complete', nodeId: wait.id } });
+  });
+});
+
 describe('deterministic graph operations', () => {
   it('moves typed runtime data through a transform, condition and output without launching a harness', async () => {
     const input = node('input.objective', 'input', { objective: 'numeric input', variables: {} }, {

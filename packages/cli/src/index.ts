@@ -28,7 +28,7 @@ import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
 import { studioServe } from './commands/studio.js';
-import { workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkillAdopt, workflowSkillDelete, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
+import { workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowResume, workflowRun, workflowSkillAdopt, workflowSkillDelete, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -539,6 +539,14 @@ program.addCommand(createMultiAgentCommands());
     .option('--json', 'Output JSON')
     .action(async (options: { revision?: string; key?: string; workspace?: string; json?: boolean }) => {
       try { await workflowRun(options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('resume <graphExecutionId> <nodeId>')
+    .description('Record an explicit continuation decision for a pinned wait node')
+    .option('--workspace <dir>', 'Bound workspace directory')
+    .option('--json', 'Output JSON')
+    .action(async (graphExecutionId: string, nodeId: string, options: { workspace?: string; json?: boolean }) => {
+      try { await workflowResume(graphExecutionId, nodeId, options); } catch (error) { handleFatalError(error); }
     });
   workflowCommand
     .command('inspect <graphExecutionId>')
