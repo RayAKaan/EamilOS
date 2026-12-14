@@ -307,6 +307,25 @@ export class MissionEngine {
     return task;
   }
 
+  /** Requeue a failed attempt only when its durable attempt budget permits it. */
+  retryTask(missionId: string, taskId: string): TaskNode | undefined {
+    const snapshot = this.load(missionId);
+    const graph = new TaskGraph(snapshot.tasks);
+    const current = graph.get(taskId);
+    if (current === undefined || !['RECOVERABLE', 'FAILED'].includes(current.state)) return undefined;
+    if (current.attempt + 1 >= current.maxAttempts) return undefined;
+    const task = graph.transition(taskId, 'READY');
+    task.attempt += 1;
+    task.outputs = {};
+    task.error = undefined;
+    task.updatedAt = new Date().toISOString();
+    snapshot.tasks = graph.all();
+    this.touch(snapshot);
+    this.emitIn(snapshot, 'TASK_READY', { state: 'READY', retry: task.attempt, maxAttempts: task.maxAttempts }, taskId);
+    this.persist(snapshot);
+    return task;
+  }
+
   acquireLease(missionId: string, taskId: string, owner: string, ttlMs?: number) {
     const snapshot = this.load(missionId);
     const graph = new TaskGraph(snapshot.tasks);

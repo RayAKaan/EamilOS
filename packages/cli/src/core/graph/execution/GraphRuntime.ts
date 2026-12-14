@@ -718,7 +718,15 @@ export class GraphRuntime {
         const validation = await driver.validate(record.missionId, task.id, execution);
         if (!validation.passed) {
           const failedChecks = validation.checks.filter((c) => !c.passed).map((c) => `${c.name}${c.details === undefined ? '' : `: ${c.details}`}`);
-          blockedReason = `${compiled.name}: validation did not pass (${failedChecks.join('; ') || 'no checks reported'})`;
+          const retry = this.missions.retryTask(record.missionId, task.id);
+          if (retry !== undefined) {
+            // A retry changes attempt identity while preserving the same pinned graph and task. Reset the no-progress
+            // guard so the bounded outer scheduler can dispatch the requeued attempt exactly once per pass.
+            lastReadySignature = '';
+            blockedReason = `${compiled.name}: attempt ${retry.attempt}/${retry.maxAttempts} queued after verification failure (${failedChecks.join('; ') || 'no checks reported'})`;
+          } else {
+            blockedReason = `${compiled.name}: validation did not pass and the bounded attempt budget is exhausted (${failedChecks.join('; ') || 'no checks reported'})`;
+          }
           stopThisPass = true;
           break;
         }

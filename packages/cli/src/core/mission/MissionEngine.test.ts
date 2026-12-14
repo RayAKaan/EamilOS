@@ -42,6 +42,23 @@ describe('Phase 1 mission runtime', () => {
     expect(reloaded.events.some((e) => e.type === 'TASK_READY' && e.taskId === 'task_db')).toBe(true);
   });
 
+  it('requeues failed work only within its durable attempt budget', () => {
+    const store = tempStore();
+    const engine = new MissionEngine(store);
+    const mission = engine.createMission({ id: 'retry_mission', goal: 'Retry bounded work', workingDir: '/tmp/project' });
+    engine.addTask(mission.id, { id: 'retry_task', title: 'Retry task', description: 'Bounded retry', maxAttempts: 2 });
+    engine.transitionTask(mission.id, 'retry_task', 'CLAIMED');
+    engine.transitionTask(mission.id, 'retry_task', 'RUNNING');
+    engine.transitionTask(mission.id, 'retry_task', 'RECOVERABLE');
+    const first = engine.retryTask(mission.id, 'retry_task');
+    expect(first).toMatchObject({ state: 'READY', attempt: 1, maxAttempts: 2 });
+    engine.transitionTask(mission.id, 'retry_task', 'CLAIMED');
+    engine.transitionTask(mission.id, 'retry_task', 'RUNNING');
+    engine.transitionTask(mission.id, 'retry_task', 'RECOVERABLE');
+    expect(engine.retryTask(mission.id, 'retry_task')).toBeUndefined();
+    expect(engine.snapshot(mission.id).tasks[0]).toMatchObject({ state: 'RECOVERABLE', attempt: 1 });
+  });
+
   it('rejects dependency cycles', () => {
     const now = new Date().toISOString();
     const a = {

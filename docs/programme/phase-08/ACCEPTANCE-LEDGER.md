@@ -232,3 +232,15 @@ verification workflow: an existing file criterion completes and its result is pe
 the task and graph BLOCKED. Targeted result: **1 passed, 12 skipped** (one selected test from this file; skips are not
 passes). The verifier is the existing in-process AcceptanceVerifier, not evidence of an independent process or installed
 product.
+
+## Directive 006 — bounded retry primitive (implementation increment)
+
+Added `MissionEngine.retryTask`: only RECOVERABLE/FAILED tasks can requeue, the persisted `attempt`/`maxAttempts`
+budget is enforced, transient output/error state is cleared, and a TASK_READY event records the retry ordinal. GraphRuntime
+now requeues a failed/inconclusive harness verification only when the MissionEngine permits a retry; it resets the
+no-progress guard and moves to the next bounded pass. Exhaustion remains blocked with the failed criteria disclosed.
+This does not yet provide an agent remediation prompt, backoff policy, or end-to-end proving repair-and-retry with a
+changing harness result.
+
+Verification: MissionEngine + GraphRuntime tests **2 files / 21 passed / 0 failed**; production build and package
+typecheck passed; `git diff --check` clean. Retry is a component-lifecycle increment, not completion of CP-08.
