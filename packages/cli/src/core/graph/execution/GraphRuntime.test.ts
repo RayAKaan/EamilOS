@@ -640,6 +640,38 @@ describe('conditional workflow routing', () => {
   });
 });
 
+describe('permission-bound command node', () => {
+  it('executes through TerminalSessionManager only after an explicit exact-command grant', async () => {
+    const command = process.execPath;
+    const args = ['-e', "process.stdout.write('GRAPH_COMMAND_OK')"];
+    const commandNode = node('command.run', 'controlled-command', { command, args, expectExitCode: 0 }, {
+      outputs: [{ name: 'exitCode', type: 'number', required: true }, { name: 'stdout', type: 'text' }, { name: 'result', type: 'record', required: true }],
+    });
+    const graph: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'permission-bound-command', revision: 1,
+      nodes: [commandNode], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(graph, NOW);
+    const refused = await runtime.start({ revisionId: revision.id, idempotencyKey: 'command-no-grant', workspaceRoot: workspace });
+    expect(refused.accepted).toBe(true);
+    const refusedSummary = await runtime.run(refused.graphExecutionId);
+    expect(refusedSummary.state).toBe('BLOCKED');
+    expect(refusedSummary.blockedReason).toContain('caller did not grant');
+    expect(missions.snapshot(refused.missionId!).tasks[0]?.state).toBe('BLOCKED');
+
+    const authorized = await runtime.start({
+      revisionId: revision.id, idempotencyKey: 'command-explicit-grant', workspaceRoot: workspace,
+      permissions: [`command.run:${command}`],
+    });
+    expect(authorized.accepted).toBe(true);
+    const summary = await runtime.run(authorized.graphExecutionId);
+    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(missions.snapshot(authorized.missionId!).tasks[0]).toMatchObject({
+      state: 'COMPLETED', outputs: { exitCode: 0, stdout: 'GRAPH_COMMAND_OK', result: { passed: true, stdout: 'GRAPH_COMMAND_OK' } },
+    });
+  });
+});
+
 describe('durable wait and resume', () => {
   it('persists a wait-node resume decision and continues the pinned graph', async () => {
     const wait = node('control.wait', 'operator-gate', { resumeKey: 'approval-complete' }, {

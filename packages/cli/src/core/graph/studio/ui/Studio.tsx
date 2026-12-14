@@ -233,6 +233,7 @@ export function Studio() {
   const [skillQuery, setSkillQuery] = useState('');
   const [importPath, setImportPath] = useState('');
   const [workspaceRoot, setWorkspaceRoot] = useState('');
+  const [allowedCommands, setAllowedCommands] = useState('');
   const [executionDetails, setExecutionDetails] = useState<string | null>(null);
   const [waitingExecutionId, setWaitingExecutionId] = useState<string | null>(null);
   const [waitingNodeId, setWaitingNodeId] = useState<string | null>(null);
@@ -376,7 +377,12 @@ export function Studio() {
       const published = await api('/api/graphs/publish', { method: 'POST', body: JSON.stringify({ graph: doc }) });
       const started = await api('/api/executions/start', {
         method: 'POST',
-        body: JSON.stringify({ revisionId: published.revision.id, idempotencyKey: `studio-${crypto.randomUUID()}`, workspaceRoot: workspace }),
+        body: JSON.stringify({
+          revisionId: published.revision.id,
+          idempotencyKey: `studio-${crypto.randomUUID()}`,
+          workspaceRoot: workspace,
+          permissions: allowedCommands.split(',').map((command) => command.trim()).filter(Boolean).map((command) => `command.run:${command}`),
+        }),
       });
       setStatus(`Execution ${started.graphExecutionId} accepted; running through MissionEngine`);
       await api(`/api/executions/${started.graphExecutionId}/run`, {
@@ -410,7 +416,7 @@ export function Studio() {
     } catch (error) {
       setStatus(`Execution refused: ${(error as Error).message}`);
     }
-  }, [currentDoc, workspaceRoot]);
+  }, [currentDoc, workspaceRoot, allowedCommands]);
 
   const resumeWait = useCallback(async () => {
     if (!waitingExecutionId || !waitingNodeId || !workspaceRoot.trim()) return;
@@ -525,6 +531,10 @@ export function Studio() {
         <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#a1a1aa', fontSize: 11 }}>
           Workspace
           <input aria-label="Execution workspace path" placeholder="absolute workspace path" value={workspaceRoot} onChange={(event) => setWorkspaceRoot(event.target.value)} style={{ width: 180 }} />
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#a1a1aa', fontSize: 11 }}>
+          Allow command.run executable(s)
+          <input aria-label="Explicit command executable grants" placeholder="/path/to/tool, git" value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} style={{ width: 150 }} />
         </label>
         <button disabled={!workspaceRoot.trim()} onClick={() => void runGraph()}>Run workflow</button>
         {waitingNodeId !== null && <button disabled={!workspaceRoot.trim()} onClick={() => void resumeWait()}>Resume waiting node</button>}

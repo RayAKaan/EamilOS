@@ -135,6 +135,42 @@ export class TerminalSessionManager extends EventEmitter {
     return true;
   }
 
+  /** Wait for the authoritative retained process state, subscribing before reconciling to avoid a fast-exit race. */
+  waitForExit(id: string, timeoutMs = 30_000): Promise<TerminalSession> {
+    const session = this.sessions.get(id);
+    if (session === undefined) return Promise.reject(new Error(`terminal session not found: ${id}`));
+    if (session.status === 'exited') return Promise.resolve(session);
+    if (session.status === 'failed') return Promise.reject(new Error(session.stderr || `terminal session ${id} failed`));
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.off('session:exited', onExited);
+        this.off('session:failed', onFailed);
+      };
+      const finish = () => {
+        if (settled) return;
+        const current = this.sessions.get(id);
+        if (current === undefined || !['exited', 'failed'].includes(current.status)) return;
+        settled = true;
+        cleanup();
+        if (current.status === 'exited') resolve(current);
+        else reject(new Error(current.stderr || `terminal session ${id} failed`));
+      };
+      const onExited = (event: TerminalEventMap['session:exited']) => { if (event.sessionId === id) finish(); };
+      const onFailed = (event: TerminalEventMap['session:failed']) => { if (event.sessionId === id) finish(); };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        void this.stopSession(id).finally(() => reject(new Error(`terminal session ${id} exceeded ${timeoutMs}ms and was stopped`)));
+      }, Math.max(1, timeoutMs));
+      this.on('session:exited', onExited);
+      this.on('session:failed', onFailed);
+      finish(); // retained state closes the spawn/listener race for fast processes
+    });
+  }
+
   getSession(id: string): TerminalSession | undefined { return this.sessions.get(id); }
   getSessionByAgent(agentId: string): TerminalSession | undefined {
     for (const session of this.sessions.values()) if (session.agentId === agentId) return session;
@@ -199,7 +235,7 @@ export class TerminalSessionManager extends EventEmitter {
 
     const session = this.sessions.get(id);
     const pid = proc.pid;
-    const exited = this.waitForExit(proc);
+    const exited = this.waitForProcessExit(proc);
 
     // 1. Ask politely — Ctrl-C on stdin, then SIGINT to the group.
     // EPIPE is emitted asynchronously as an 'error' event on the socket, so a
@@ -247,7 +283,7 @@ export class TerminalSessionManager extends EventEmitter {
   }
 
   /** Resolve when the process exits; never rejects. */
-  private waitForExit(proc: ChildProcess): Promise<void> {
+  private waitForProcessExit(proc: ChildProcess): Promise<void> {
     return new Promise<void>((resolve) => {
       if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
       proc.once('exit', () => resolve());

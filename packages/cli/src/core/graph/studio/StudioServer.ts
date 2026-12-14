@@ -261,11 +261,13 @@ export class StudioServer {
       const revisionId = body.revisionId;
       const idempotencyKey = body.idempotencyKey;
       const workspaceRoot = body.workspaceRoot;
-      if (typeof revisionId !== 'string' || typeof idempotencyKey !== 'string' || typeof workspaceRoot !== 'string') {
+      const permissions = body.permissions ?? [];
+      if (typeof revisionId !== 'string' || typeof idempotencyKey !== 'string' || typeof workspaceRoot !== 'string'
+        || !Array.isArray(permissions) || permissions.some((permission) => typeof permission !== 'string')) {
         this.sendJson(res, 400, { error: 'revisionId, idempotencyKey and workspaceRoot are required strings' });
         return;
       }
-      const started = await this.runtime.start({ revisionId, idempotencyKey, workspaceRoot });
+      const started = await this.runtime.start({ revisionId, idempotencyKey, workspaceRoot, permissions: permissions as string[] });
       this.sendJson(res, started.accepted ? 202 : 422, started);
       return;
     }

@@ -55,6 +55,8 @@ export interface GraphExecutionRecord {
   /** Canonical caller request identity bound to the idempotency key. */
   readonly requestFingerprint: string;
   readonly inputs: Readonly<Record<string, unknown>>;
+  /** Explicit caller grants bound to the idempotent request; never inferred from graph configuration. */
+  readonly permissions?: readonly string[];
   readonly missionId: string;
   readonly nodeToTask: Readonly<Record<string, string>>;
   readonly taskToNode: Readonly<Record<string, string>>;
@@ -188,7 +190,7 @@ export class GraphExecutionStore {
 
   update(
     id: string,
-    patch: Partial<Omit<GraphExecutionRecord, 'id' | 'graphId' | 'revisionId' | 'planFingerprint' | 'requestFingerprint' | 'inputs' | 'missionId' | 'nodeToTask' | 'taskToNode' | 'skillPins' | 'branchDecisions' | 'idempotencyKey' | 'createdAt'>>,
+    patch: Partial<Omit<GraphExecutionRecord, 'id' | 'graphId' | 'revisionId' | 'planFingerprint' | 'requestFingerprint' | 'inputs' | 'permissions' | 'missionId' | 'nodeToTask' | 'taskToNode' | 'skillPins' | 'branchDecisions' | 'idempotencyKey' | 'createdAt'>>,
   ): GraphExecutionRecord {
     const current = this.require(id);
     const next = { ...current, ...patch, id, updatedAt: new Date().toISOString() };

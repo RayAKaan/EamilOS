@@ -26,6 +26,7 @@ export interface WorkflowCommandOptions {
   search?: string;
   skillId?: string;
   name?: string;
+  permissions?: string[];
 }
 
 export async function workflowTemplates(options: WorkflowCommandOptions = {}): Promise<void> {
@@ -71,7 +72,7 @@ export async function workflowRun(options: WorkflowCommandOptions = {}): Promise
 
   const workspace = options.workspace ?? process.cwd();
   const runtime = new GraphRuntime();
-  const start = await runtime.start({ revisionId, idempotencyKey: options.key, workspaceRoot: workspace });
+  const start = await runtime.start({ revisionId, idempotencyKey: options.key, workspaceRoot: workspace, permissions: (options.permissions ?? []).map((command) => `command.run:${command}`) });
 
   if (!start.accepted) {
     if (options.json) {

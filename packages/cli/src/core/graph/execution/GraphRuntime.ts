@@ -33,6 +33,7 @@ import { MissionRuntimeDriver } from '../../runtime/MissionRuntimeDriver.js';
 import { evaluate, evaluateCondition, parseExpression } from '../expression.js';
 import { canonicalJson, sha256 } from '../types.js';
 import { AcceptanceVerifier } from '../../verification/AcceptanceVerifier.js';
+import { getTerminalSessionManager } from '../../terminal/TerminalSessionManager.js';
 
 export interface StartGraphOptions {
   readonly revisionId: string;
@@ -328,6 +329,7 @@ export class GraphRuntime {
       planFingerprint: plan.fingerprint,
       requestFingerprint,
       inputs: options.inputs ?? {},
+      permissions: [...new Set(options.permissions ?? [])].sort(),
       missionId: mission.id,
       nodeToTask,
       taskToNode,
@@ -711,6 +713,76 @@ export class GraphRuntime {
           this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
           this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
           continue;
+        }
+
+        if (compiled.nodeType === 'command.run') {
+          const command = compiled.configuration.command;
+          const args = compiled.configuration.args ?? [];
+          const expectedExitCode = compiled.configuration.expectExitCode ?? 0;
+          if (typeof command !== 'string' || command.trim().length === 0 || !Array.isArray(args)
+            || args.some((arg) => typeof arg !== 'string') || typeof expectedExitCode !== 'number' || !Number.isInteger(expectedExitCode)) {
+            blockedReason = `${compiled.name}: command configuration is invalid`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            continueScheduling = true;
+            stopThisPass = true;
+            break;
+          }
+          if (!(record.permissions ?? []).includes(`command.run:${command}`)) {
+            blockedReason = `${compiled.name}: execution refused; caller did not grant command.run:${command}`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            continueScheduling = true;
+            stopThisPass = true;
+            break;
+          }
+          this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
+          this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
+          try {
+            const mission = this.missions.snapshot(record.missionId).mission;
+            const terminal = getTerminalSessionManager();
+            const session = await terminal.createSession(
+              `graph_${record.id}_${compiled.nodeId}`,
+              command,
+              args as string[],
+              mission.workingDir,
+              'execution',
+            );
+            const finished = await terminal.waitForExit(session.id, Math.max(1, Math.min(300_000, options.timeoutMs ?? 30_000)));
+            const passed = finished.exitCode === expectedExitCode;
+            const outputs = {
+              exitCode: finished.exitCode ?? -1,
+              stdout: finished.stdout.slice(0, 64 * 1024),
+              result: {
+                command, args, exitCode: finished.exitCode ?? -1, expectedExitCode, passed,
+                stdout: finished.stdout.slice(0, 64 * 1024), stderr: finished.stderr.slice(0, 64 * 1024),
+                stdoutTruncated: finished.stdout.length > 64 * 1024,
+                stderrTruncated: finished.stderr.length > 64 * 1024,
+                sessionId: finished.id,
+              },
+            };
+            this.missions.updateTask(record.missionId, task.id, { outputs });
+            if (!passed) {
+              blockedReason = `${compiled.name}: command exited ${finished.exitCode ?? 'unknown'}; expected ${expectedExitCode}`;
+              this.missions.updateTask(record.missionId, task.id, { error: blockedReason });
+              this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+              this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+              continueScheduling = true;
+              stopThisPass = true;
+              break;
+            }
+            this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
+            this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
+            continue;
+          } catch (error) {
+            blockedReason = `${compiled.name}: command execution failed: ${error instanceof Error ? error.message : String(error)}`;
+            this.missions.updateTask(record.missionId, task.id, { error: blockedReason });
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            continueScheduling = true;
+            stopThisPass = true;
+            break;
+          }
         }
 
         // Verification uses the existing AcceptanceVerifier authority against the caller's bounded workspace.
