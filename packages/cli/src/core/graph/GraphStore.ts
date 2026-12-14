@@ -18,6 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { statePath } from '../stateRoot.js';
+import { validateGraph } from './GraphValidator.js';
 import {
   createRevision,
   verifyRevisionIntegrity,
@@ -147,6 +148,54 @@ export class GraphStore {
 
   hasRevision(id: GraphRevisionId): boolean {
     return existsSync(this.revisionPath(id));
+  }
+
+  /** Export only portable authored intent; execution records, machine paths and mutable drafts are excluded. */
+  exportPortable(id: GraphRevisionId): string {
+    const revision = this.loadRevision(id);
+    return JSON.stringify({
+      format: 'eamilos.workflow',
+      formatVersion: 1,
+      revisionId: revision.id,
+      document: revision.document,
+    }, null, 2);
+  }
+
+  /**
+   * Import a portable workflow as a newly verified immutable revision. No execution state is imported.
+   * Content identity is recomputed, then the same graph validator used by publication gates the import.
+   */
+  importPortable(serialized: string, now: string = new Date().toISOString()): GraphRevision {
+    if (Buffer.byteLength(serialized, 'utf8') > 10 * 1024 * 1024) {
+      throw new GraphStoreError('portable workflow exceeds the 10 MiB import limit');
+    }
+    let bundle: unknown;
+    try {
+      bundle = JSON.parse(serialized);
+    } catch (error) {
+      throw new GraphStoreError(`portable workflow is not valid JSON: ${(error as Error).message}`);
+    }
+    if (bundle === null || typeof bundle !== 'object' || Array.isArray(bundle)) {
+      throw new GraphStoreError('portable workflow must be a JSON object');
+    }
+    const candidate = bundle as Record<string, unknown>;
+    if (candidate.format !== 'eamilos.workflow' || candidate.formatVersion !== 1) {
+      throw new GraphStoreError('unsupported portable workflow format or version');
+    }
+    if (typeof candidate.revisionId !== 'string' || candidate.document === null || typeof candidate.document !== 'object' || Array.isArray(candidate.document)) {
+      throw new GraphStoreError('portable workflow must include a revisionId and graph document');
+    }
+    const document = candidate.document as GraphDocument;
+    const revision = createRevision(document, now);
+    if (revision.id !== candidate.revisionId) {
+      throw new GraphStoreError(`portable workflow content does not match pinned revision ${candidate.revisionId}`);
+    }
+    const validation = validateGraph(revision.document);
+    if (!validation.valid) {
+      throw new GraphStoreError(`portable workflow failed validation: ${validation.diagnostics.filter((item) => item.severity === 'error').map((item) => `${item.code}: ${item.message}`).join('; ')}`);
+    }
+    this.publish(revision.document, now);
+    return revision;
   }
 
   listRevisions(graphId?: GraphId): GraphRevision[] {

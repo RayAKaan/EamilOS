@@ -227,6 +227,30 @@ describe('CP-03 — graph store', () => {
     expect(loaded.document.nodes).toHaveLength(3);
   });
 
+  it('exports and imports a portable pinned workflow without execution state', () => {
+    const source = new GraphStore({ root: join(dir, 'source') });
+    const document = pipelineGraph();
+    const pinned = source.publish(document, NOW);
+    const portable = source.exportPortable(pinned.id);
+    const target = new GraphStore({ root: join(dir, 'target') });
+    const imported = target.importPortable(portable, '2026-12-11T00:00:00.000Z');
+
+    expect(imported.id).toBe(pinned.id);
+    expect(imported.document).toEqual(pinned.document);
+    expect(target.listRevisions()).toHaveLength(1);
+    expect(portable).not.toContain('missionId');
+    expect(portable).not.toContain('executionId');
+  });
+
+  it('refuses tampered, unsupported and oversized portable workflow bundles', () => {
+    const pinned = store.publish(pipelineGraph(), NOW);
+    const portable = JSON.parse(store.exportPortable(pinned.id)) as Record<string, unknown>;
+    const tampered = { ...portable, document: { ...(portable.document as object), name: 'modified after pinning' } };
+    expect(() => store.importPortable(JSON.stringify(tampered))).toThrow(/does not match pinned revision/);
+    expect(() => store.importPortable(JSON.stringify({ format: 'other', formatVersion: 1 }))).toThrow(/unsupported/);
+    expect(() => store.importPortable('x'.repeat(10 * 1024 * 1024 + 1))).toThrow(/10 MiB/);
+  });
+
   it('publishing identical content twice does not create a second revision', () => {
     const document = pipelineGraph();
     const a = store.publish(document, NOW);
