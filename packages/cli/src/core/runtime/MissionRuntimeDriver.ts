@@ -527,6 +527,11 @@ export class MissionRuntimeDriver implements RuntimeDriver {
    * Refusals are reported, not thrown. Integration that finds a conflict has done its job; the
    * caller decides whether to escalate.
    */
+  /** Cancel one exact task through the dispatcher's retained in-flight attempt mapping. */
+  cancelTask(missionId: string, taskId: string, reason?: string): Promise<{ cancelled: boolean; wasRunning: boolean; executionId?: string }> {
+    return this.dispatcher.cancelTask(missionId, taskId, reason);
+  }
+
   async integrate(missionId: string, options: {
     readonly target?: string;
     readonly repositoryRoot?: string;

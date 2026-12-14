@@ -129,6 +129,7 @@ export class GraphRuntime {
   private readonly approvalStore: ApprovalStore;
   private readonly approvalController: ApprovalController;
   private readonly workspaceIsolator?: import('../../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
+  private readonly activeDrivers = new Map<string, MissionRuntimeDriver>();
 
   constructor(options: GraphRuntimeOptions = {}) {
     this.graphs = new GraphStore(options.graphRoot === undefined ? {} : { root: options.graphRoot });
@@ -499,6 +500,7 @@ export class GraphRuntime {
       this.resourceGate === undefined ? {} : { resourceGate: this.resourceGate },
     );
     if (this.workspaceIsolator) driver.attachWorkspaceIsolator(this.workspaceIsolator);
+    this.activeDrivers.set(record.id, driver);
 
     /**
      * Compose each attempt's prompt from its node's pinned skills.
@@ -1462,6 +1464,7 @@ export class GraphRuntime {
       skillDeliveries: deliveries,
     };
     } finally {
+      this.activeDrivers.delete(record.id);
       for (const root of stagedSkillRoots) rmSync(root, { recursive: true, force: true });
     }
   }
@@ -1478,6 +1481,44 @@ export class GraphRuntime {
     if (task === undefined || !['READY', 'PENDING'].includes(task.state)) throw new Error(`wait node ${nodeId} cannot resume from ${task?.state ?? 'missing'}`);
     this.executions.appendResumeDecision(record.id, nodeId);
     return this.run(record.id, options);
+  }
+
+  /** Cancel one node, one task, or all persisted instances of one bounded fan-out node. */
+  async cancel(graphExecutionId: string, scopeId: string, reason = 'cancelled by caller'): Promise<{
+    readonly cancelled: readonly string[];
+    readonly refused: readonly { taskId: string; reason: string }[];
+  }> {
+    const record = this.executions.require(graphExecutionId);
+    const mission = this.missions.snapshot(record.missionId);
+    const expanded = (record.expansions ?? []).flatMap((expansion) => expansion.fanoutNodeId === scopeId
+      ? expansion.instances.map((instance) => instance.taskId)
+      : []);
+    const taskIds = new Set<string>();
+    if (record.taskToNode[scopeId] !== undefined) taskIds.add(scopeId);
+    if (mission.tasks.some((task) => task.id === scopeId)) taskIds.add(scopeId);
+    for (const [taskId, nodeId] of Object.entries(record.taskToNode)) if (nodeId === scopeId) taskIds.add(taskId);
+    for (const taskId of expanded) taskIds.add(taskId);
+    if (taskIds.size === 0) throw new Error(`cancel scope '${scopeId}' does not identify a node or task in graph execution ${graphExecutionId}`);
+    const driver = this.activeDrivers.get(graphExecutionId);
+    const cancelled: string[] = [];
+    const refused: { taskId: string; reason: string }[] = [];
+    for (const taskId of taskIds) {
+      const task = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === taskId);
+      if (!task || ['COMPLETED', 'CANCELLED', 'SKIPPED'].includes(task.state)) continue;
+      if (driver && ['CLAIMED', 'RUNNING'].includes(task.state)) {
+        const outcome = await driver.cancelTask(record.missionId, taskId, reason);
+        if (outcome.wasRunning && !outcome.cancelled) {
+          refused.push({ taskId, reason: 'the active harness did not confirm cancellation; task state is preserved' });
+          continue;
+        }
+      }
+      const latest = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === taskId);
+      if (latest && !['COMPLETED', 'CANCELLED', 'SKIPPED'].includes(latest.state)) {
+        this.missions.transitionTask(record.missionId, taskId, 'CANCELLED');
+        cancelled.push(taskId);
+      }
+    }
+    return { cancelled, refused };
   }
 
   get(graphExecutionId: string): GraphExecutionRecord | undefined {

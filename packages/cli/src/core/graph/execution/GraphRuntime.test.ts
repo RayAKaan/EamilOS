@@ -466,7 +466,7 @@ describe('bounded finite fan-out', () => {
     writeFileSync(harnessScript, [
       '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
       `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.start'`,
-      'sleep 0.25',
+      'case "$*" in *cancel*) sleep 15;; *) sleep 0.25;; esac',
       'touch "$PWD/fanout.done"',
       `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.end'`,
       'exit 0',
@@ -536,6 +536,30 @@ describe('bounded finite fan-out', () => {
       const restrictedOverlap = restrictedStarts.some((start, index) => restrictedStarts.some((other, otherIndex) => index !== otherIndex && start < (restrictedEnds[otherIndex] ?? 0) && (restrictedEnds[index] ?? 0) > other));
       expect(restrictedOverlap).toBe(false);
 
+      const cancelInput = node('input.collection', 'cancel items', { values: { items: ['cancel', 'keep'] } }, { outputs: [{ name: 'items', type: 'collection', required: true }] });
+      const cancelFanout = node('parallel.fanout', 'cancel one expanded task', { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Process item {item}', checks: ['file_exists:seed.txt'] }, {
+        inputs: [{ name: 'collection', type: 'collection', required: true }], outputs: [{ name: 'results', type: 'collection', required: true }],
+      });
+      const cancelGraph: GraphDocument = { ...document, id: newGraphId(), name: 'scoped fanout cancellation', nodes: [cancelInput, cancelFanout], edges: [{ id: 'cancel-edge', from: { nodeId: cancelInput.id, port: 'items' }, to: { nodeId: cancelFanout.id, port: 'collection' }, kind: 'data' }] };
+      const cancelRevision = graphs.publish(cancelGraph, NOW);
+      const cancelStart = await fanRuntime.start({ revisionId: cancelRevision.id, idempotencyKey: 'fanout-scoped-cancel', workspaceRoot: workspace });
+      const running = fanRuntime.run(cancelStart.graphExecutionId, { workingDir: workspace });
+      const cancelDeadline = Date.now() + 5_000;
+      let cancelExpansion = fanRuntime.get(cancelStart.graphExecutionId)?.expansions?.[0];
+      while ((!cancelExpansion || missions.snapshot(cancelStart.missionId!).tasks.filter((candidate) => cancelExpansion?.instances.some((instance) => instance.taskId === candidate.id && candidate.state === 'RUNNING')).length === 0) && Date.now() < cancelDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        cancelExpansion = fanRuntime.get(cancelStart.graphExecutionId)?.expansions?.[0];
+      }
+      expect(cancelExpansion?.instances).toHaveLength(2);
+      const cancelTaskId = cancelExpansion!.instances.find((instance) => JSON.stringify(instance.item) === '"cancel"')!.taskId;
+      const keepTaskId = cancelExpansion!.instances.find((instance) => JSON.stringify(instance.item) === '"keep"')!.taskId;
+      const cancellation = await fanRuntime.cancel(cancelStart.graphExecutionId, cancelTaskId, 'test exact expanded-task cancellation');
+      expect(cancellation.cancelled).toContain(cancelTaskId);
+      await running;
+      const afterCancel = missions.snapshot(cancelStart.missionId!).tasks;
+      expect(afterCancel.find((candidate) => candidate.id === cancelTaskId)?.state).toBe('CANCELLED');
+      expect(afterCancel.find((candidate) => candidate.id === keepTaskId)?.state).toBe('COMPLETED');
+
       const taskCountBeforeRecovery = missionTasks.length;
       fanRuntime.close();
       const recoveredRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
@@ -565,7 +589,7 @@ describe('bounded finite fan-out', () => {
       expect(refusedSummary.state).toBe('BLOCKED');
       expect(refusedSummary.blockedReason).toContain('exceeds its declared item');
     } finally { fanRuntime.close(); }
-  });
+  }, 60_000);
 });
 
 describe('parallel graph wave execution', () => {
