@@ -21,8 +21,8 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { GraphStore } from '../GraphStore.js';
-import { GraphExecutionStore, type GraphExecutionRecord, type GraphExecutionState } from './GraphExecutionStore.js';
-import { compileRevision, type ExecutionPlan } from '../GraphCompiler.js';
+import { GraphExecutionStore, type ExpansionRecord, type GraphExecutionRecord, type GraphExecutionState } from './GraphExecutionStore.js';
+import { compileRevision, type CompiledTask, type ExecutionPlan } from '../GraphCompiler.js';
 import { validateGraph } from '../GraphValidator.js';
 import type { Diagnostic } from '../GraphValidator.js';
 import { SkillStore } from '../skills/SkillStore.js';
@@ -103,6 +103,7 @@ export interface GraphRuntimeOptions {
   readonly skillRoot?: string;
   readonly missions?: MissionEngine;
   readonly approvalStore?: ApprovalStore;
+  readonly workspaceIsolator?: import('../../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
 }
 
 export class GraphRuntime {
@@ -115,6 +116,7 @@ export class GraphRuntime {
   private readonly resourceGate?: import('../../execution/ResourceGate.js').ResourceGate;
   private readonly approvalStore: ApprovalStore;
   private readonly approvalController: ApprovalController;
+  private readonly workspaceIsolator?: import('../../workspace/GitWorkspaceIsolator.js').GitWorkspaceIsolator;
 
   constructor(options: GraphRuntimeOptions = {}) {
     this.graphs = new GraphStore(options.graphRoot === undefined ? {} : { root: options.graphRoot });
@@ -129,6 +131,7 @@ export class GraphRuntime {
     mkdirSync(dirname(approvalPath), { recursive: true });
     this.approvalStore = options.approvalStore ?? new SqliteApprovalStore({ filename: approvalPath });
     this.approvalController = new ApprovalController({ store: this.approvalStore });
+    this.workspaceIsolator = options.workspaceIsolator;
   }
 
   private replayResult(existing: GraphExecutionRecord, requestFingerprint: string): StartResult {
@@ -425,6 +428,41 @@ export class GraphRuntime {
    * passes it to the scheduler, which passes it to the harness. Skill delivery therefore happens on the same path
    * as every other prompt, not on a parallel one.
    */
+  private reconcileExpansions(graphExecutionId: string): string | undefined {
+    const record = this.executions.require(graphExecutionId);
+    for (const expansion of record.expansions ?? []) {
+      const snapshot = this.missions.snapshot(record.missionId);
+      const parent = snapshot.tasks.find((task) => task.id === expansion.parentTaskId);
+      if (!parent || !['CLAIMED', 'RUNNING'].includes(parent.state)) continue;
+      const children = expansion.instances.map((instance) => snapshot.tasks.find((task) => task.id === instance.taskId));
+      if (children.some((child) => child === undefined)) continue;
+      const actual = children as NonNullable<typeof children[number]>[];
+      const failed = actual.find((child) => ['FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED'].includes(child.state));
+      if (failed) {
+        if (parent.state === 'CLAIMED') this.missions.transitionTask(record.missionId, parent.id, 'RUNNING');
+        this.missions.updateTask(record.missionId, parent.id, { error: `fan-out instance ${failed.id} settled as ${failed.state}` });
+        this.missions.transitionTask(record.missionId, parent.id, 'BLOCKED');
+        const reason = `fan-out ${expansion.fanoutNodeId} has unsuccessful instance ${failed.id} (${failed.state}: ${failed.error ?? 'no task error detail'})`;
+        this.executions.update(record.id, { state: 'BLOCKED', reason });
+        return reason;
+      }
+      if (actual.every((child) => child.state === 'COMPLETED')) {
+        const results = expansion.instances.map((instance, index) => ({
+          itemKey: instance.itemKey,
+          item: instance.item,
+          runtimeNodeId: instance.runtimeNodeId,
+          taskId: instance.taskId,
+          result: actual[index]?.outputs.result ?? actual[index]?.outputs,
+        }));
+        this.missions.updateTask(record.missionId, parent.id, { outputs: { results } });
+        if (parent.state === 'CLAIMED') this.missions.transitionTask(record.missionId, parent.id, 'RUNNING');
+        this.missions.transitionTask(record.missionId, parent.id, 'VALIDATING');
+        this.missions.transitionTask(record.missionId, parent.id, 'COMPLETED');
+      }
+    }
+    return undefined;
+  }
+
   async run(graphExecutionId: string, options: { maxPasses?: number; maxConcurrency?: number; timeoutMs?: number; workingDir?: string } = {}): Promise<GraphRunSummary> {
     const record = this.executions.require(graphExecutionId);
     const revision = this.graphs.loadRevision(record.revisionId);
@@ -446,6 +484,7 @@ export class GraphRuntime {
       // the rest of the product does not. A caller that has one passes it.
       this.resourceGate === undefined ? {} : { resourceGate: this.resourceGate },
     );
+    if (this.workspaceIsolator) driver.attachWorkspaceIsolator(this.workspaceIsolator);
 
     /**
      * Compose each attempt's prompt from its node's pinned skills.
@@ -465,7 +504,7 @@ export class GraphRuntime {
       }
       deliveries[compiled.name] = describeDelivery(resolution.skills);
       let section = renderSkillSection(resolution.skills);
-      if (compiled.executionMode === 'harness' && resolution.skills.length > 0) {
+      if ((compiled.executionMode === 'harness' || compiled.nodeType === 'parallel.fanout') && resolution.skills.length > 0) {
         try {
           const materialized = materializeSkillPackage(resolution.skills, this.skills);
           stagedSkillRoots.push(materialized.root);
@@ -507,6 +546,8 @@ export class GraphRuntime {
     const maxPasses = options.maxPasses ?? 20;
     let lastReadySignature = '';
     for (let pass = 0; pass < maxPasses; pass += 1) {
+      const expansionFailure = this.reconcileExpansions(record.id);
+      if (expansionFailure !== undefined) { blockedReason = expansionFailure; break; }
       this.skipUnselectedTasks(record.id, record.missionId, revision.document, plan, record.taskToNode);
       const ready = this.missions.readyTasks(record.missionId);
       if (ready.length === 0) break;
@@ -529,14 +570,23 @@ export class GraphRuntime {
       // Independent harness nodes in one ready wave may overlap, but all launches still pass through the
       // same MissionRuntimeDriver → MissionTaskDispatcher → HarnessScheduler and its admission authorities.
       // The default remains serial; callers must explicitly opt into bounded parallelism.
-      const requestedConcurrency = Math.max(1, Math.min(64, Math.floor(options.maxConcurrency ?? 1)));
+      const globalConcurrencyLimit = Math.max(1, Math.min(64, Math.floor(options.maxConcurrency ?? 1)));
       const harnessReady = ready.filter((candidate) => {
-        const nodeId = record.taskToNode[candidate.id];
-        return plan.tasks.some((compiled) => compiled.nodeId === nodeId && compiled.executionMode === 'harness');
+        const current = this.executions.require(record.id);
+        const instance = (current.expansions ?? []).flatMap((expansion) => expansion.instances).find((item) => item.taskId === candidate.id);
+        const nodeId = record.taskToNode[candidate.id] ?? instance?.runtimeNodeId;
+        return instance !== undefined || plan.tasks.some((compiled) => compiled.nodeId === nodeId && compiled.executionMode === 'harness');
       });
+      const expansionCap = harnessReady.length === 0 ? globalConcurrencyLimit : Math.min(...harnessReady.map((candidate) => {
+        const current = this.executions.require(record.id);
+        return (current.expansions ?? []).find((expansion) => expansion.instances.some((item) => item.taskId === candidate.id))?.maxConcurrency ?? globalConcurrencyLimit;
+      }));
+      const waveIsExplicitFanout = harnessReady.length === ready.length && harnessReady.length > 0 && harnessReady.every((candidate) =>
+        this.executions.require(record.id).expansions?.some((expansion) => expansion.instances.some((instance) => instance.taskId === candidate.id)) === true);
+      const requestedConcurrency = options.maxConcurrency === undefined && waveIsExplicitFanout ? expansionCap : globalConcurrencyLimit;
       // Only prelaunch when the entire ready wave consists of independently eligible harness nodes. A
       // deterministic/runtime refusal must not occur after we have already launched a sibling process.
-      const maxConcurrency = harnessReady.length === ready.length ? requestedConcurrency : 1;
+      const maxConcurrency = harnessReady.length === ready.length ? Math.min(requestedConcurrency, expansionCap) : 1;
       const prefetchedExecutions = new Map<string, Awaited<ReturnType<typeof driver.execute>>>();
       for (let offset = 0; offset < harnessReady.length; offset += maxConcurrency) {
         const wave = harnessReady.slice(offset, offset + maxConcurrency);
@@ -550,12 +600,28 @@ export class GraphRuntime {
       let stopThisPass = false;
       let continueScheduling = false;
       for (const task of ready) {
-        // Skip tasks that are not graph nodes (there should be none, but a mismatch must not crash the run).
-        const nodeId = record.taskToNode[task.id];
+        const currentRecord = this.executions.require(record.id);
+        const dynamicInstance = (currentRecord.expansions ?? []).flatMap((expansion) => expansion.instances).find((item) => item.taskId === task.id);
+        // Skip tasks that are not graph nodes or persisted fan-out instances.
+        const nodeId = record.taskToNode[task.id] ?? dynamicInstance?.runtimeNodeId;
         if (nodeId === undefined) continue;
 
-        const compiled = plan.tasks.find((t) => t.nodeId === nodeId);
-        if (compiled === undefined) continue;
+        const staticCompiled = plan.tasks.find((candidate) => candidate.nodeId === nodeId)
+          ?? (dynamicInstance === undefined ? undefined : plan.tasks.find((candidate) => candidate.nodeId === currentRecord.expansions?.find((expansion) => expansion.instances.some((item) => item.taskId === task.id))?.fanoutNodeId));
+        if (staticCompiled === undefined) continue;
+        const compiled: CompiledTask = dynamicInstance === undefined ? staticCompiled : {
+          ...staticCompiled,
+          taskId: task.id,
+          nodeId: dynamicInstance.runtimeNodeId,
+          nodeType: 'harness.execute',
+          name: `${staticCompiled.name} item ${dynamicInstance.itemKey.slice(0, 12)}`,
+          title: dynamicInstance.objective.slice(0, 200),
+          description: dynamicInstance.objective,
+          dependencies: [...task.dependencies],
+          executionMode: 'harness',
+          configuration: { ...staticCompiled.configuration, objective: dynamicInstance.objective, role: 'implementation' },
+          maxAttempts: task.maxAttempts,
+        };
 
         // Deterministic nodes are canonical mission tasks too, but they do not consume a harness or provider
         // reservation. Their operation is evaluated by this bounded runtime dispatcher and their result is
@@ -590,6 +656,18 @@ export class GraphRuntime {
 
             let outputs: Record<string, unknown>;
             switch (compiled.nodeType) {
+              case 'input.collection': {
+                const configured = compiled.configuration.values;
+                const configuredItems = configured !== null && typeof configured === 'object' && !Array.isArray(configured)
+                  ? (configured as Record<string, unknown>).items
+                  : undefined;
+                const suppliedItems = record.inputs.collection;
+                const items = Array.isArray(suppliedItems) ? suppliedItems : configuredItems;
+                if (!Array.isArray(items)) throw new Error('finite collection input must resolve to an array');
+                if (items.length > 1000) throw new Error('finite collection input exceeds the absolute 1000-item compilation/runtime ceiling');
+                outputs = { items };
+                break;
+              }
               case 'input.objective': {
                 const defaults = compiled.configuration.variables;
                 const supplied = record.inputs.variables;
@@ -935,6 +1013,102 @@ export class GraphRuntime {
           continue;
         }
 
+        if (compiled.nodeType === 'parallel.fanout') {
+          const maxItems = compiled.configuration.maxItems ?? 25;
+          const maxFanoutConcurrency = compiled.configuration.maxConcurrency ?? 4;
+          const objectiveTemplate = compiled.configuration.objectiveTemplate;
+          const fanoutChecks = compiled.configuration.checks;
+          const sourceEdge = revision.document.edges.find((edge) => edge.to.nodeId === compiled.nodeId && edge.to.port === 'collection');
+          if (typeof maxItems !== 'number' || !Number.isInteger(maxItems) || maxItems < 1 || maxItems > 100
+            || typeof maxFanoutConcurrency !== 'number' || !Number.isInteger(maxFanoutConcurrency) || maxFanoutConcurrency < 1 || maxFanoutConcurrency > 16
+            || typeof objectiveTemplate !== 'string' || objectiveTemplate.trim() === ''
+            || !Array.isArray(fanoutChecks) || fanoutChecks.length === 0 || fanoutChecks.some((check) => typeof check !== 'string')
+            || sourceEdge === undefined) {
+            blockedReason = `${compiled.name}: fan-out requires collection input, objectiveTemplate, maxItems 1–100 and maxConcurrency 1–16`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          if (Math.min(maxFanoutConcurrency, options.maxConcurrency ?? maxFanoutConcurrency) > 1 && !this.workspaceIsolator) {
+            blockedReason = `${compiled.name}: concurrent fan-out refused because no shared workspace-isolation authority is attached`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          const snapshot = this.missions.snapshot(record.missionId);
+          const sourceTaskId = record.nodeToTask[sourceEdge.from.nodeId];
+          const sourceTask = snapshot.tasks.find((candidate) => candidate.id === sourceTaskId);
+          const collection = sourceTask?.outputs[sourceEdge.from.port];
+          if (!sourceTask || sourceTask.state !== 'COMPLETED' || !Array.isArray(collection)) {
+            blockedReason = `${compiled.name}: collection source must be a completed task output containing a finite array`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          if (collection.length > maxItems || collection.length > 100 || Buffer.byteLength(canonicalJson(collection), 'utf8') > 1024 * 1024) {
+            blockedReason = `${compiled.name}: collection exceeds its declared item, absolute item or 1 MiB input bound`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          const collectionFingerprint = sha256(canonicalJson({ sourceTaskId, sourcePort: sourceEdge.from.port, collection }));
+          const existingExpansion = this.executions.require(record.id).expansions?.find((expansion) => expansion.fanoutNodeId === compiled.nodeId);
+          let expansion: ExpansionRecord;
+          if (existingExpansion) {
+            if (existingExpansion.collectionFingerprint !== collectionFingerprint || existingExpansion.maxItems !== maxItems
+              || existingExpansion.maxConcurrency !== maxFanoutConcurrency) {
+              throw new Error(`fan-out node ${compiled.nodeId} no longer matches its durable collection/configuration fingerprint`);
+            }
+            expansion = existingExpansion;
+          } else {
+            const instances = collection.map((item, index) => {
+              const itemFingerprint = sha256(canonicalJson(item));
+              const itemKey = `${index}-${itemFingerprint.slice(0, 16)}`;
+              const runtimeNodeId = `fan_${compiled.nodeId}_${itemKey}`;
+              const itemJson = canonicalJson(item);
+              const objective = objectiveTemplate.replaceAll('{item}', itemJson).slice(0, 16_000);
+              return { runtimeNodeId, taskId: `gt_${record.graphId}_${runtimeNodeId}`, itemKey, item, objective };
+            });
+            expansion = {
+              fanoutNodeId: compiled.nodeId,
+              parentTaskId: task.id,
+              sourceNodeId: sourceEdge.from.nodeId,
+              sourcePort: sourceEdge.from.port,
+              collectionFingerprint,
+              maxItems,
+              maxConcurrency: maxFanoutConcurrency,
+              instances,
+              createdAt: new Date().toISOString(),
+            };
+            this.executions.appendExpansion(record.id, expansion);
+          }
+          this.missions.addTasks(record.missionId, expansion.instances.map((instance) => ({
+            id: instance.taskId,
+            idempotencyKey: `${record.id}:${compiled.nodeId}:${instance.itemKey}`,
+            parentTaskId: task.id,
+            dependencies: [...compiled.dependencies],
+            title: instance.objective.slice(0, 200),
+            description: instance.objective,
+            requiredCapabilities: ['nonInteractiveExecution'],
+            acceptanceCriteria: fanoutChecks as string[],
+            inputs: { item: instance.item, itemKey: instance.itemKey, runtimeNodeId: instance.runtimeNodeId },
+            maxAttempts: 1,
+          })));
+          const assignedSection = skillSections.get(task.id);
+          for (const instance of expansion.instances) {
+            prompts.set(instance.taskId, instance.objective);
+            if (assignedSection) skillSections.set(instance.taskId, assignedSection);
+          }
+          if (task.state === 'READY') this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
+          const latestParent = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === task.id);
+          if (latestParent?.state === 'CLAIMED') this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
+          continue;
+        }
+
         // Verification uses the existing AcceptanceVerifier authority against the caller's bounded workspace.
         // It is a separate graph task: an agent's self-report can never satisfy this node.
         if (compiled.nodeType === 'verification.check') {
@@ -1036,8 +1210,9 @@ export class GraphRuntime {
          * executed. That is the exact defect this codebase has been bitten by before (a record that says work
          * happened while nothing happened), so execution failure stops the pass here.
          */
-        if (execution.blockedOnHarness === true || execution.blockedReason !== undefined || execution.status === 'FAILED') {
+        if (execution.blockedOnHarness === true || execution.blockedReason !== undefined || ['FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED'].includes(execution.status)) {
           blockedReason = `${compiled.name}: ${execution.blockedReason ?? `execution reported ${execution.status}`}`;
+          this.missions.updateTask(record.missionId, task.id, { error: blockedReason });
           stopThisPass = true;
           // Other members of a concurrent wave have already executed and must still be reconciled below.
           continue;
@@ -1055,6 +1230,7 @@ export class GraphRuntime {
         if (validation.passed) blockedReason = undefined;
         if (!validation.passed) {
           const failedChecks = validation.checks.filter((c) => !c.passed).map((c) => `${c.name}${c.details === undefined ? '' : `: ${c.details}`}`);
+          this.missions.updateTask(record.missionId, task.id, { error: failedChecks.join('; ') || 'independent validation failed without a criterion detail' });
           const retry = this.missions.retryTask(record.missionId, task.id);
           if (retry !== undefined) {
             // A retry changes attempt identity while preserving the same pinned graph and task. Reset the no-progress
@@ -1066,7 +1242,8 @@ export class GraphRuntime {
             blockedReason = `${compiled.name}: validation did not pass and the bounded attempt budget is exhausted (${failedChecks.join('; ') || 'no checks reported'})`;
             // VALIDATING is not terminal. Persist exhaustion as BLOCKED so all_settled joins can observe it,
             // and allow the scheduler to re-evaluate readiness on the next bounded pass.
-            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            const failedTask = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === task.id);
+            if (failedTask?.state === 'VALIDATING' || failedTask?.state === 'RUNNING') this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
             continueScheduling = true;
           }
           stopThisPass = true;

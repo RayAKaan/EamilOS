@@ -52,6 +52,26 @@ export interface AuthorizedCommandInvocation {
   readonly argumentFingerprint: string;
 }
 
+export interface ExpansionInstance {
+  readonly runtimeNodeId: string;
+  readonly taskId: string;
+  readonly itemKey: string;
+  readonly item: unknown;
+  readonly objective: string;
+}
+
+export interface ExpansionRecord {
+  readonly fanoutNodeId: string;
+  readonly parentTaskId: string;
+  readonly sourceNodeId: string;
+  readonly sourcePort: string;
+  readonly collectionFingerprint: string;
+  readonly maxItems: number;
+  readonly maxConcurrency: number;
+  readonly instances: readonly ExpansionInstance[];
+  readonly createdAt: string;
+}
+
 export interface GraphExecutionRecord {
   readonly id: string;
   readonly graphId: string;
@@ -65,6 +85,7 @@ export interface GraphExecutionRecord {
   readonly permissions?: readonly string[];
   /** Exact node/executable/argument pins authorized by the caller's executable-level consent. */
   readonly authorizedCommandInvocations?: readonly AuthorizedCommandInvocation[];
+  readonly expansions?: readonly ExpansionRecord[];
   readonly missionId: string;
   readonly nodeToTask: Readonly<Record<string, string>>;
   readonly taskToNode: Readonly<Record<string, string>>;
@@ -202,6 +223,22 @@ export class GraphExecutionStore {
   ): GraphExecutionRecord {
     const current = this.require(id);
     const next = { ...current, ...patch, id, updatedAt: new Date().toISOString() };
+    writeAtomic(this.path(id), JSON.stringify(next, null, 2));
+    return next;
+  }
+
+  appendExpansion(id: string, expansion: ExpansionRecord): GraphExecutionRecord {
+    const current = this.require(id);
+    const expansions = current.expansions ?? [];
+    const prior = expansions.find((entry) => entry.fanoutNodeId === expansion.fanoutNodeId);
+    if (prior) {
+      if (prior.collectionFingerprint === expansion.collectionFingerprint
+        && prior.maxItems === expansion.maxItems
+        && prior.maxConcurrency === expansion.maxConcurrency
+        && JSON.stringify(prior.instances) === JSON.stringify(expansion.instances)) return current;
+      throw new GraphExecutionStoreError(`fan-out expansion for ${expansion.fanoutNodeId} conflicts with its durable record`);
+    }
+    const next = { ...current, expansions: [...expansions, expansion], updatedAt: new Date().toISOString() };
     writeAtomic(this.path(id), JSON.stringify(next, null, 2));
     return next;
   }

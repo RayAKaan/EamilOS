@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { GraphStore } from '../GraphStore.js';
 import { SkillStore } from '../skills/SkillStore.js';
 import { importFolder } from '../skills/SkillImporter.js';
@@ -22,6 +23,7 @@ import { MissionStore } from '../../mission/MissionStore.js';
 import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
 import { registerCustomHarness } from '../../agents/universal/CustomHarnessRegistration.js';
 import { UniversalAgentRegistry } from '../../agents/universal/UniversalAgentRegistry.js';
+import { GitWorkspaceIsolator } from '../../workspace/GitWorkspaceIsolator.js';
 import { InMemoryApprovalStore, SqliteApprovalStore } from '../../approvals/ApprovalStore.js';
 
 const NOW = '2026-12-10T00:00:00.000Z';
@@ -398,6 +400,115 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
     const loggedPids = logLines.map((line) => Number(line.split('\t')[1]));
     expect(new Set(loggedPids).size).toBe(loggedPids.length);
   }, 60_000);
+});
+
+describe('bounded finite fan-out', () => {
+  it('persists stable item instances before dispatch, preserves duplicate slots and enforces the stricter fan-out cap', async () => {
+    const timingFile = join(dir, 'fanout-times.csv');
+    const harnessScript = join(dir, 'fanout-harness.sh');
+    writeFileSync(harnessScript, [
+      '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
+      `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.start'`,
+      'sleep 0.25',
+      'touch "$PWD/fanout.done"',
+      `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.end'`,
+      'exit 0',
+    ].join('\n'));
+    chmodSync(harnessScript, 0o755);
+    const agentRegistry = new UniversalAgentRegistry();
+    const registration = registerCustomHarness(agentRegistry, {
+      id: 'custom:bounded-fanout', name: 'Controlled fan-out harness',
+      invocation: { executable: harnessScript, flags: [], promptPlacement: 'append' },
+      capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
+    });
+    expect(registration.registered, registration.refusals.join('; ')).toBe(true);
+    const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
+    const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
+    const registry = new HarnessRegistry(false, agentRegistry);
+    for (const adapter of createUniversalHarnessAdapters(agentRegistry)) registry.register(adapter);
+    execFileSync('git', ['init', '-q'], { cwd: workspace });
+    execFileSync('git', ['config', 'user.name', 'Phase 08 Test'], { cwd: workspace });
+    execFileSync('git', ['config', 'user.email', 'phase08-test@example.invalid'], { cwd: workspace });
+    writeFileSync(join(workspace, 'seed.txt'), 'committed clean base');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: workspace });
+    execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd: workspace });
+    const workspaceIsolator = new GitWorkspaceIsolator({ repositoryRoot: workspace });
+    const fanRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
+    const input = node('input.collection', 'items', { values: { items: ['alpha', 'beta', 'alpha'] } }, { outputs: [{ name: 'items', type: 'collection', required: true }] });
+    const fanout = node('parallel.fanout', 'bounded workers', { maxItems: 3, maxConcurrency: 2, objectiveTemplate: 'Inspect item {item}', checks: ['file_exists:seed.txt'] }, {
+      inputs: [{ name: 'collection', type: 'collection', required: true }],
+      outputs: [{ name: 'results', type: 'collection', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'finite fan-out', revision: 1,
+      nodes: [input, fanout], edges: [{ id: 'items-fanout', from: { nodeId: input.id, port: 'items' }, to: { nodeId: fanout.id, port: 'collection' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    try {
+      const revision = graphs.publish(document, NOW);
+      const started = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-valid', workspaceRoot: workspace });
+      expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+      const summary = await fanRuntime.run(started.graphExecutionId, { workingDir: workspace });
+      expect(summary.state, JSON.stringify({ summary, tasks: missions.snapshot(started.missionId!).tasks })).toBe('VERIFIED_COMPLETE');
+      const execution = fanRuntime.get(started.graphExecutionId)!;
+      const expansion = execution.expansions?.find((entry) => entry.fanoutNodeId === fanout.id);
+      expect(expansion?.instances).toHaveLength(3);
+      expect(new Set(expansion?.instances.map((instance) => instance.taskId)).size).toBe(3);
+      expect(expansion?.instances[0]?.itemKey).not.toBe(expansion?.instances[2]?.itemKey);
+      expect(expansion?.collectionFingerprint).toMatch(/^[a-f0-9]{64}$/);
+      const missionTasks = missions.snapshot(started.missionId!).tasks;
+      expect(missionTasks.filter((task) => task.parentTaskId === `gt_${document.id}_${fanout.id}` && task.state === 'COMPLETED')).toHaveLength(3);
+      expect(missionTasks.find((task) => task.id === `gt_${document.id}_${fanout.id}`)?.outputs.results).toHaveLength(3);
+      const worktreeList = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: workspace, encoding: 'utf8' });
+      const isolatedPaths = worktreeList.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)).filter((path) => path !== workspace);
+      expect(isolatedPaths).toHaveLength(3);
+      expect(new Set(isolatedPaths).size).toBe(3);
+      expect(isolatedPaths.every((path) => existsSync(join(path, 'seed.txt')))).toBe(true);
+      const starts = readFileSync(`${timingFile}.start`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
+      const ends = readFileSync(`${timingFile}.end`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
+      expect(starts).toHaveLength(3);
+      const overlapping = starts.some((start, index) => starts.some((other, otherIndex) => index !== otherIndex && start < (ends[otherIndex] ?? 0) && (ends[index] ?? 0) > other));
+      expect(overlapping).toBe(true);
+
+      rmSync(`${timingFile}.start`, { force: true });
+      rmSync(`${timingFile}.end`, { force: true });
+      const restrictedStart = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-restricted', workspaceRoot: workspace });
+      expect((await fanRuntime.run(restrictedStart.graphExecutionId, { workingDir: workspace, maxConcurrency: 1 })).state).toBe('VERIFIED_COMPLETE');
+      const restrictedStarts = readFileSync(`${timingFile}.start`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
+      const restrictedEnds = readFileSync(`${timingFile}.end`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
+      const restrictedOverlap = restrictedStarts.some((start, index) => restrictedStarts.some((other, otherIndex) => index !== otherIndex && start < (restrictedEnds[otherIndex] ?? 0) && (restrictedEnds[index] ?? 0) > other));
+      expect(restrictedOverlap).toBe(false);
+
+      const taskCountBeforeRecovery = missionTasks.length;
+      fanRuntime.close();
+      const recoveredRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
+      try {
+        const recovered = await recoveredRuntime.run(started.graphExecutionId, { workingDir: workspace, maxConcurrency: 4 });
+        expect(recovered.state).toBe('VERIFIED_COMPLETE');
+        expect(missions.snapshot(started.missionId!).tasks).toHaveLength(taskCountBeforeRecovery);
+        expect(recoveredRuntime.get(started.graphExecutionId)?.expansions?.[0]?.instances).toHaveLength(3);
+      } finally { recoveredRuntime.close(); }
+
+      const emptyInput = node('input.collection', 'empty items', { values: { items: [] } }, { outputs: [{ name: 'items', type: 'collection', required: true }] });
+      const emptyFanout = node('parallel.fanout', 'empty bounded workers', { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:seed.txt'] }, { inputs: [{ name: 'collection', type: 'collection', required: true }], outputs: [{ name: 'results', type: 'collection', required: true }] });
+      const emptyGraph: GraphDocument = { ...document, id: newGraphId(), name: 'empty finite fan-out', nodes: [emptyInput, emptyFanout], edges: [{ id: 'empty-edge', from: { nodeId: emptyInput.id, port: 'items' }, to: { nodeId: emptyFanout.id, port: 'collection' }, kind: 'data' }] };
+      const emptyRevision = graphs.publish(emptyGraph, NOW);
+      const emptyStart = await fanRuntime.start({ revisionId: emptyRevision.id, idempotencyKey: 'fanout-empty', workspaceRoot: workspace });
+      const emptySummary = await fanRuntime.run(emptyStart.graphExecutionId, { workingDir: workspace });
+      expect(emptySummary.state).toBe('VERIFIED_COMPLETE');
+      expect(missions.snapshot(emptyStart.missionId!).tasks.find((candidate) => candidate.id === `gt_${emptyGraph.id}_${emptyFanout.id}`)?.outputs.results).toEqual([]);
+
+      const oversized = { ...document, id: newGraphId(), name: 'fanout oversized', nodes: [input, { ...fanout, id: newNodeId(), configuration: { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:seed.txt'] } }], edges: [{ ...document.edges[0]!, id: 'oversized-edge', from: { nodeId: input.id, port: 'items' }, to: { nodeId: newNodeId(), port: 'collection' }, kind: 'data' as const }] };
+      // Build a separately identified target so the negative graph remains structurally valid.
+      const oversizedTarget = oversized.nodes[1]!;
+      const oversizedGraph = { ...oversized, edges: [{ id: 'oversized-edge', from: { nodeId: input.id, port: 'items' }, to: { nodeId: oversizedTarget.id, port: 'collection' }, kind: 'data' as const }] } as GraphDocument;
+      const oversizedRevision = graphs.publish(oversizedGraph, NOW);
+      const refused = await fanRuntime.start({ revisionId: oversizedRevision.id, idempotencyKey: 'fanout-oversized', workspaceRoot: workspace });
+      const refusedSummary = await fanRuntime.run(refused.graphExecutionId, { workingDir: workspace });
+      expect(refusedSummary.state).toBe('BLOCKED');
+      expect(refusedSummary.blockedReason).toContain('exceeds its declared item');
+    } finally { fanRuntime.close(); }
+  });
 });
 
 describe('parallel graph wave execution', () => {
