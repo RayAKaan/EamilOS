@@ -225,9 +225,7 @@ every criterion passes. Failed or inconclusive results block the graph. This is 
 artifact-subject binding, independent verifier process identity, and integrated installed-product/browser execution are
 not established. Command, approval, Git, retry, fan-out, wait/resume and subworkflow execution remain outstanding.
 
-Validation: graph suite **5 files / 101 passed / 0 failed**; CLI build and package typecheck both exit 0; `git diff --check`
-clean. Existing graph tests do not yet exercise the new verification node end to end; add a focused integration test before
-claiming this adapter gate as verified.
+Initial validation: graph suite **5 files / 101 passed / 0 failed**; CLI build and package typecheck both exit 0. The focused integration test was then added and passed. Current graph suite: **5 files / 102 passed / 0 failed**; production build and package typecheck both exit 0; `git diff --check` clean. This remains component-composition evidence only, not independent-process, installed-product or browser evidence.
 
 Verification adapter integration test now exercises actual `GraphRuntime.start()` / `run()` with a pinned single-node
 verification workflow: an existing file criterion completes and its result is persisted; a missing-file criterion leaves
