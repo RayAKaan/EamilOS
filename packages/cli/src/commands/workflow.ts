@@ -27,6 +27,9 @@ export interface WorkflowCommandOptions {
   skillId?: string;
   name?: string;
   permissions?: string[];
+  reason?: string;
+  actor?: string;
+  approvalRevision?: number;
 }
 
 export async function workflowTemplates(options: WorkflowCommandOptions = {}): Promise<void> {
@@ -103,6 +106,19 @@ export async function workflowRun(options: WorkflowCommandOptions = {}): Promise
   }
 
   if (summary.state !== 'VERIFIED_COMPLETE') process.exitCode = 1;
+}
+
+export async function workflowApprovals(graphExecutionId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const approvals = new GraphRuntime().listApprovals(graphExecutionId);
+  if (options.json) process.stdout.write(`${JSON.stringify({ approvals }, null, 2)}\\n`);
+  else for (const item of approvals) process.stdout.write(`${item.approvalId}  ${item.status}  ${item.reason}  revision=${item.revision}\\n`);
+}
+
+export async function workflowApprovalDecision(approvalId: string, decision: 'approved' | 'rejected', options: WorkflowCommandOptions = {}): Promise<void> {
+  if (!options.reason || !options.approvalRevision) throw new Error('--reason and --approval-revision are required for a scoped, optimistic approval decision');
+  const approval = new GraphRuntime().decideApproval(approvalId, decision, options.actor ?? 'local-user', options.reason, options.approvalRevision);
+  if (options.json) process.stdout.write(`${JSON.stringify({ approval }, null, 2)}\\n`);
+  else process.stdout.write(`${approval.approvalId}  ${approval.status}  revision=${approval.revision}\\n`);
 }
 
 export async function workflowResume(graphExecutionId: string, nodeId: string, options: WorkflowCommandOptions = {}): Promise<void> {

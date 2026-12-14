@@ -34,6 +34,11 @@ import { evaluate, evaluateCondition, parseExpression } from '../expression.js';
 import { canonicalJson, sha256 } from '../types.js';
 import { AcceptanceVerifier } from '../../verification/AcceptanceVerifier.js';
 import { getTerminalSessionManager } from '../../terminal/TerminalSessionManager.js';
+import { ApprovalController } from '../../approvals/ApprovalController.js';
+import { SqliteApprovalStore, type ApprovalStore } from '../../approvals/ApprovalStore.js';
+import { statePath } from '../../stateRoot.js';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 export interface StartGraphOptions {
   readonly revisionId: string;
@@ -96,6 +101,7 @@ export interface GraphRuntimeOptions {
   readonly executionRoot?: string;
   readonly skillRoot?: string;
   readonly missions?: MissionEngine;
+  readonly approvalStore?: ApprovalStore;
 }
 
 export class GraphRuntime {
@@ -106,6 +112,8 @@ export class GraphRuntime {
   private readonly harnessRegistry?: import('../../execution/HarnessRegistry.js').HarnessRegistry;
   /** Optional admission authority, forwarded to the driver when present. */
   private readonly resourceGate?: import('../../execution/ResourceGate.js').ResourceGate;
+  private readonly approvalStore: ApprovalStore;
+  private readonly approvalController: ApprovalController;
 
   constructor(options: GraphRuntimeOptions = {}) {
     this.graphs = new GraphStore(options.graphRoot === undefined ? {} : { root: options.graphRoot });
@@ -116,6 +124,10 @@ export class GraphRuntime {
     this.missions = options.missions ?? new MissionEngine();
     this.harnessRegistry = options.harnessRegistry;
     this.resourceGate = options.resourceGate;
+    const approvalPath = statePath('approvals.sqlite');
+    mkdirSync(dirname(approvalPath), { recursive: true });
+    this.approvalStore = options.approvalStore ?? new SqliteApprovalStore({ filename: approvalPath });
+    this.approvalController = new ApprovalController({ store: this.approvalStore });
   }
 
   private replayResult(existing: GraphExecutionRecord, requestFingerprint: string): StartResult {
@@ -799,6 +811,74 @@ export class GraphRuntime {
           }
         }
 
+        if (compiled.nodeType === 'human.approval') {
+          const action = compiled.configuration.action;
+          const scope = compiled.configuration.scope;
+          if (typeof action !== 'string' || action.trim() === '' || typeof scope !== 'string' || scope.trim() === '') {
+            blockedReason = `${compiled.name}: approval action and scope must be explicit`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          const requestFingerprint = sha256(canonicalJson({
+            graphExecutionId: record.id, revisionId: record.revisionId, nodeId: compiled.nodeId,
+            taskId: task.id, action, scope, requestFingerprint: record.requestFingerprint,
+          }));
+          const approvalId = `approval_${requestFingerprint}`;
+          let approval = this.approvalStore.get(approvalId);
+          if (!approval) {
+            approval = this.approvalStore.create({
+              approvalId,
+              missionId: record.missionId,
+              taskId: task.id,
+              executionId: record.id,
+              requestId: record.requestFingerprint,
+              policyId: `graph-action:${requestFingerprint}`,
+              scope: 'task',
+              requestedBy: 'graph-runtime',
+              reason: `${action} (${scope}) requires human approval`,
+              evidence: [
+                { kind: 'execution_context', name: 'graphRevision', value: record.revisionId },
+                { kind: 'execution_context', name: 'nodeId', value: compiled.nodeId },
+                { kind: 'execution_context', name: 'action', value: action },
+                { kind: 'execution_context', name: 'scope', value: scope },
+                { kind: 'policy', name: 'requestFingerprint', value: requestFingerprint },
+              ],
+              createdAt: new Date().toISOString(),
+            });
+          }
+          if (approval.policyId !== `graph-action:${requestFingerprint}` || approval.taskId !== task.id) {
+            blockedReason = `${compiled.name}: persisted approval does not match the pinned action scope`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          if (approval.status === 'pending') {
+            waitingReason = `${compiled.name}: awaiting approval ${approval.approvalId}`;
+            waitingNodeId = compiled.nodeId;
+            stopThisPass = true;
+            break;
+          }
+          if (approval.status !== 'approved' && approval.status !== 'consumed') {
+            blockedReason = `${compiled.name}: approval ${approval.approvalId} resolved as ${approval.status}`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          const consumed = approval.status === 'approved'
+            ? this.approvalController.consume(approval.approvalId, approval.revision).approval
+            : approval;
+          this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
+          this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
+          this.missions.updateTask(record.missionId, task.id, { outputs: { approval: { approvalId: consumed.approvalId, decisionBy: consumed.decisionBy, decisionAt: consumed.decisionAt, action, scope, requestFingerprint } } });
+          this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
+          this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
+          continue;
+        }
+
         // Verification uses the existing AcceptanceVerifier authority against the caller's bounded workspace.
         // It is a separate graph task: an agent's self-report can never satisfy this node.
         if (compiled.nodeType === 'verification.check') {
@@ -973,7 +1053,26 @@ export class GraphRuntime {
     return this.executions.get(graphExecutionId);
   }
 
+  listApprovals(graphExecutionId: string) {
+    this.executions.require(graphExecutionId);
+    return this.approvalStore.list({ executionId: graphExecutionId });
+  }
+
+  decideApproval(approvalId: string, decision: 'approved' | 'rejected', actor: string, reason: string, expectedRevision: number) {
+    const approval = this.approvalStore.get(approvalId);
+    if (!approval) throw new Error(`approval not found: ${approvalId}`);
+    const execution = this.executions.require(approval.executionId);
+    if (approval.requestId !== execution.requestFingerprint) throw new Error('approval request is not bound to this execution request');
+    return decision === 'approved'
+      ? this.approvalController.approve(approvalId, actor, reason, expectedRevision).approval
+      : this.approvalController.reject(approvalId, actor, reason, expectedRevision).approval;
+  }
+
   list(): GraphExecutionRecord[] {
     return this.executions.list();
+  }
+
+  close(): void {
+    this.approvalStore.close?.();
   }
 }

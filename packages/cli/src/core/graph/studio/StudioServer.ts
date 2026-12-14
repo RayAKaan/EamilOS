@@ -120,7 +120,10 @@ export class StudioServer {
   }
 
   close(): Promise<void> {
-    return new Promise((resolve) => this.server.close(() => resolve()));
+    return new Promise((resolve, reject) => this.server.close((error) => {
+      this.runtime.close();
+      if (error) reject(error); else resolve();
+    }));
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -172,6 +175,12 @@ export class StudioServer {
       this.sendJson(res, 200, { executions });
       return;
     }
+    if (path.startsWith('/api/executions/') && path.endsWith('/approvals') && req.method === 'GET') {
+      const id = path.slice('/api/executions/'.length, -'/approvals'.length);
+      try { this.sendJson(res, 200, { approvals: this.runtime.listApprovals(id) }); }
+      catch (error) { this.sendJson(res, 404, { error: error instanceof Error ? error.message : String(error) }); }
+      return;
+    }
     if (path.startsWith('/api/executions/') && req.method === 'GET') {
       const id = path.slice('/api/executions/'.length);
       const record = this.runtime.get(id);
@@ -181,6 +190,7 @@ export class StudioServer {
       }
       this.sendJson(res, 200, {
         execution: record,
+        approvals: this.runtime.listApprovals(id),
         mission: this.missions.snapshot(record.missionId),
         active: this.activeRuns.has(id),
         ...(this.runSummaries.has(id) ? { summary: this.runSummaries.get(id) } : {}),
@@ -272,6 +282,22 @@ export class StudioServer {
       return;
     }
     const runPrefix = '/api/executions/';
+    if (path.startsWith('/api/approvals/') && req.method === 'POST') {
+      const approvalId = path.slice('/api/approvals/'.length);
+      const decision = body.decision;
+      const reason = body.reason;
+      const revision = body.revision;
+      if ((decision !== 'approved' && decision !== 'rejected') || typeof reason !== 'string' || typeof revision !== 'number' || !Number.isInteger(revision)) {
+        this.sendJson(res, 400, { error: 'decision, reason and expected approval revision are required' });
+        return;
+      }
+      try {
+        const approval = this.runtime.decideApproval(approvalId, decision, 'local-user', reason, revision);
+        this.sendJson(res, 200, { approval });
+      } catch (error) { this.sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) }); }
+      return;
+    }
+
     if (path.startsWith(runPrefix) && path.endsWith('/resume') && req.method === 'POST') {
       const executionId = path.slice(runPrefix.length, -'/resume'.length);
       const nodeId = body.nodeId;

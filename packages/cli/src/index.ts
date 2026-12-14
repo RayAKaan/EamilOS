@@ -28,7 +28,7 @@ import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
 import { studioServe } from './commands/studio.js';
-import { workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowResume, workflowRun, workflowSkillAdopt, workflowSkillDelete, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
+import { workflowApprovalDecision, workflowApprovals, workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowResume, workflowRun, workflowSkillAdopt, workflowSkillDelete, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -541,6 +541,25 @@ program.addCommand(createMultiAgentCommands());
     .action(async (options: { revision?: string; key?: string; workspace?: string; permissions?: string[]; json?: boolean }) => {
       try { await workflowRun(options); } catch (error) { handleFatalError(error); }
     });
+  workflowCommand
+    .command('approvals <graphExecutionId>')
+    .description('List the authoritative approval requests for a graph execution')
+    .option('--json', 'Output JSON')
+    .action(async (graphExecutionId: string, options: { json?: boolean }) => {
+      try { await workflowApprovals(graphExecutionId, options); } catch (error) { handleFatalError(error); }
+    });
+  for (const [verb, decision] of [['approve', 'approved'], ['reject', 'rejected']] as const) {
+    workflowCommand
+      .command(`${verb} <approvalId>`)
+      .description(`${verb === 'approve' ? 'Approve' : 'Reject'} one exact pending graph approval`)
+      .requiredOption('--reason <text>', 'Decision rationale')
+      .requiredOption('--approval-revision <number>', 'Current approval revision (optimistic concurrency)', (value: string) => Number(value))
+      .option('--actor <name>', 'Decision actor', 'local-user')
+      .option('--json', 'Output JSON')
+      .action(async (approvalId: string, options: { reason: string; approvalRevision: number; actor?: string; json?: boolean }) => {
+        try { await workflowApprovalDecision(approvalId, decision, options); } catch (error) { handleFatalError(error); }
+      });
+  }
   workflowCommand
     .command('resume <graphExecutionId> <nodeId>')
     .description('Record an explicit continuation decision for a pinned wait node')

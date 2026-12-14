@@ -235,6 +235,7 @@ export function Studio() {
   const [workspaceRoot, setWorkspaceRoot] = useState('');
   const [allowedCommands, setAllowedCommands] = useState('');
   const [executionDetails, setExecutionDetails] = useState<string | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<Array<{ approvalId: string; status: string; reason: string; revision: number }>>([]);
   const [waitingExecutionId, setWaitingExecutionId] = useState<string | null>(null);
   const [waitingNodeId, setWaitingNodeId] = useState<string | null>(null);
 
@@ -392,6 +393,7 @@ export function Studio() {
       while (active) {
         const observed = await api(`/api/executions/${started.graphExecutionId}`);
         active = observed.active;
+        setPendingApprovals((observed.approvals ?? []).filter((approval: { status: string }) => approval.status === 'pending'));
         const live = {
           executionId: observed.execution.id,
           state: observed.execution.state,
@@ -447,6 +449,28 @@ export function Studio() {
       setStatus(`Resume refused: ${(error as Error).message}`);
     }
   }, [waitingExecutionId, waitingNodeId, workspaceRoot]);
+
+  const decideApproval = useCallback(async (approval: { approvalId: string; revision: number }, decision: 'approved' | 'rejected') => {
+    if (!waitingExecutionId) return;
+    try {
+      await api(`/api/approvals/${approval.approvalId}`, {
+        method: 'POST', body: JSON.stringify({ decision, reason: decision === 'approved' ? 'Approved from Studio after inspecting the scoped request' : 'Rejected from Studio', revision: approval.revision }),
+      });
+      setStatus(`Approval ${decision}; continuing pinned execution`);
+      await api(`/api/executions/${waitingExecutionId}/run`, { method: 'POST', body: JSON.stringify({ workingDir: workspaceRoot.trim() }) });
+      let active = true;
+      while (active) {
+        const observed = await api(`/api/executions/${waitingExecutionId}`);
+        active = observed.active;
+        setPendingApprovals((observed.approvals ?? []).filter((item: { status: string }) => item.status === 'pending'));
+        setExecutionDetails(JSON.stringify({ executionId: observed.execution.id, state: observed.execution.state, nodes: observed.mission.tasks.map((task: { id: string; state: string }) => ({ taskId: task.id, nodeId: observed.execution.taskToNode[task.id], state: task.state })), ...(observed.summary === undefined ? {} : { summary: observed.summary }) }, null, 2));
+        setStatus(`Execution ${observed.execution.state}${active ? ' · live' : ''}`);
+        if (active) await new Promise((resolve) => window.setTimeout(resolve, 600));
+      }
+      setWaitingExecutionId(null);
+      setWaitingNodeId(null);
+    } catch (error) { setStatus(`Approval decision failed: ${(error as Error).message}`); }
+  }, [waitingExecutionId, workspaceRoot]);
 
   const attachSkill = useCallback(
     (skill: SkillRecord) => {
@@ -537,7 +561,12 @@ export function Studio() {
           <input aria-label="Explicit command executable grants" placeholder="/path/to/tool, git" value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} style={{ width: 150 }} />
         </label>
         <button disabled={!workspaceRoot.trim()} onClick={() => void runGraph()}>Run workflow</button>
-        {waitingNodeId !== null && <button disabled={!workspaceRoot.trim()} onClick={() => void resumeWait()}>Resume waiting node</button>}
+        {waitingNodeId !== null && pendingApprovals.length === 0 && <button disabled={!workspaceRoot.trim()} onClick={() => void resumeWait()}>Resume waiting node</button>}
+        {pendingApprovals.map((approval) => <span key={approval.approvalId} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+          <span title={approval.reason} style={{ color: '#fbbf24', fontSize: 10 }}>Approval required</span>
+          <button aria-label="Approve protected action" onClick={() => void decideApproval(approval, 'approved')}>Approve</button>
+          <button aria-label="Reject protected action" onClick={() => void decideApproval(approval, 'rejected')}>Reject</button>
+        </span>)}
         <span role="status" aria-live="polite" style={{ color: errors.length > 0 ? '#f87171' : '#a1a1aa', font: '12px ui-sans-serif' }}>{status}</span>
       </header>
 

@@ -22,6 +22,7 @@ import { MissionStore } from '../../mission/MissionStore.js';
 import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
 import { registerCustomHarness } from '../../agents/universal/CustomHarnessRegistration.js';
 import { UniversalAgentRegistry } from '../../agents/universal/UniversalAgentRegistry.js';
+import { InMemoryApprovalStore, SqliteApprovalStore } from '../../approvals/ApprovalStore.js';
 
 const NOW = '2026-12-10T00:00:00.000Z';
 const HARNESS = '/home/user/.md08/harness/controlled-harness.sh';
@@ -33,6 +34,7 @@ let executions: GraphExecutionStore;
 let missions: MissionEngine;
 let missionStore: MissionStore;
 let runtime: GraphRuntime;
+let approvals: InMemoryApprovalStore;
 let workspace: string;
 
 function makeSkill(name: string, body: string, files: Record<string, string> = {}): string {
@@ -70,15 +72,17 @@ beforeEach(() => {
   executions = new GraphExecutionStore({ root: join(dir, 'execs') });
   missionStore = new MissionStore(join(dir, 'missions'));
   missions = new MissionEngine(missionStore);
+  approvals = new InMemoryApprovalStore();
   runtime = new GraphRuntime({
     graphRoot: join(dir, 'graphs'),
     executionRoot: join(dir, 'execs'),
     skillRoot: join(dir, 'skills'),
     missions,
+    approvalStore: approvals,
   });
 });
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { runtime.close(); rmSync(dir, { recursive: true, force: true }); });
 
 function simpleGraph(name = 'slice'): GraphDocument {
   const input = node('input.objective', 'start', { objective: 'do the thing' }, {
@@ -674,6 +678,60 @@ describe('permission-bound command node', () => {
     expect(missions.snapshot(authorized.missionId!).tasks[0]).toMatchObject({
       state: 'COMPLETED', outputs: { exitCode: 0, stdout: 'GRAPH_COMMAND_OK', result: { passed: true, stdout: 'GRAPH_COMMAND_OK' } },
     });
+  });
+});
+
+describe('graph-bound human approval', () => {
+  function approvalGraph(): GraphDocument {
+    const gate = node('human.approval', 'protected operation', { action: 'publish changes', scope: 'repository branch feature-x' }, {
+      outputs: [{ name: 'approval', type: 'approval', required: true }],
+    });
+    return { schemaVersion: 1, id: newGraphId(), name: 'approval workflow', revision: 1, nodes: [gate], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW };
+  }
+
+  it('recovers a pending request through a fresh runtime and persistent approval store', async () => {
+    const approvalFile = join(dir, 'approval.sqlite');
+    runtime.close();
+    runtime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'execs'), skillRoot: join(dir, 'skills'), missions, approvalStore: new SqliteApprovalStore({ filename: approvalFile }) });
+    const revision = graphs.publish(approvalGraph(), NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'approval-crash-recovery', workspaceRoot: workspace });
+    expect((await runtime.run(started.graphExecutionId)).state).toBe('WAITING');
+    const pending = runtime.listApprovals(started.graphExecutionId)[0]!;
+    runtime.close();
+    runtime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'execs'), skillRoot: join(dir, 'skills'), missions, approvalStore: new SqliteApprovalStore({ filename: approvalFile }) });
+    expect(runtime.listApprovals(started.graphExecutionId)[0]).toMatchObject({ approvalId: pending.approvalId, status: 'pending', revision: 1 });
+    runtime.decideApproval(pending.approvalId, 'approved', 'reviewer', 'approved after restart', 1);
+    expect((await runtime.run(started.graphExecutionId)).state).toBe('VERIFIED_COMPLETE');
+    expect(runtime.listApprovals(started.graphExecutionId)[0]?.status).toBe('consumed');
+  });
+
+  it('waits on a durable scoped request, consumes a matching approval once, and blocks a rejection', async () => {
+    const revision = graphs.publish(approvalGraph(), NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'approval-start', workspaceRoot: workspace });
+    const waiting = await runtime.run(started.graphExecutionId);
+    expect(waiting.state).toBe('WAITING');
+    expect(waiting.waitingNodeId).toBe(revision.document.nodes[0]?.id);
+    const [request] = runtime.listApprovals(started.graphExecutionId);
+    expect(request).toMatchObject({ status: 'pending', taskId: `gt_${revision.graphId}_${revision.document.nodes[0]?.id}`, scope: 'task' });
+    expect(request?.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'graphRevision', value: revision.id }),
+      expect.objectContaining({ name: 'action', value: 'publish changes' }),
+    ]));
+    expect(() => runtime.decideApproval(request!.approvalId, 'approved', 'reviewer', 'approve', 99)).toThrow();
+    runtime.decideApproval(request!.approvalId, 'approved', 'reviewer', 'approved exact protected scope', 1);
+    const resumed = await runtime.run(started.graphExecutionId);
+    expect(resumed.state).toBe('VERIFIED_COMPLETE');
+    expect(approvals.get(request!.approvalId)?.status).toBe('consumed');
+    expect(missions.snapshot(started.missionId!).tasks[0]?.outputs.approval).toMatchObject({ approvalId: request!.approvalId, action: 'publish changes' });
+
+    const rejectedRevision = graphs.publish({ ...approvalGraph(), id: newGraphId(), name: 'rejected workflow' }, NOW);
+    const rejectedStart = await runtime.start({ revisionId: rejectedRevision.id, idempotencyKey: 'approval-reject', workspaceRoot: workspace });
+    await runtime.run(rejectedStart.graphExecutionId);
+    const [rejectedRequest] = runtime.listApprovals(rejectedStart.graphExecutionId);
+    runtime.decideApproval(rejectedRequest!.approvalId, 'rejected', 'reviewer', 'not authorized', 1);
+    const rejected = await runtime.run(rejectedStart.graphExecutionId);
+    expect(rejected.state).toBe('BLOCKED');
+    expect(rejected.blockedReason).toContain('resolved as rejected');
   });
 });
 

@@ -110,4 +110,43 @@ describe('Studio authoritative execution API', () => {
     expect(inspected.body.mission.tasks.every((task: { state: string }) => task.state === 'COMPLETED')).toBe(true);
     expect(inspected.body.mission.tasks.find((task: { id: string }) => task.id.endsWith(outputId))?.outputs.result).toMatchObject({ resumed: { resumeKey: 'studio-operator', nodeId: waitId } });
   });
+
+  it('exposes scoped approval request, revision-checked decision and continuation through the shared authority', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'studio-approval-'));
+    roots.push(root);
+    const workspace = join(root, 'workspace');
+    mkdirSync(workspace);
+    const missions = new MissionEngine(new MissionStore(join(root, 'missions')));
+    const server = new StudioServer({ port: 0, host: '127.0.0.1', graphRoot: join(root, 'graphs'), skillRoot: join(root, 'skills'), missions, assetsDir: join(root, 'assets') });
+    servers.push(server);
+    const port = await server.listen();
+    const base = `http://127.0.0.1:${port}`;
+    const approvalNode = {
+      id: newNodeId(), type: 'human.approval', schemaVersion: 1, name: 'Protected publish',
+      configuration: { action: 'publish candidate', scope: 'branch feature/test' }, inputs: [],
+      outputs: [{ name: 'approval', type: 'approval' as const, required: true }], skills: [],
+    };
+    const graph: GraphDocument = { schemaVersion: 1, id: newGraphId(), name: 'approval API', revision: 1, nodes: [approvalNode], edges: [], inputs: [], outputs: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const published = await request(base, '/api/graphs/publish', 'POST', { graph });
+    expect(published.status).toBe(201);
+    const started = await request(base, '/api/executions/start', 'POST', { revisionId: published.body.revision.id, idempotencyKey: `approval-${Date.now()}`, workspaceRoot: workspace });
+    const executionId = started.body.graphExecutionId as string;
+    await request(base, `/api/executions/${executionId}/run`, 'POST', { workingDir: workspace });
+    let inspected = await request(base, `/api/executions/${executionId}`);
+    const deadline = Date.now() + 5000;
+    while (inspected.body.active && Date.now() < deadline) { await new Promise((resolve) => setTimeout(resolve, 20)); inspected = await request(base, `/api/executions/${executionId}`); }
+    expect(inspected.body.summary.state).toBe('WAITING');
+    const approval = inspected.body.approvals[0] as { approvalId: string; status: string; revision: number; evidence: unknown[] };
+    expect(approval).toMatchObject({ status: 'pending', revision: 1 });
+    expect(approval.evidence).toHaveLength(5);
+    const badRevision = await request(base, `/api/approvals/${approval.approvalId}`, 'POST', { decision: 'approved', reason: 'stale', revision: 99 });
+    expect(badRevision.status).toBe(409);
+    const decision = await request(base, `/api/approvals/${approval.approvalId}`, 'POST', { decision: 'approved', reason: 'reviewed protected action', revision: 1 });
+    expect(decision.status).toBe(200);
+    await request(base, `/api/executions/${executionId}/run`, 'POST', { workingDir: workspace });
+    inspected = await request(base, `/api/executions/${executionId}`);
+    while (inspected.body.active && Date.now() < deadline + 5000) { await new Promise((resolve) => setTimeout(resolve, 20)); inspected = await request(base, `/api/executions/${executionId}`); }
+    expect(inspected.body.summary.state).toBe('VERIFIED_COMPLETE');
+    expect(inspected.body.approvals[0].status).toBe('consumed');
+  });
 });
