@@ -85,6 +85,7 @@ describe('Studio authoritative execution API', () => {
 
     const started = await request(base, '/api/executions/start', 'POST', {
       revisionId, idempotencyKey: 'studio-api-test', workspaceRoot: workspace,
+      permissions: ['command.run:/usr/bin/node', 'command.run:elevated:/usr/bin/node'],
     });
     expect(started.status).toBe(202);
     const executionId = started.body.graphExecutionId as string;

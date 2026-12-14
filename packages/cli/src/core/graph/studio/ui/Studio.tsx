@@ -234,6 +234,7 @@ export function Studio() {
   const [importPath, setImportPath] = useState('');
   const [workspaceRoot, setWorkspaceRoot] = useState('');
   const [allowedCommands, setAllowedCommands] = useState('');
+  const [allowedInterpreters, setAllowedInterpreters] = useState('');
   const [executionDetails, setExecutionDetails] = useState<string | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<Array<{ approvalId: string; status: string; reason: string; revision: number }>>([]);
   const [waitingExecutionId, setWaitingExecutionId] = useState<string | null>(null);
@@ -382,7 +383,10 @@ export function Studio() {
           revisionId: published.revision.id,
           idempotencyKey: `studio-${crypto.randomUUID()}`,
           workspaceRoot: workspace,
-          permissions: allowedCommands.split(',').map((command) => command.trim()).filter(Boolean).map((command) => `command.run:${command}`),
+          permissions: [
+            ...allowedCommands.split(',').map((command) => command.trim()).filter(Boolean).map((command) => `command.run:${command}`),
+            ...allowedInterpreters.split(',').map((command) => command.trim()).filter(Boolean).map((command) => `command.run:elevated:${command}`),
+          ],
         }),
       });
       setStatus(`Execution ${started.graphExecutionId} accepted; running through MissionEngine`);
@@ -418,7 +422,7 @@ export function Studio() {
     } catch (error) {
       setStatus(`Execution refused: ${(error as Error).message}`);
     }
-  }, [currentDoc, workspaceRoot, allowedCommands]);
+  }, [currentDoc, workspaceRoot, allowedCommands, allowedInterpreters]);
 
   const resumeWait = useCallback(async () => {
     if (!waitingExecutionId || !waitingNodeId || !workspaceRoot.trim()) return;
@@ -559,6 +563,10 @@ export function Studio() {
         <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#a1a1aa', fontSize: 11 }}>
           Allow command.run executable(s)
           <input aria-label="Explicit command executable grants" placeholder="/path/to/tool, git" value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} style={{ width: 150 }} />
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#fbbf24', fontSize: 11 }}>
+          Elevated shell/interpreter consent
+          <input aria-label="Explicit elevated interpreter grants" placeholder="/path/to/node, python3" value={allowedInterpreters} onChange={(event) => setAllowedInterpreters(event.target.value)} style={{ width: 150 }} />
         </label>
         <button disabled={!workspaceRoot.trim()} onClick={() => void runGraph()}>Run workflow</button>
         {waitingNodeId !== null && pendingApprovals.length === 0 && <button disabled={!workspaceRoot.trim()} onClick={() => void resumeWait()}>Resume waiting node</button>}
