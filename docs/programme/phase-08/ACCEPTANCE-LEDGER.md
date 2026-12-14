@@ -83,9 +83,9 @@ travel in the request context (the same channel `engineeringMemory` already uses
 
 ## Regression — inherited baseline preserved
 
-Full suite: **244 files, 1,994 passed, 1 failed, 43 skipped** → after CP-06 corrections **1,995 passed, 0 failed**.
-Baseline of 1,940 discovered tests from Phase 07 is exceeded, not replaced.
-`tsc --noEmit` exit 0.
+Historical Phase 08 run after CP-06 corrections: **244 files, 1,995 passed, 0 failed, 43 skipped**; `tsc --noEmit` exit 0 (as recorded at `0844799`).
+
+Directive 002 revalidation on candidate `0844799`: full suite **244 files, 1,992 passed, 0 failed, 46 skipped**. Three tests that previously ran are skipped in this environment; total discovered remains 2,038. Demonstration A reran **15/15**, but still uses source checkout and controlled harness (not installed-product evidence). Current `tsc -p tsconfig.json --noEmit` **fails** with numerous TS6133/TS6196 unused declarations across the inherited tree, including `workflow.ts`'s unused `options`; an earlier parallel typecheck process was terminated under load. Therefore the historical clean typecheck is not reproduced, and typecheck is currently **GAP/FAIL**, not green. Baseline of 1,940 discovered Phase 07 tests remains exceeded, not replaced.
 
 ## Honest gaps
 
@@ -96,9 +96,11 @@ Baseline of 1,940 discovered tests from Phase 07 is exceeded, not replaced.
 - **Founder acceptance: 0. Nothing pushed or merged.**
 
 
-## Demonstration A — installed CLI, end to end (15/15)
+## Demonstration A — production-composition controlled harness (15/15; NOT installed-product evidence)
 
 `HOME=/tmp/fh15 node scripts/phase08-demonstration-A.mjs`
+
+The script exercises ordinary CLI commands and then invokes the production graph runtime in-process. Its controlled harness is an external shell executable, but this is not an independent clean installation: the script uses the source checkout and its compiled/development dependencies. The evidence establishes the controlled graph execution path and node-scoped instruction delivery only. It does **not** establish the originally required three-skill implementation/testing/review demonstration, supporting-resource accessibility, browser execution, or installed-package independence.
 
 ```
 PASS  skill imported with a content-addressed revision
