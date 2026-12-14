@@ -597,8 +597,20 @@ export class GraphRuntime {
                   nodeId: record.taskToNode[sourceTaskId],
                 }));
                 const completed = predecessorStates.filter((entry) => entry.task.state === 'COMPLETED');
-                if (mode === 'all_succeeded' && completed.length === 0) {
-                  throw new Error('all_succeeded join has no selected successful predecessor');
+                if (mode === 'all_succeeded') {
+                  const selected = predecessorStates.filter((entry) => entry.task.state !== 'SKIPPED');
+                  if (selected.length === 0) throw new Error('all_succeeded join has no selected predecessor');
+                  const unsuccessful = selected.filter((entry) => entry.task.state !== 'COMPLETED');
+                  if (unsuccessful.length > 0) {
+                    throw new Error(`all_succeeded join predecessor(s) did not succeed: ${unsuccessful.map((entry) => `${entry.nodeId}:${entry.task.state}`).join(', ')}`);
+                  }
+                }
+                if (mode === 'all_settled') {
+                  const settled = new Set(['COMPLETED', 'SKIPPED', 'FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED']);
+                  const pending = predecessorStates.filter((entry) => !settled.has(entry.task.state));
+                  if (pending.length > 0) {
+                    throw new Error(`all_settled join predecessor(s) are not terminal: ${pending.map((entry) => `${entry.nodeId}:${entry.task.state}`).join(', ')}`);
+                  }
                 }
                 if (mode === 'required_subset') {
                   const required = compiled.configuration.required;

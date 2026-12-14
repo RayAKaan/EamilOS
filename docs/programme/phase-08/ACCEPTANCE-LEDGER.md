@@ -294,3 +294,9 @@ values, and both actually overlap with `maxConcurrency=2`; workflow reaches VERI
 regression **6 files / 112 passed / 0 failed**; production build, CLI and UI typechecks pass. This proves one local parallel
 composition only; competitive/collaborative and distributed graph execution and the complete concurrency matrix remain
 open.
+
+Join semantics hardening: `all_succeeded` now requires every selected (non-SKIPPED) predecessor to be COMPLETED, not
+merely one success; `all_settled` refuses to produce output until every predecessor is terminal and reports pending node
+states. Existing true/false route test proves selected-success plus skipped-route handling. Graph suite remains **112/112**;
+production and package typechecks pass. A failed predecessor still cannot make a join READY in the generic TaskGraph
+readiness model; production all_settled recovery from failed dependencies remains an open integration requirement.
