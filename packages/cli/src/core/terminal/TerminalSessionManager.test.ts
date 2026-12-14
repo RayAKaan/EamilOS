@@ -16,6 +16,16 @@ function isAlive(pid: number): boolean {
 }
 
 describe('TerminalSessionManager waitForExit timeout', () => {
+  it('bounds retained output while preserving truncation evidence', async () => {
+    const manager = new TerminalSessionManager();
+    const session = await manager.createSession('bounded-output', process.execPath, ['-e', "process.stdout.write('x'.repeat(10000)); process.stderr.write('y'.repeat(10000))"], process.cwd(), 'execution', {}, 128);
+    const finished = await manager.waitForExit(session.id, 5_000);
+    expect(Buffer.byteLength(finished.stdout)).toBeLessThanOrEqual(128);
+    expect(Buffer.byteLength(finished.stderr)).toBeLessThanOrEqual(128);
+    expect(finished.stdoutTruncated).toBe(true);
+    expect(finished.stderrTruncated).toBe(true);
+  });
+
   it('waits for the real process-tree stop and does not report success while a child survives', async () => {
     directory = mkdtempSync(join(tmpdir(), 'terminal-timeout-'));
     const pidFile = join(directory, 'pids.json');

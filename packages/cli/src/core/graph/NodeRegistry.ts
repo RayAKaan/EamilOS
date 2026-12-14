@@ -127,6 +127,7 @@ const REGISTRY: readonly NodeTypeDefinition[] = [
       { name: 'command', type: 'string', required: true, description: 'Executable to run.' },
       { name: 'args', type: 'string[]', required: false, description: 'Arguments, in order.' },
       { name: 'expectExitCode', type: 'number', required: false, description: 'Exit code that counts as success.', default: 0 },
+      { name: 'timeoutMs', type: 'number', required: false, description: 'Maximum process runtime in milliseconds (1–300000).', default: 30000 },
     ],
     inputs: [port('workspace', 'workspace')],
     outputs: [port('exitCode', 'number', true), port('stdout', 'text'), port('result', 'record', true)],

@@ -14,6 +14,8 @@ export interface TerminalSession {
   status: 'starting' | 'running' | 'exited' | 'failed';
   stdout: string;
   stderr: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
   exitCode?: number;
   pid?: number;
 }
@@ -65,7 +67,7 @@ export class TerminalSessionManager extends EventEmitter {
   on<K extends keyof TerminalEventMap>(event: K, listener: (data: TerminalEventMap[K]) => void): this { return super.on(event, listener); }
   emit<K extends keyof TerminalEventMap>(event: K, data: TerminalEventMap[K]): boolean { return super.emit(event, data); }
 
-  async createSession(agentId: string, command: string, args: string[], cwd: string, mode: AgentMode, extraEnv: Record<string, string> = {}): Promise<TerminalSession> {
+  async createSession(agentId: string, command: string, args: string[], cwd: string, mode: AgentMode, extraEnv: Record<string, string> = {}, outputLimitBytes = 1024 * 1024): Promise<TerminalSession> {
     const id = 'term_' + agentId + '_' + Date.now();
     const session: TerminalSession = { id, agentId, command, args, cwd, mode, status: 'starting', stdout: '', stderr: '' };
     this.sessions.set(id, session);
@@ -117,8 +119,18 @@ export class TerminalSessionManager extends EventEmitter {
       proc.stdin?.on('error', () => { /* peer gone; stopSession handles liveness */ });
       proc.stdout?.on('error', () => { /* pipe closed */ });
       proc.stderr?.on('error', () => { /* pipe closed */ });
-      proc.stdout?.on('data', (data: Buffer) => { const chunk = data.toString(); session.stdout += chunk; this.emit('session:output', { sessionId: id, agentId, data: chunk }); });
-      proc.stderr?.on('data', (data: Buffer) => { const chunk = data.toString(); session.stderr += chunk; this.emit('session:stderr', { sessionId: id, agentId, data: chunk }); });
+      const appendBounded = (stream: 'stdout' | 'stderr', data: Buffer) => {
+        const current = session[stream];
+        const remaining = Math.max(0, outputLimitBytes - Buffer.byteLength(current, 'utf8'));
+        const chunk = data.toString('utf8');
+        const bytes = Buffer.from(chunk, 'utf8');
+        const kept = remaining >= bytes.byteLength ? chunk : bytes.subarray(0, remaining).toString('utf8');
+        session[stream] = current + kept;
+        if (kept.length !== chunk.length) session[stream === 'stdout' ? 'stdoutTruncated' : 'stderrTruncated'] = true;
+        this.emit(stream === 'stdout' ? 'session:output' : 'session:stderr', { sessionId: id, agentId, data: kept });
+      };
+      proc.stdout?.on('data', (data: Buffer) => appendBounded('stdout', data));
+      proc.stderr?.on('data', (data: Buffer) => appendBounded('stderr', data));
       proc.on('error', (err) => { session.status = 'failed'; this.emit('session:failed', { sessionId: id, agentId, error: err.message }); });
       proc.on('exit', (code) => { session.status = 'exited'; session.exitCode = code ?? undefined; this.processes.delete(id); this.emit('session:exited', { sessionId: id, agentId, exitCode: code ?? -1 }); });
     } catch (err) {

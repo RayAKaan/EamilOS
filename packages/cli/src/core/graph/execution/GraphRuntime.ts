@@ -719,8 +719,10 @@ export class GraphRuntime {
           const command = compiled.configuration.command;
           const args = compiled.configuration.args ?? [];
           const expectedExitCode = compiled.configuration.expectExitCode ?? 0;
+          const commandTimeoutMs = compiled.configuration.timeoutMs ?? 30_000;
           if (typeof command !== 'string' || command.trim().length === 0 || !Array.isArray(args)
-            || args.some((arg) => typeof arg !== 'string') || typeof expectedExitCode !== 'number' || !Number.isInteger(expectedExitCode)) {
+            || args.some((arg) => typeof arg !== 'string') || typeof expectedExitCode !== 'number' || !Number.isInteger(expectedExitCode)
+            || typeof commandTimeoutMs !== 'number' || !Number.isInteger(commandTimeoutMs) || commandTimeoutMs < 1 || commandTimeoutMs > 300_000) {
             blockedReason = `${compiled.name}: command configuration is invalid`;
             this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
             this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
@@ -747,8 +749,10 @@ export class GraphRuntime {
               args as string[],
               mission.workingDir,
               'execution',
+              {},
+              64 * 1024,
             );
-            const finished = await terminal.waitForExit(session.id, Math.max(1, Math.min(300_000, options.timeoutMs ?? 30_000)));
+            const finished = await terminal.waitForExit(session.id, commandTimeoutMs);
             const passed = finished.exitCode === expectedExitCode;
             const outputs = {
               exitCode: finished.exitCode ?? -1,
@@ -756,8 +760,8 @@ export class GraphRuntime {
               result: {
                 command, args, exitCode: finished.exitCode ?? -1, expectedExitCode, passed,
                 stdout: finished.stdout.slice(0, 64 * 1024), stderr: finished.stderr.slice(0, 64 * 1024),
-                stdoutTruncated: finished.stdout.length > 64 * 1024,
-                stderrTruncated: finished.stderr.length > 64 * 1024,
+                stdoutTruncated: finished.stdoutTruncated ?? false,
+                stderrTruncated: finished.stderrTruncated ?? false,
                 sessionId: finished.id,
               },
             };
