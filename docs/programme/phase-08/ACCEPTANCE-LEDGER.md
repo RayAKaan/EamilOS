@@ -272,3 +272,11 @@ file, and independent AcceptanceVerifier passes. Assertions: two invocation reco
 `maxAttempts=2`, VERIFIED_COMPLETE, retry path and task completion. Targeted test passed. Graph + mission regression:
 **6 files / 111 passed / 0 failed**. Production build and CLI typecheck passed. No active resource gate was configured in
 this fixture, so shared-pool reservation reconciliation is not established by this demonstration.
+
+Order 007 resolution verification: end-to-end retry test passes after correcting both exit-event reconciliation and the
+outer-loop retry continuation. Task attempt count is 2 after two actual lease claims under `maxAttempts=2`; first
+independent command criterion failed, second passed; process log showed two invocations and the graph completed. Full
+inherited CLI suite after this fix: **244 test files, 2,044 discovered, 1,998 passed, 0 failed, 46 skipped** (skips remain
+skips, conditional Herdr unavailable). Current type checks passed: production `tsc -p tsconfig.build.json`, CLI
+`tsc -p tsconfig.json --noEmit`, and UI `tsc -p tsconfig.ui.json --noEmit`. This establishes the integrated retry slice
+and full regression at this candidate; it does not close remaining CPs or any missing browser/installed/distributed gates.
