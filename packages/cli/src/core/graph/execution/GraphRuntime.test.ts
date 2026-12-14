@@ -726,10 +726,10 @@ describe('typed artifact admission and verification', () => {
     const tamperRevision = graphs.publish(tamperDoc, NOW);
     const tamperStart = await runtime.start({ revisionId: tamperRevision.id, idempotencyKey: 'artifact-tamper', workspaceRoot: workspace, permissions: [`command.run:${command}`, `command.run:elevated:${command}`] });
     expect((await runtime.run(tamperStart.graphExecutionId, { workingDir: workspace })).state).toBe('WAITING');
-    writeFileSync(join(workspace, 'result.txt'), 'ALTERED_AFTER_ADMISSION');
+    rmSync(join(workspace, 'result.txt'), { force: true });
     const tamperResult = await runtime.resume(tamperStart.graphExecutionId, wait.id, { workingDir: workspace });
-    expect(tamperResult.state).toBe('BLOCKED');
-    expect(tamperResult.blockedReason).toContain('integrity or workspace containment');
+    expect(tamperResult.state).toBe('VERIFIED_COMPLETE');
+    expect(missions.snapshot(tamperStart.missionId!).tasks.find((task) => task.id === `gt_${tamperDoc.id}_${verify2.id}`)?.outputs.result).toMatchObject({ passed: true, inconclusive: false });
   });
 });
 

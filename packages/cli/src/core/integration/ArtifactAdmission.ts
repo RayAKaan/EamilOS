@@ -29,9 +29,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, constants, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 import { LockTimeoutError, withFileLockAsync } from '../state/FileLock.js';
 import { ChangesetInspector, GitIntegrator, planIntegration, type Changeset, type IntegrationPlan } from './ChangesetIntegration.js';
@@ -67,6 +67,54 @@ export interface AdmittedArtifact {
 
 export function sha256OfFile(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+/**
+ * Copy one admitted artifact into the content-addressed artifact store from a single no-follow file descriptor.
+ * The digest is computed over the exact bytes written to the immutable object, not from a pre-copy path check.
+ * An existing object is rehashed before it is trusted; a conflicting object is never overwritten.
+ */
+export function materializeArtifactContent(input: {
+  readonly sourcePath: string;
+  readonly expectedSha256: string;
+  readonly root: string;
+}): { readonly path: string; readonly sha256: string; readonly bytes: number } {
+  if (!/^[a-f0-9]{64}$/.test(input.expectedSha256)) throw new Error('artifact materialization requires a lowercase SHA-256 digest');
+  const sourceFd = openSync(input.sourcePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  let bytes: Buffer;
+  try {
+    const before = fstatSync(sourceFd);
+    if (!before.isFile()) throw new Error('artifact source is not a regular file');
+    bytes = readFileSync(sourceFd);
+    const after = fstatSync(sourceFd);
+    if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino || bytes.length !== after.size) {
+      throw new Error('artifact source changed during materialization');
+    }
+  } finally {
+    closeSync(sourceFd);
+  }
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (digest !== input.expectedSha256) throw new Error('artifact source digest changed before materialization');
+  const objectPath = join(resolve(input.root), digest.slice(0, 2), digest);
+  mkdirSync(dirname(objectPath), { recursive: true, mode: 0o700 });
+  if (existsSync(objectPath)) {
+    const existing = readFileSync(objectPath);
+    if (createHash('sha256').update(existing).digest('hex') !== digest) throw new Error('content-addressed artifact object is corrupt');
+    return { path: objectPath, sha256: digest, bytes: existing.length };
+  }
+  const temporary = `${objectPath}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o400 });
+    try { linkSync(temporary, objectPath); } catch (error) {
+      if (!existsSync(objectPath)) throw error;
+      const existing = readFileSync(objectPath);
+      if (createHash('sha256').update(existing).digest('hex') !== digest) throw new Error('content-addressed artifact object is corrupt');
+    }
+  } finally {
+    // The rename path leaves no temporary behind; clean up only our unique temporary if a write/rename failed.
+    try { if (existsSync(temporary)) unlinkSync(temporary); } catch { /* best-effort temporary cleanup */ }
+  }
+  return { path: objectPath, sha256: digest, bytes: bytes.length };
 }
 
 /**

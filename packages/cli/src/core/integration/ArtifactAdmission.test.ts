@@ -28,6 +28,7 @@ import {
   inspectAndAdmit,
   integrateAndVerify,
   isAncestor,
+  materializeArtifactContent,
   sha256OfFile,
 } from './ArtifactAdmission.js';
 import type { Changeset } from './ChangesetIntegration.js';
@@ -79,6 +80,22 @@ function makeChangeset(overrides: Partial<Changeset> = {}): Changeset {
 const owns = () => ({ current: true, detail: 'holds its task' });
 
 describe('CP-17 — artifacts are attributable and integrity-checked', () => {
+  it('materializes digest-pinned bytes independently of subsequent source mutation or deletion', () => {
+    const source = join(root, 'source.bin');
+    const store = join(root, 'objects');
+    writeFileSync(source, 'immutable payload');
+    const digest = sha256OfFile(source);
+    const materialized = materializeArtifactContent({ sourcePath: source, expectedSha256: digest, root: store });
+    expect(materialized.sha256).toBe(digest);
+    expect(materialized.bytes).toBe(Buffer.byteLength('immutable payload'));
+    expect(sha256OfFile(materialized.path)).toBe(digest);
+    writeFileSync(source, 'changed source');
+    expect(sha256OfFile(materialized.path)).toBe(digest);
+    rmSync(source);
+    expect(sha256OfFile(materialized.path)).toBe(digest);
+    expect(() => materializeArtifactContent({ sourcePath: join(root, 'missing'), expectedSha256: digest, root: store })).toThrow();
+  });
+
   it('P07-AC-241/P07-AC-242: an admitted artifact names its task, attempt and mission', () => {
     const path = join(root, 'out.txt');
     writeFileSync(path, 'built\n');

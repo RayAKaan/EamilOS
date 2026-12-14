@@ -27,19 +27,19 @@ import { validateGraph } from '../GraphValidator.js';
 import type { Diagnostic } from '../GraphValidator.js';
 import { SkillStore } from '../skills/SkillStore.js';
 import { resolveSkills, renderSkillSection, describeDelivery, materializeSkillPackage } from '../skills/SkillResolver.js';
-import { rmSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionRuntimeDriver } from '../../runtime/MissionRuntimeDriver.js';
 import { evaluate, evaluateCondition, parseExpression } from '../expression.js';
 import { canonicalJson, sha256 } from '../types.js';
 import { AcceptanceVerifier } from '../../verification/AcceptanceVerifier.js';
-import { admitArtifact, sha256OfFile } from '../../integration/ArtifactAdmission.js';
+import { admitArtifact, materializeArtifactContent, sha256OfFile } from '../../integration/ArtifactAdmission.js';
 import { getTerminalSessionManager } from '../../terminal/TerminalSessionManager.js';
 import { ApprovalController } from '../../approvals/ApprovalController.js';
 import { SqliteApprovalStore, type ApprovalStore } from '../../approvals/ApprovalStore.js';
 import { statePath } from '../../stateRoot.js';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const ELEVATED_INTERPRETERS = new Set([
   'sh', 'bash', 'dash', 'zsh', 'fish', 'ksh', 'csh', 'tcsh',
@@ -790,8 +790,14 @@ export class GraphRuntime {
                   missionId: record.missionId,
                 });
                 if (!admitted.ok) throw new Error(`${admitted.refusal.code}: ${admitted.refusal.detail}`);
+                const contentObject = materializeArtifactContent({
+                  sourcePath: actualPath,
+                  expectedSha256: admitted.value.sha256,
+                  root: statePath('artifact-objects'),
+                });
                 outputs = { artifact: {
                   artifactId: admitted.value.artifactId,
+                  contentObjectPath: contentObject.path,
                   graphExecutionId: record.id,
                   graphRevisionId: record.revisionId,
                   producerNodeId: sourceNodeId,
@@ -1182,6 +1188,8 @@ export class GraphRuntime {
             break;
           }
           const workspace = resolve(options.workingDir);
+          let artifactStage: string | undefined;
+          let artifactRelativePath: string | undefined;
           const subjectEdge = revision.document.edges.find((edge) => edge.to.nodeId === compiled.nodeId && edge.to.port === 'subject');
           if (subjectEdge) {
             const sourceTaskId = record.nodeToTask[subjectEdge.from.nodeId];
@@ -1211,20 +1219,45 @@ export class GraphRuntime {
               stopThisPass = true;
               break;
             }
-            const artifactPath = resolve(workspace, relativePath);
-            const workspaceReal = realpathSync(workspace);
-            const fileReal = realpathSync(artifactPath);
-            const artifactRelative = relative(workspaceReal, fileReal);
-            if (artifactRelative === '..' || artifactRelative.startsWith(`..${sep}`) || isAbsolute(artifactRelative)
-              || sha256OfFile(fileReal) !== digest) {
-              blockedReason = `${compiled.name}: artifact integrity or workspace containment check failed`;
+            const contentObjectPath = artifact.contentObjectPath;
+            if (typeof contentObjectPath !== 'string' || !existsSync(contentObjectPath)
+              || sha256OfFile(contentObjectPath) !== digest) {
+              blockedReason = `${compiled.name}: immutable artifact content object is missing or corrupt`;
               this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
               this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
               stopThisPass = true;
               break;
             }
+            const normalizedRelative = resolve('/', relativePath).slice(1);
+            if (normalizedRelative === '' || normalizedRelative === '..' || normalizedRelative.startsWith(`..${sep}`) || isAbsolute(normalizedRelative)) {
+              blockedReason = `${compiled.name}: artifact path is not a safe relative path`;
+              this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+              this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+              stopThisPass = true;
+              break;
+            }
+            artifactStage = mkdtempSync(join(tmpdir(), 'eamilos-artifact-verify-'));
+            artifactRelativePath = normalizedRelative;
+            const stagedPath = resolve(artifactStage, normalizedRelative);
+            mkdirSync(dirname(stagedPath), { recursive: true });
+            writeFileSync(stagedPath, readFileSync(contentObjectPath), { flag: 'wx', mode: 0o400 });
           }
-          const verdict = await new AcceptanceVerifier().verify(checks as string[], workspace);
+          const verifier = new AcceptanceVerifier();
+          const checksResults = await Promise.all((checks as string[]).map(async (criterion) => {
+            const separatorIndex = criterion.indexOf(':');
+            const argument = separatorIndex < 0 ? '' : criterion.slice(separatorIndex + 1).trim();
+            const checkPath = argument.split('::', 1)[0];
+            const checkUsesArtifact = artifactStage !== undefined && artifactRelativePath !== undefined
+              && checkPath.replace(/\\/g, '/') === artifactRelativePath.replace(/\\/g, '/');
+            return verifier.verify([criterion], checkUsesArtifact ? artifactStage! : workspace);
+          }));
+          const allResults = checksResults.flatMap((verdict) => verdict.results);
+          const verdict = {
+            passed: checksResults.every((entry) => entry.passed),
+            inconclusive: checksResults.some((entry) => entry.inconclusive),
+            results: allResults,
+          };
+          if (artifactStage !== undefined) rmSync(artifactStage, { recursive: true, force: true });
           const results = verdict.results.map((result) => ({ criterion: result.criterion, outcome: result.outcome, detail: result.detail }));
           this.missions.transitionTask(record.missionId, task.id, 'CLAIMED');
           this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
