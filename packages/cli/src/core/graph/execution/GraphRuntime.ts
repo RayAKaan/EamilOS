@@ -521,7 +521,7 @@ export class GraphRuntime {
       }
 
       let stopThisPass = false;
-      let retryQueuedThisPass = false;
+      let continueScheduling = false;
       for (const task of ready) {
         // Skip tasks that are not graph nodes (there should be none, but a mismatch must not crash the run).
         const nodeId = record.taskToNode[task.id];
@@ -677,6 +677,9 @@ export class GraphRuntime {
               }
             }
             this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            // A blocked predecessor is terminal for all_settled dependents. Revisit readiness on the
+            // next bounded pass; ordinary dependents remain blocked by TaskGraph's default policy.
+            continueScheduling = true;
             stopThisPass = true;
             break;
           }
@@ -766,9 +769,13 @@ export class GraphRuntime {
             // guard so the bounded outer scheduler can dispatch the requeued attempt exactly once per pass.
             lastReadySignature = '';
             blockedReason = `${compiled.name}: attempt ${retry.attempt}/${retry.maxAttempts} queued after verification failure (${failedChecks.join('; ') || 'no checks reported'})`;
-            retryQueuedThisPass = true;
+            continueScheduling = true;
           } else {
             blockedReason = `${compiled.name}: validation did not pass and the bounded attempt budget is exhausted (${failedChecks.join('; ') || 'no checks reported'})`;
+            // VALIDATING is not terminal. Persist exhaustion as BLOCKED so all_settled joins can observe it,
+            // and allow the scheduler to re-evaluate readiness on the next bounded pass.
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            continueScheduling = true;
           }
           stopThisPass = true;
           // Continue reconciling every already-launched task in this wave; the outer pass decides whether
@@ -791,7 +798,7 @@ export class GraphRuntime {
         // `driver.execute` never marks COMPLETED; validation is the only path there. We therefore only report what
         // actually happened to the task's own state.
       }
-      if (stopThisPass && !retryQueuedThisPass) break;
+      if (stopThisPass && !continueScheduling) break;
     }
 
     const snapshot = this.missions.snapshot(record.missionId);

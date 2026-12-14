@@ -42,6 +42,36 @@ describe('Phase 1 mission runtime', () => {
     expect(reloaded.events.some((e) => e.type === 'TASK_READY' && e.taskId === 'task_db')).toBe(true);
   });
 
+  it('persists all_settled dependency readiness across MissionEngine reload', () => {
+    const store = tempStore();
+    const engine = new MissionEngine(store);
+    const mission = engine.createMission({ id: 'settled_mission', goal: 'Join settled work', workingDir: '/tmp/project' });
+    const failed = engine.addTask(mission.id, { id: 'settled_failed', title: 'Failing predecessor', description: 'fail' });
+    const successful = engine.addTask(mission.id, { id: 'settled_success', title: 'Successful predecessor', description: 'succeed' });
+    const join = engine.addTask(mission.id, {
+      id: 'settled_join', title: 'Join', description: 'inspect all terminal statuses',
+      dependencies: [failed.id, successful.id], dependencyPolicy: 'all_settled',
+    });
+
+    engine.acquireLease(mission.id, failed.id, 'worker-fail');
+    engine.transitionTask(mission.id, failed.id, 'RUNNING');
+    engine.transitionTask(mission.id, failed.id, 'FAILED');
+    engine.acquireLease(mission.id, successful.id, 'worker-success');
+    engine.transitionTask(mission.id, successful.id, 'RUNNING');
+    engine.transitionTask(mission.id, successful.id, 'VALIDATING');
+    engine.transitionTask(mission.id, successful.id, 'COMPLETED');
+
+    const restarted = new MissionEngine(store);
+    const reloadedJoin = restarted.snapshot(mission.id).tasks.find((task) => task.id === join.id)!;
+    expect(reloadedJoin.dependencyPolicy).toBe('all_settled');
+    expect(restarted.readyTasks(mission.id).map((task) => task.id)).toContain(join.id);
+
+    const strict = restarted.addTask(mission.id, {
+      id: 'settled_strict', title: 'Strict dependent', description: 'must fail fast', dependencies: [failed.id],
+    });
+    expect(restarted.readyTasks(mission.id).map((task) => task.id)).not.toContain(strict.id);
+  });
+
   it('requeues failed work only within its durable attempt budget', () => {
     const store = tempStore();
     const engine = new MissionEngine(store);

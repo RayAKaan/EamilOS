@@ -489,6 +489,41 @@ describe('bounded retry through production graph dispatch', () => {
     const workTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${graph.nodes[1].id}`)!;
     expect(workTask).toMatchObject({ state: 'COMPLETED', attempt: 2, maxAttempts: 2 });
   }, 15000);
+
+  it('settles a blocked deterministic predecessor and executes an all_settled join', async () => {
+    const input = node('input.objective', 'input', { objective: 'settle blocked work', variables: { marker: 'available' } }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const transform = node('data.transform', 'blocked-transform', { mapping: { value: 'unknown.field' } }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const joinNode = node('control.join', 'settled-join', { mode: 'all_settled' }, {
+      inputs: [{ name: 'in', type: 'record', required: true }],
+      outputs: [{ name: 'joined', type: 'record', required: true }],
+    });
+    const graph: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'blocked-predecessor-all-settled', revision: 1,
+      nodes: [input, transform, joinNode],
+      edges: [
+        { id: 'input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
+        { id: 'input-join', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
+        { id: 'transform-join', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
+      ],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(graph, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'all-settled-deterministic', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 6 });
+    const taskByNode = new Map(summary.tasks.map((task) => [task.nodeId, task]));
+    expect(taskByNode.get(transform.id)?.state).toBe('BLOCKED');
+    expect(taskByNode.get(joinNode.id)?.state).toBe('COMPLETED');
+    expect(summary.state).toBe('BLOCKED');
+    expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${joinNode.id}`)?.outputs).toMatchObject({
+      joined: { mode: 'all_settled', settledStatuses: { [transform.id]: 'BLOCKED', [input.id]: 'COMPLETED' } },
+    });
+  });
 });
 
 describe('graph verification adapter', () => {
