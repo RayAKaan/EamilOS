@@ -28,7 +28,7 @@ import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
 import { studioServe } from './commands/studio.js';
-import { workflowExport, workflowImport, workflowImportSkill, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowValidate } from './commands/workflow.js';
+import { workflowCreateFromTemplate, workflowExport, workflowImport, workflowImportSkill, workflowInspect, workflowPlan, workflowPublish, workflowRun, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
@@ -517,6 +517,21 @@ program.addCommand(createMultiAgentCommands());
     .option('--json', 'Output JSON')
     .action(async (graphExecutionId: string, options: { json?: boolean }) => {
       try { await workflowInspect(graphExecutionId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('templates')
+    .description('List validated built-in workflow templates')
+    .option('--json', 'Output JSON')
+    .action(async (options: { json?: boolean }) => {
+      try { await workflowTemplates(options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('template <templateId>')
+    .description('Create a new editable graph draft from a validated template')
+    .option('--name <name>', 'Draft display name')
+    .option('--json', 'Output JSON')
+    .action(async (templateId: string, options: { name?: string; json?: boolean }) => {
+      try { await workflowCreateFromTemplate(templateId, options); } catch (error) { handleFatalError(error); }
     });
   workflowCommand
     .command('skills')

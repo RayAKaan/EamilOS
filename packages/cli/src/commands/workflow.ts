@@ -13,6 +13,7 @@ import { validateGraph } from '../core/graph/GraphValidator.js';
 import { importFolder } from '../core/graph/skills/SkillImporter.js';
 import type { GraphDocument } from '../core/graph/types.js';
 import { GraphStore } from '../core/graph/GraphStore.js';
+import { instantiateGraphTemplate, listGraphTemplates } from '../core/graph/GraphTemplates.js';
 import { compileRevision, renderPlan } from '../core/graph/GraphCompiler.js';
 import { renderSkillSection, resolveSkills, describeDelivery } from '../core/graph/skills/SkillResolver.js';
 import { SkillStore } from '../core/graph/skills/SkillStore.js';
@@ -24,6 +25,22 @@ export interface WorkflowCommandOptions {
   revision?: string;
   search?: string;
   skillId?: string;
+  name?: string;
+}
+
+export async function workflowTemplates(options: WorkflowCommandOptions = {}): Promise<void> {
+  const templates = listGraphTemplates();
+  if (options.json) process.stdout.write(`${JSON.stringify(templates, null, 2)}\\n`);
+  else for (const template of templates) process.stdout.write(`${template.id}  ${template.name} — ${template.description}\\n`);
+}
+
+export async function workflowCreateFromTemplate(templateId: string, options: WorkflowCommandOptions = {}): Promise<void> {
+  const graph = instantiateGraphTemplate(templateId, { ...(options.name === undefined ? {} : { name: options.name }) });
+  const validation = validateGraph(graph);
+  if (!validation.valid) throw new Error(`built-in workflow template ${templateId} failed validation: ${validation.diagnostics.map((item) => item.code).join(', ')}`);
+  new GraphStore().saveDraft(graph);
+  if (options.json) process.stdout.write(`${JSON.stringify({ graphId: graph.id, templateId, nodes: graph.nodes.length, valid: true }, null, 2)}\\n`);
+  else process.stdout.write(`Created ${templateId} as draft ${graph.id} (${graph.nodes.length} nodes).\\n`);
 }
 
 export async function workflowPlan(revisionId: string, options: WorkflowCommandOptions = {}): Promise<void> {
