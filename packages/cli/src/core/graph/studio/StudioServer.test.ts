@@ -112,6 +112,31 @@ describe('Studio authoritative execution API', () => {
     expect(inspected.body.mission.tasks.find((task: { id: string }) => task.id.endsWith(outputId))?.outputs.result).toMatchObject({ resumed: { resumeKey: 'studio-operator', nodeId: waitId } });
   });
 
+  it('cancels only the explicitly scoped node through the authenticated execution API', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'studio-cancel-'));
+    roots.push(root);
+    const workspace = join(root, 'workspace');
+    mkdirSync(workspace);
+    const missions = new MissionEngine(new MissionStore(join(root, 'missions')));
+    const server = new StudioServer({ port: 0, host: '127.0.0.1', graphRoot: join(root, 'graphs'), skillRoot: join(root, 'skills'), missions, assetsDir: join(root, 'assets') });
+    servers.push(server);
+    const base = `http://127.0.0.1:${await server.listen()}`;
+    const waitId = newNodeId();
+    const graph: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'Studio scoped cancellation', revision: 1,
+      nodes: [{ id: waitId, type: 'control.wait', schemaVersion: 1, name: 'cancel me', configuration: { resumeKey: 'cancel-test' }, inputs: [], outputs: [{ name: 'resumed', type: 'record', required: true }], skills: [] }],
+      edges: [], inputs: [], outputs: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    const published = await request(base, '/api/graphs/publish', 'POST', { graph });
+    const started = await request(base, '/api/executions/start', 'POST', { revisionId: published.body.revision.id, idempotencyKey: 'studio-cancel-test', workspaceRoot: workspace });
+    expect(started.status).toBe(202);
+    const result = await request(base, `/api/executions/${started.body.graphExecutionId}/cancel`, 'POST', { scopeId: waitId, reason: 'operator requested exact node cancellation' });
+    expect(result.status).toBe(200);
+    expect(result.body.cancelled).toEqual([`gt_${graph.id}_${waitId}`]);
+    const inspected = await request(base, `/api/executions/${started.body.graphExecutionId}`);
+    expect(inspected.body.mission.tasks.find((task: { id: string }) => task.id === `gt_${graph.id}_${waitId}`)?.state).toBe('CANCELLED');
+  });
+
   it('exposes scoped approval request, revision-checked decision and continuation through the shared authority', async () => {
     const root = mkdtempSync(join(tmpdir(), 'studio-approval-'));
     roots.push(root);

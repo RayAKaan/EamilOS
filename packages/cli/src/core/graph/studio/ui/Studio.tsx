@@ -236,6 +236,7 @@ export function Studio() {
   const [allowedCommands, setAllowedCommands] = useState('');
   const [allowedInterpreters, setAllowedInterpreters] = useState('');
   const [executionDetails, setExecutionDetails] = useState<string | null>(null);
+  const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<Array<{ approvalId: string; status: string; reason: string; revision: number }>>([]);
   const [waitingExecutionId, setWaitingExecutionId] = useState<string | null>(null);
   const [waitingNodeId, setWaitingNodeId] = useState<string | null>(null);
@@ -389,6 +390,7 @@ export function Studio() {
           ],
         }),
       });
+      setActiveExecutionId(started.graphExecutionId);
       setStatus(`Execution ${started.graphExecutionId} accepted; running through MissionEngine`);
       await api(`/api/executions/${started.graphExecutionId}/run`, {
         method: 'POST', body: JSON.stringify({ workingDir: workspace }),
@@ -416,6 +418,7 @@ export function Studio() {
         } else if (!active) {
           setWaitingExecutionId(null);
           setWaitingNodeId(null);
+          setActiveExecutionId(null);
         }
         if (active) await new Promise((resolve) => window.setTimeout(resolve, 600));
       }
@@ -423,6 +426,16 @@ export function Studio() {
       setStatus(`Execution refused: ${(error as Error).message}`);
     }
   }, [currentDoc, workspaceRoot, allowedCommands, allowedInterpreters]);
+
+  const cancelSelected = useCallback(async () => {
+    if (!activeExecutionId || !selected) return;
+    try {
+      const outcome = await api(`/api/executions/${activeExecutionId}/cancel`, {
+        method: 'POST', body: JSON.stringify({ scopeId: selected, reason: 'cancelled from Studio canvas selection' }),
+      });
+      setStatus(outcome.refused?.length ? `Cancellation not confirmed for ${outcome.refused.length} task(s)` : `Cancelled ${outcome.cancelled.length} scoped task(s)`);
+    } catch (error) { setStatus(`Cancellation refused: ${(error as Error).message}`); }
+  }, [activeExecutionId, selected]);
 
   const resumeWait = useCallback(async () => {
     if (!waitingExecutionId || !waitingNodeId || !workspaceRoot.trim()) return;
@@ -569,6 +582,7 @@ export function Studio() {
           <input aria-label="Explicit elevated interpreter grants" placeholder="/path/to/node, python3" value={allowedInterpreters} onChange={(event) => setAllowedInterpreters(event.target.value)} style={{ width: 150 }} />
         </label>
         <button disabled={!workspaceRoot.trim()} onClick={() => void runGraph()}>Run workflow</button>
+        <button disabled={!activeExecutionId || !selected} onClick={() => void cancelSelected()} aria-label="Cancel selected execution node">Cancel selected</button>
         {waitingNodeId !== null && pendingApprovals.length === 0 && <button disabled={!workspaceRoot.trim()} onClick={() => void resumeWait()}>Resume waiting node</button>}
         {pendingApprovals.map((approval) => <span key={approval.approvalId} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
           <span title={approval.reason} style={{ color: '#fbbf24', fontSize: 10 }}>Approval required</span>

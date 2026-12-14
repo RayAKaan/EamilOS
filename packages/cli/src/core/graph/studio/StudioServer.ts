@@ -298,6 +298,23 @@ export class StudioServer {
       return;
     }
 
+    if (path.startsWith(runPrefix) && path.endsWith('/cancel') && req.method === 'POST') {
+      const executionId = path.slice(runPrefix.length, -'/cancel'.length);
+      const scopeId = body.scopeId;
+      const reason = body.reason;
+      if (typeof scopeId !== 'string' || scopeId.trim() === '' || (reason !== undefined && typeof reason !== 'string')) {
+        this.sendJson(res, 400, { error: 'scopeId and optional reason are required to cancel a graph node or expanded task' });
+        return;
+      }
+      try {
+        const outcome = await this.runtime.cancel(executionId, scopeId, typeof reason === 'string' ? reason : 'cancelled from Studio');
+        this.sendJson(res, outcome.refused.length > 0 ? 409 : 200, { executionId, scopeId, ...outcome });
+      } catch (error) {
+        this.sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
+
     if (path.startsWith(runPrefix) && path.endsWith('/resume') && req.method === 'POST') {
       const executionId = path.slice(runPrefix.length, -'/resume'.length);
       const nodeId = body.nodeId;
