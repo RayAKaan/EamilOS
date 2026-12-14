@@ -22,6 +22,8 @@ export interface WorkflowCommandOptions {
   workspace?: string;
   key?: string;
   revision?: string;
+  search?: string;
+  skillId?: string;
 }
 
 export async function workflowPlan(revisionId: string, options: WorkflowCommandOptions = {}): Promise<void> {
@@ -97,18 +99,30 @@ export async function workflowInspect(graphExecutionId: string, options: Workflo
 }
 
 export async function workflowSkills(options: WorkflowCommandOptions = {}): Promise<void> {
-  const skills = new SkillStore();
-  const list = skills.listSkills();
+  const store = new SkillStore();
+  if (options.skillId !== undefined) {
+    const skill = store.requireSkill(options.skillId);
+    const revisions = skill.revisions.map((id) => store.getRevision(id));
+    const result = { skill, revisions };
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return;
+    }
+    process.stdout.write(`${skill.displayName} (${skill.id})\n${skill.description}\nCurrent: ${skill.currentRevision}\n`);
+    for (const revision of revisions) process.stdout.write(`  ${revision.id}  ${revision.metadata.name}  ${revision.files.length} file(s)\n`);
+    return;
+  }
+  const list = options.search === undefined ? store.listSkills() : store.search(options.search);
   if (options.json) {
     process.stdout.write(`${JSON.stringify(list, null, 2)}\n`);
     return;
   }
   if (list.length === 0) {
-    process.stdout.write('No skills imported.\n');
+    process.stdout.write(options.search ? `No skills match '${options.search}'.\n` : 'No skills imported.\n');
     return;
   }
   for (const skill of list) {
-    process.stdout.write(`${skill.id}  ${skill.displayName}\n`);
+    process.stdout.write(`${skill.id}  ${skill.displayName}  current=${skill.currentRevision}\n`);
   }
 }
 

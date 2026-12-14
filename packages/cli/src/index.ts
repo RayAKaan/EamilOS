@@ -520,9 +520,18 @@ program.addCommand(createMultiAgentCommands());
     });
   workflowCommand
     .command('skills')
+    .description('Search the local skill library')
+    .option('--search <query>', 'Search names, descriptions and tags')
     .option('--json', 'Output JSON')
-    .action(async (options: { json?: boolean }) => {
+    .action(async (options: { search?: string; json?: boolean }) => {
       try { await workflowSkills(options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill <skillId>')
+    .description('Inspect a skill and its immutable revisions')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, options: { json?: boolean }) => {
+      try { await workflowSkills({ skillId, ...options }); } catch (error) { handleFatalError(error); }
     });
 
   graphCommand.command('why <missionId> <taskId>').option('--json', 'Output JSON').action(async (missionId: string, taskId: string, options: { json?: boolean }) => {
