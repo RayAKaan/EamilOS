@@ -228,3 +228,9 @@ not established. Command, approval, Git, retry, fan-out, wait/resume and subwork
 Validation: graph suite **5 files / 101 passed / 0 failed**; CLI build and package typecheck both exit 0; `git diff --check`
 clean. Existing graph tests do not yet exercise the new verification node end to end; add a focused integration test before
 claiming this adapter gate as verified.
+
+Verification adapter integration test now exercises actual `GraphRuntime.start()` / `run()` with a pinned single-node
+verification workflow: an existing file criterion completes and its result is persisted; a missing-file criterion leaves
+the task and graph BLOCKED. Targeted result: **1 passed, 12 skipped** (one selected test from this file; skips are not
+passes). The verifier is the existing in-process AcceptanceVerifier, not evidence of an independent process or installed
+product.

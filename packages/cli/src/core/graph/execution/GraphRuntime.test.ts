@@ -396,6 +396,38 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
   }, 60_000);
 });
 
+describe('graph verification adapter', () => {
+  it('runs bounded AcceptanceVerifier criteria as a separate graph task and blocks a failed criterion', async () => {
+    writeFileSync(join(workspace, 'VERIFIED.txt'), 'independent criterion evidence');
+    const verify = node('verification.check', 'verify-output', {
+      checks: ['file_exists:VERIFIED.txt'], requireIndependent: true,
+    }, {
+      inputs: [{ name: 'subject', type: 'artifact' }, { name: 'workspace', type: 'workspace' }],
+      outputs: [{ name: 'verified', type: 'verification', required: true }, { name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'dedicated-verification', revision: 1,
+      nodes: [verify], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'verify-pass', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const passed = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(passed.state, passed.blockedReason).toBe('VERIFIED_COMPLETE');
+    const taskId = `gt_${document.id}_${verify.id}`;
+    const passedTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === taskId)!;
+    expect(passedTask.outputs.result).toMatchObject({ passed: true, inconclusive: false });
+
+    const failingDoc = { ...document, id: newGraphId(), name: 'dedicated-verification-fails', nodes: [{ ...verify, id: newNodeId(), configuration: { checks: ['file_exists:MISSING.txt'] } }] };
+    const failingRevision = graphs.publish(failingDoc, NOW);
+    const failingStart = await runtime.start({ revisionId: failingRevision.id, idempotencyKey: 'verify-fail', workspaceRoot: workspace });
+    expect(failingStart.accepted, JSON.stringify(failingStart.refusal)).toBe(true);
+    const failed = await runtime.run(failingStart.graphExecutionId, { workingDir: workspace });
+    expect(failed.state).toBe('BLOCKED');
+    expect(failed.tasks[0]?.state).toBe('BLOCKED');
+  });
+});
+
 describe('conditional workflow routing', () => {
   it('runs only the selected branch and lets its join complete around the skipped branch', async () => {
     const input = node('input.objective', 'input', { objective: 'select route', variables: {} }, {
