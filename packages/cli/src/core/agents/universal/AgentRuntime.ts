@@ -189,6 +189,16 @@ export class UniversalAgentRuntime {
         void manager.stopSession(session.terminalId);
         void finish(this.failure('Agent execution timed out', 'timeout', startedAt, output), 'recovering');
       }, timeoutMs);
+
+      // A short-lived executable can exit between createSession() spawning it and these listeners
+      // being attached. EventEmitter does not replay `session:exited`; reconcile the authoritative
+      // session snapshot after subscribing so a completed process cannot leave this promise pending.
+      const terminalSnapshot = manager.getSession(session.terminalId);
+      if (terminalSnapshot?.status === 'exited') {
+        onExit({ sessionId: session.terminalId, agentId: this.definition.id, exitCode: terminalSnapshot.exitCode ?? -1 });
+      } else if (terminalSnapshot?.status === 'failed') {
+        onFailed({ sessionId: session.terminalId, agentId: this.definition.id, error: terminalSnapshot.stderr || 'terminal process failed before listeners attached' });
+      }
     });
   }
 

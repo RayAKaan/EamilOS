@@ -248,3 +248,27 @@ typecheck passed; `git diff --check` clean. Retry is a component-lifecycle incre
 **Continuation point at 914dd9c:** retry implementation has unit/lifecycle evidence but lacks end-to-end retry proof. Next executable action: add a controlled harness integration fixture whose first invocation intentionally fails one declared criterion and whose second invocation repairs it, then assert the persisted attempt count, retry event, verified completion, and exactly two real process invocations. Do not mark CP-08 complete from the current unit evidence. After that, continue required bounded fan-out/wait/subworkflow and the other open mandatory requirements; browser automation/independent install tooling availability must be verified when those gates are reached.
 
 **Order 006 continuation attempt (not passed):** attempted to add a real custom-executable graph retry fixture. Graph start succeeded, but `GraphRuntime.run()` remained blocked inside `MissionRuntimeDriver.execute()` until the Vitest timeout (30–60 seconds); no retry assertion was reached. The registered custom script was invoked by harness detection/probing in the CLI working directory (temporary `.retry-count`, `.retry-processes`, `REMEDIATED.txt` were observed there), showing the fixture is being executed as a probe before actual work; artifacts were removed. The attempted test code was reverted, and the existing branch remains clean. Next action: instrument/fix the harness registration/detection/dispatch path or use the existing controlled harness with a deterministic test-controlled first-attempt failure mechanism, then run the end-to-end retry test. Do not claim retry/remediation demonstration complete.
+
+## Order 007 — retry timeout resolved and end-to-end demonstration passed
+
+Trace through GraphRuntime → MissionRuntimeDriver → MissionTaskDispatcher → HarnessScheduler → UniversalHarnessAdapter →
+UniversalAgentRuntime → TerminalSessionManager found the core timeout: TerminalSessionManager spawns before returning;
+a fast executable can exit before UniversalAgentRuntime attaches its `session:exited` listener. EventEmitter does not
+replay events, so the execute promise waited for the 10-second timeout despite a real process exit. Fixed by registering
+listeners, then reconciling the authoritative retained terminal-session state before awaiting completion. No fake exit,
+process result or scheduler bypass.
+
+The first retry integration attempt then exposed two lifecycle defects. (1) GraphRuntime marked a retry as `stopThisPass`
+and broke the outer bounded pass loop, so the retry was queued but never dispatched. It now distinguishes retry-queued from
+hard stop and continues the bounded loop. (2) `LeaseManager.acquire()` owns `TaskNode.attempt` and increments it on claim;
+`MissionEngine.retryTask()` also pre-incremented it, exhausting `maxAttempts=2` before retry dispatch. Retry now checks the
+persisted lease-owned attempt count and does not pre-increment. Regression coverage verifies the exhausted budget after two
+actual claims.
+
+Production composition demonstration uses a controlled local executable through the registered Universal harness,
+actual scheduler and mission authority. Attempt one exits successfully as a process but fails the independent declared
+criterion; graph runtime persists/requeues the same task. Attempt two is a separate real process, creates the required
+file, and independent AcceptanceVerifier passes. Assertions: two invocation records, stable task id, `attempt=2`,
+`maxAttempts=2`, VERIFIED_COMPLETE, retry path and task completion. Targeted test passed. Graph + mission regression:
+**6 files / 111 passed / 0 failed**. Production build and CLI typecheck passed. No active resource gate was configured in
+this fixture, so shared-pool reservation reconciliation is not established by this demonstration.

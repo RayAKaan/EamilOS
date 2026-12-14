@@ -313,9 +313,11 @@ export class MissionEngine {
     const graph = new TaskGraph(snapshot.tasks);
     const current = graph.get(taskId);
     if (current === undefined || !['RECOVERABLE', 'FAILED'].includes(current.state)) return undefined;
-    if (current.attempt + 1 >= current.maxAttempts) return undefined;
+    // `LeaseManager.acquire()` owns the attempt counter and increments it when the next claim
+    // actually happens. Do not pre-increment here: doing so consumed the final allowed attempt before
+    // the retry was dispatched (maxAttempts=2 allowed only one real process launch).
+    if (current.attempt >= current.maxAttempts) return undefined;
     const task = graph.transition(taskId, 'READY');
-    task.attempt += 1;
     task.outputs = {};
     task.error = undefined;
     task.updatedAt = new Date().toISOString();

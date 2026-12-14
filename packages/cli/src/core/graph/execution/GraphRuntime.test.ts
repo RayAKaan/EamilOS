@@ -9,7 +9,7 @@
  * must say why.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GraphStore } from '../GraphStore.js';
@@ -394,6 +394,47 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
     const loggedPids = logLines.map((line) => Number(line.split('\t')[1]));
     expect(new Set(loggedPids).size).toBe(loggedPids.length);
   }, 60_000);
+});
+
+describe('bounded retry through production graph dispatch', () => {
+  it('runs a real controlled process twice, preserving task identity and completing after remediation', async () => {
+    const harnessScript = join(dir, 'retry-harness.sh');
+    const counterFile = join(dir, 'retry-counter');
+    const processLog = join(dir, 'retry-processes');
+    writeFileSync(harnessScript, [
+      '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
+      'count=0', `[ ! -f '${counterFile}' ] || count=$(cat '${counterFile}')`,
+      'count=$((count + 1))', `printf "%s\\n" "$count" > '${counterFile}'`,
+      `printf "%s\\n" "$count" >> '${processLog}'`,
+      'if [ "$count" -ge 2 ]; then printf repaired > REMEDIATED.txt; fi', 'exit 0',
+    ].join('\n'));
+    chmodSync(harnessScript, 0o755);
+    const agentRegistry = new UniversalAgentRegistry();
+    const registration = registerCustomHarness(agentRegistry, {
+      id: 'custom:retry-demonstration', name: 'Controlled retry demonstration',
+      invocation: { executable: harnessScript, flags: [], promptPlacement: 'append' },
+      capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
+    });
+    expect(registration.registered, registration.refusals.join('; ')).toBe(true);
+    const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
+    const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
+    const onlyRetryHarness = new HarnessRegistry(false, agentRegistry);
+    for (const adapter of createUniversalHarnessAdapters(agentRegistry)) onlyRetryHarness.register(adapter);
+    const retryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'retry-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: onlyRetryHarness });
+    const baseGraph = simpleGraph('bounded-retry');
+    const graph = { ...baseGraph, nodes: baseGraph.nodes.map((entry) => entry.name === 'work'
+      ? { ...entry, retry: { maxAttempts: 2 }, verification: { required: true, checks: ['test -f REMEDIATED.txt'] } }
+      : entry) };
+    const revision = graphs.publish(graph, NOW);
+    const started = await retryRuntime.start({ revisionId: revision.id, idempotencyKey: 'real-retry', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await retryRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 5, timeoutMs: 10000 });
+    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(readFileSync(counterFile, 'utf8').trim()).toBe('2');
+    expect(readFileSync(processLog, 'utf8').trim().split('\n')).toEqual(['1', '2']);
+    const workTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${graph.nodes[1].id}`)!;
+    expect(workTask).toMatchObject({ state: 'COMPLETED', attempt: 2, maxAttempts: 2 });
+  }, 15000);
 });
 
 describe('graph verification adapter', () => {

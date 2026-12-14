@@ -497,6 +497,7 @@ export class GraphRuntime {
       passes += 1;
 
       let stopThisPass = false;
+      let retryQueuedThisPass = false;
       for (const task of ready) {
         // Skip tasks that are not graph nodes (there should be none, but a mismatch must not crash the run).
         const nodeId = record.taskToNode[task.id];
@@ -725,6 +726,7 @@ export class GraphRuntime {
             // guard so the bounded outer scheduler can dispatch the requeued attempt exactly once per pass.
             lastReadySignature = '';
             blockedReason = `${compiled.name}: attempt ${retry.attempt}/${retry.maxAttempts} queued after verification failure (${failedChecks.join('; ') || 'no checks reported'})`;
+            retryQueuedThisPass = true;
           } else {
             blockedReason = `${compiled.name}: validation did not pass and the bounded attempt budget is exhausted (${failedChecks.join('; ') || 'no checks reported'})`;
           }
@@ -747,7 +749,7 @@ export class GraphRuntime {
         // `driver.execute` never marks COMPLETED; validation is the only path there. We therefore only report what
         // actually happened to the task's own state.
       }
-      if (stopThisPass) break;
+      if (stopThisPass && !retryQueuedThisPass) break;
     }
 
     const snapshot = this.missions.snapshot(record.missionId);
