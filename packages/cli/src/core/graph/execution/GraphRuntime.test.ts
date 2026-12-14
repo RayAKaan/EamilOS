@@ -402,6 +402,35 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
   }, 60_000);
 });
 
+describe('pinned subworkflow invocation', () => {
+  it('runs a published child revision once through the graph and mission authorities and records its result', async () => {
+    const childOutput = node('output.result', 'child result', { format: 'record' });
+    const child: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'pinned child', revision: 1,
+      nodes: [childOutput], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const childRevision = graphs.publish(child, NOW);
+    const invoke = node('subworkflow.invoke', 'invoke child', { revisionId: childRevision.id }, {
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const parent: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'parent with pinned child', revision: 1,
+      nodes: [invoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const parentRevision = graphs.publish(parent, NOW);
+    const started = await runtime.start({ revisionId: parentRevision.id, idempotencyKey: 'pinned-child-once', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(summary.state, JSON.stringify(summary)).toBe('VERIFIED_COMPLETE');
+    const parentTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${parent.id}_${invoke.id}`);
+    expect(parentTask?.outputs.outputs).toMatchObject({ revisionId: childRevision.id, results: [{}] });
+    const childExecutionId = (parentTask?.outputs.outputs as { graphExecutionId?: string }).graphExecutionId;
+    expect(childExecutionId).toBeTruthy();
+    expect(runtime.get(childExecutionId!)?.revisionId).toBe(childRevision.id);
+    expect(missions.snapshot(runtime.get(childExecutionId!)!.missionId).tasks.map((task) => task.state)).toEqual(['COMPLETED']);
+  });
+});
+
 describe('bounded finite fan-out', () => {
   it('persists stable item instances before dispatch, preserves duplicate slots and enforces the stricter fan-out cap', async () => {
     const timingFile = join(dir, 'fanout-times.csv');

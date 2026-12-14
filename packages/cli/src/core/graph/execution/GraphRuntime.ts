@@ -792,6 +792,37 @@ export class GraphRuntime {
                 } };
                 break;
               }
+              case 'subworkflow.invoke': {
+                const revisionId = compiled.configuration.revisionId;
+                if (typeof revisionId !== 'string' || revisionId.trim() === '') throw new Error('subworkflow requires an immutable revisionId');
+                const childRevision = this.graphs.loadRevision(revisionId as import('../types.js').GraphRevisionId);
+                if (childRevision.document.nodes.length > 64) throw new Error('subworkflow exceeds the 64-node invocation bound');
+                if (childRevision.document.nodes.some((candidate) => candidate.type === 'subworkflow.invoke')) {
+                  throw new Error('nested subworkflow invocation exceeds the supported depth of one');
+                }
+                const childStart = await this.start({
+                  revisionId: childRevision.id,
+                  idempotencyKey: `subworkflow:${record.id}:${compiled.nodeId}:${childRevision.id}`,
+                  workspaceRoot: resolve(snapshotBefore.mission.workingDir),
+                  inputs: incoming,
+                  workingDir: options.workingDir ?? snapshotBefore.mission.workingDir,
+                  permissions: record.permissions,
+                  resourcePolicy: record.resourcePolicy,
+                  ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+                });
+                if (!childStart.accepted) throw new Error(`pinned subworkflow refused: ${childStart.refusal?.reason ?? childStart.state}`);
+                const childSummary = await this.run(childStart.graphExecutionId, options);
+                if (childSummary.state !== 'VERIFIED_COMPLETE') throw new Error(`pinned subworkflow ended ${childSummary.state}: ${childSummary.blockedReason ?? childSummary.waitingReason ?? 'not verified complete'}`);
+                const childTasks = this.missions.snapshot(childStart.missionId!).tasks;
+                const resultTasks = childRevision.document.nodes.filter((candidate) => candidate.type === 'output.result').map((candidate) => {
+                  const childTaskId = `gt_${childRevision.graphId}_${candidate.id}`;
+                  const resultTask = childTasks.find((candidateTask) => candidateTask.id === childTaskId);
+                  if (resultTask?.state !== 'COMPLETED') throw new Error(`pinned subworkflow output '${candidate.name}' is not completed`);
+                  return resultTask.outputs.result;
+                });
+                outputs = { outputs: { revisionId: childRevision.id, graphExecutionId: childStart.graphExecutionId, results: resultTasks } };
+                break;
+              }
               case 'output.result':
                 outputs = { result: { ...incoming } };
                 break;
