@@ -19,6 +19,7 @@ export const TaskStateSchema = z.enum([
   'CHECKPOINTED',
   'VALIDATING',
   'COMPLETED',
+  'SKIPPED',
   'FAILED',
   'RECOVERABLE',
   'BLOCKED',
@@ -166,6 +167,7 @@ export type MissionEventType =
   | 'CHECKPOINT_CREATED'
   | 'TASK_VALIDATING'
   | 'TASK_COMPLETED'
+  | 'TASK_SKIPPED'
   | 'TASK_FAILED'
   | 'TASK_RECOVERABLE'
   | 'TASK_BLOCKED'

@@ -32,7 +32,7 @@ Real browser interaction is tracked separately as `Browser: NOT RUN / PASS`, not
 | 05 | Node registry and personal skill library | 5 | PARTIAL | registry and local store exist; full search/management UX open |
 | 06 | Graph compilation and runtime composition | 7 | PARTIAL | production bridge; Demo A still passes 15/15; deterministic runtime slice has targeted real execution test |
 | 07 | Data flow, context and skill resolution | 4 | PARTIAL | mission-persisted inputs; restricted scalar transformation; verified harness results become downstream record values; artifact/context contract open |
-| 08 | Conditional control and bounded execution | 5 | PARTIAL | restricted expression evaluation exists; branch skipping/retry/expansion/wait open |
+| 08 | Conditional control and bounded execution | 5 | PARTIAL | persisted condition decision, selected-edge execution, explicit SKIPPED tasks, and join around skipped branch pass targeted test; failure remediation/retry/expansion/wait/subworkflow open |
 | 09 | Harness, resource and skill delivery | 6 | PARTIAL | node-scoped instruction delivery; complete resources/compatibility/distributed materialization open |
 | 10 | Command execution, Git and workspace integration | 5 | PARTIAL | authorities exist; graph execution integration open |
 | 11 | Parallel, competitive and distributed graphs | 5 | NOT_STARTED | graph-level parallel execution not established |
@@ -199,3 +199,19 @@ rather than count as passing evidence. This is an external-environment limitatio
 implementation. A separate root `tsc -p tsconfig.json --noEmit` is not the product typecheck: it includes Studio TSX
 without JSX/browser compiler options and inherited unused-declaration checks. Browser interaction remains **NOT RUN**;
 installed-product verification remains **NOT RUN**.
+
+## Directive 004 — conditional route slice (current uncommitted source at this entry)
+
+Added a canonical `SKIPPED` mission task state and `TASK_SKIPPED` event, with SKIPPED dependencies considered settled for
+readiness. `GraphRuntime` reads the persisted condition result, marks non-selected direct branches skipped, propagates
+skip through ordinary descendants (but not join nodes), and executes the selected route. `GraphExecutionStore` persists
+an append-only branch decision containing condition node/task, expression, selected output port, source task ids, digest
+of evaluated scope and evaluation time. The deterministic join ignores skipped branch outputs and requires selected
+successful predecessors according to its configured mode. Graph execution reaches `VERIFIED_COMPLETE` when remaining
+tasks are COMPLETED or explicitly SKIPPED.
+
+Targeted graph suite: **5 files / 101 passed / 0 failed**. `tsc -p packages/cli/tsconfig.build.json` and
+`tsc -p packages/cli/tsconfig.json --noEmit` both exit 0. Conditional routing test executes both true and false inputs
+against the same immutable revision: only the selected branch completes, the other is SKIPPED, durable decision selects
+the expected edge, join and final output complete. This test uses deterministic branch outputs, not an actual failed test
+and agent remediation. Bounded retry, failure branch correction, fan-out, wait/resume and subworkflows remain open.

@@ -7,17 +7,18 @@ import {
   type TaskPriority,
 } from './types.js';
 
-const TERMINAL: ReadonlySet<TaskState> = new Set(['COMPLETED', 'CANCELLED']);
+const TERMINAL: ReadonlySet<TaskState> = new Set(['COMPLETED', 'SKIPPED', 'CANCELLED']);
 const FAILED: ReadonlySet<TaskState> = new Set(['FAILED', 'RECOVERABLE', 'BLOCKED', 'ESCALATED']);
 
 const TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
-  PENDING: ['READY', 'BLOCKED', 'CANCELLED'],
-  READY: ['CLAIMED', 'BLOCKED', 'CANCELLED'],
+  PENDING: ['READY', 'BLOCKED', 'SKIPPED', 'CANCELLED'],
+  READY: ['CLAIMED', 'BLOCKED', 'SKIPPED', 'CANCELLED'],
   CLAIMED: ['RUNNING', 'READY', 'RECOVERABLE', 'BLOCKED', 'CANCELLED'],
   RUNNING: ['CHECKPOINTED', 'VALIDATING', 'FAILED', 'RECOVERABLE', 'BLOCKED', 'ESCALATED', 'CANCELLED'],
   CHECKPOINTED: ['READY', 'RUNNING', 'VALIDATING', 'FAILED', 'RECOVERABLE', 'BLOCKED', 'CANCELLED'],
   VALIDATING: ['COMPLETED', 'FAILED', 'RECOVERABLE', 'BLOCKED', 'ESCALATED'],
   COMPLETED: [],
+  SKIPPED: [],
   FAILED: ['READY', 'RECOVERABLE', 'CANCELLED'],
   RECOVERABLE: ['READY', 'CLAIMED', 'CANCELLED', 'ESCALATED'],
   BLOCKED: ['READY', 'CANCELLED'],
@@ -243,7 +244,9 @@ export class TaskGraph {
   }
 
   isDependencySatisfied(task: TaskNode): boolean {
-    return task.dependencies.every((id) => this.get(id)?.state === 'COMPLETED');
+    // SKIPPED is a settled conditional route: downstream joins may evaluate the selected branches, while
+    // GraphRuntime propagates a skipped predecessor through ordinary non-join descendants.
+    return task.dependencies.every((id) => ['COMPLETED', 'SKIPPED'].includes(this.get(id)?.state ?? ''));
   }
 
   hasFailedDependency(task: TaskNode): boolean {

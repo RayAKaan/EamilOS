@@ -396,6 +396,88 @@ describe('CP-06 — a real process runs, and it is the ONLY kind of evidence acc
   }, 60_000);
 });
 
+describe('conditional workflow routing', () => {
+  it('runs only the selected branch and lets its join complete around the skipped branch', async () => {
+    const input = node('input.objective', 'input', { objective: 'select route', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const transform = node('data.transform', 'route-data', { mapping: { value: 'variables.choose' } }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const condition = node('control.condition', 'route', { expression: 'value == true' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'true', type: 'boolean', required: true }, { name: 'false', type: 'boolean', required: true }],
+    });
+    const success = node('output.result', 'success-branch', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const failure = node('output.result', 'failure-branch', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const join = node('control.join', 'selected-join', { mode: 'all_succeeded' }, {
+      inputs: [{ name: 'in', type: 'record', required: true }],
+      outputs: [{ name: 'joined', type: 'record', required: true }],
+    });
+    const output = node('output.result', 'final-output', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1,
+      id: newGraphId(),
+      name: 'conditional-route',
+      revision: 1,
+      nodes: [input, transform, condition, success, failure, join, output],
+      edges: [
+        { id: 'e-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
+        { id: 'e-transform-condition', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: condition.id, port: 'value' }, kind: 'data' },
+        { id: 'e-condition-success', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: success.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-condition-failure', from: { nodeId: condition.id, port: 'false' }, to: { nodeId: failure.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-success-join', from: { nodeId: success.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
+        { id: 'e-failure-join', from: { nodeId: failure.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
+        { id: 'e-join-output', from: { nodeId: join.id, port: 'joined' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' },
+      ],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({
+      revisionId: revision.id,
+      idempotencyKey: 'conditional-route-true',
+      workspaceRoot: workspace,
+      inputs: { variables: { choose: true } },
+    });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await runtime.run(started.graphExecutionId);
+    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
+    const taskById = new Map(missions.snapshot(started.missionId!).tasks.map((task) => [task.id, task]));
+    expect(taskById.get(`gt_${document.id}_${success.id}`)?.state).toBe('COMPLETED');
+    expect(taskById.get(`gt_${document.id}_${failure.id}`)?.state).toBe('SKIPPED');
+    expect(taskById.get(`gt_${document.id}_${join.id}`)?.state).toBe('COMPLETED');
+    expect(taskById.get(`gt_${document.id}_${output.id}`)?.state).toBe('COMPLETED');
+    const durable = runtime.get(started.graphExecutionId)!;
+    expect(durable.branchDecisions).toHaveLength(1);
+    expect(durable.branchDecisions[0]).toMatchObject({ conditionNodeId: condition.id, selected: true, selectedPort: 'true' });
+
+    const falseStart = await runtime.start({
+      revisionId: revision.id,
+      idempotencyKey: 'conditional-route-false',
+      workspaceRoot: workspace,
+      inputs: { variables: { choose: false } },
+    });
+    expect(falseStart.accepted, JSON.stringify(falseStart.refusal)).toBe(true);
+    const falseSummary = await runtime.run(falseStart.graphExecutionId);
+    expect(falseSummary.state, falseSummary.blockedReason).toBe('VERIFIED_COMPLETE');
+    const falseTasks = new Map(missions.snapshot(falseStart.missionId!).tasks.map((task) => [task.id, task]));
+    expect(falseTasks.get(`gt_${document.id}_${success.id}`)?.state).toBe('SKIPPED');
+    expect(falseTasks.get(`gt_${document.id}_${failure.id}`)?.state).toBe('COMPLETED');
+    expect(falseTasks.get(`gt_${document.id}_${join.id}`)?.state).toBe('COMPLETED');
+    expect(runtime.get(falseStart.graphExecutionId)?.branchDecisions[0]).toMatchObject({ selected: false, selectedPort: 'false' });
+  });
+});
+
 describe('deterministic graph operations', () => {
   it('moves typed runtime data through a transform, condition and output without launching a harness', async () => {
     const input = node('input.objective', 'input', { objective: 'numeric input', variables: {} }, {

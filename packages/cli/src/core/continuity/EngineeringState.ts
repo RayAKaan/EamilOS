@@ -151,14 +151,14 @@ export const TaskRefSchema = z.object({
   /**
    * The mission's own task states, in full.
    *
-   * `MissionEngine` uses twelve; an earlier version of this schema modelled eight. Collapsing
+   * `MissionEngine` uses thirteen; an earlier version of this schema modelled eight. Collapsing
    * `CHECKPOINTED` into `RUNNING` or `ESCALATED` into `BLOCKED` would have been the exact
    * information loss this record exists to prevent — and it would have been invisible, because a
    * coerced state looks like a legitimate state.
    */
   state: z.enum([
     'PENDING', 'READY', 'CLAIMED', 'RUNNING', 'CHECKPOINTED', 'VALIDATING',
-    'COMPLETED', 'FAILED', 'RECOVERABLE', 'BLOCKED', 'ESCALATED', 'CANCELLED',
+    'COMPLETED', 'SKIPPED', 'FAILED', 'RECOVERABLE', 'BLOCKED', 'ESCALATED', 'CANCELLED',
   ]),
   /** Task ids this one depends on (`P05-AC-033`). */
   dependsOn: z.array(z.string().min(1)).default([]),

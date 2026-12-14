@@ -28,6 +28,17 @@ export type GraphExecutionState =
   | 'CANCELLED'
   | 'VERIFIED_COMPLETE';
 
+export interface BranchDecision {
+  readonly conditionNodeId: string;
+  readonly conditionTaskId: string;
+  readonly expression: string;
+  readonly selected: boolean;
+  readonly selectedPort: 'true' | 'false';
+  readonly sourceTaskIds: readonly string[];
+  readonly sourceDigest: string;
+  readonly evaluatedAt: string;
+}
+
 export interface SkillPin {
   readonly nodeId: string;
   readonly skillId: string;
@@ -48,6 +59,7 @@ export interface GraphExecutionRecord {
   readonly nodeToTask: Readonly<Record<string, string>>;
   readonly taskToNode: Readonly<Record<string, string>>;
   readonly skillPins: readonly SkillPin[];
+  readonly branchDecisions: readonly BranchDecision[];
   readonly resourcePolicy?: Readonly<Record<string, unknown>>;
   readonly approvalRequired: boolean;
   readonly createdAt: string;
@@ -174,10 +186,26 @@ export class GraphExecutionStore {
 
   update(
     id: string,
-    patch: Partial<Omit<GraphExecutionRecord, 'id' | 'graphId' | 'revisionId' | 'planFingerprint' | 'requestFingerprint' | 'inputs' | 'missionId' | 'nodeToTask' | 'taskToNode' | 'skillPins' | 'idempotencyKey' | 'createdAt'>>,
+    patch: Partial<Omit<GraphExecutionRecord, 'id' | 'graphId' | 'revisionId' | 'planFingerprint' | 'requestFingerprint' | 'inputs' | 'missionId' | 'nodeToTask' | 'taskToNode' | 'skillPins' | 'branchDecisions' | 'idempotencyKey' | 'createdAt'>>,
   ): GraphExecutionRecord {
     const current = this.require(id);
     const next = { ...current, ...patch, id, updatedAt: new Date().toISOString() };
+    writeAtomic(this.path(id), JSON.stringify(next, null, 2));
+    return next;
+  }
+
+  appendBranchDecision(id: string, decision: BranchDecision): GraphExecutionRecord {
+    const current = this.require(id);
+    const prior = current.branchDecisions.find((entry) => entry.conditionNodeId === decision.conditionNodeId);
+    if (prior !== undefined) {
+      if (prior.expression === decision.expression && prior.selected === decision.selected && prior.sourceDigest === decision.sourceDigest) return current;
+      throw new GraphExecutionStoreError(`conditional decision for node ${decision.conditionNodeId} conflicts with durable evidence`);
+    }
+    const next: GraphExecutionRecord = {
+      ...current,
+      branchDecisions: [...current.branchDecisions, decision],
+      updatedAt: new Date().toISOString(),
+    };
     writeAtomic(this.path(id), JSON.stringify(next, null, 2));
     return next;
   }

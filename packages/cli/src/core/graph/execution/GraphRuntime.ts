@@ -326,6 +326,7 @@ export class GraphRuntime {
       nodeToTask,
       taskToNode,
       skillPins: pins,
+      branchDecisions: [],
       approvalRequired: plan.tasks.some((t) => t.nodeType === 'human.approval'),
       createdAt: now,
       updatedAt: now,
@@ -342,6 +343,50 @@ export class GraphRuntime {
       planFingerprint: plan.fingerprint,
       state: 'ACCEPTED',
     };
+  }
+
+  private skipUnselectedTasks(
+    executionId: string,
+    missionId: string,
+    document: import('../types.js').GraphDocument,
+    plan: ExecutionPlan,
+    taskToNode: Readonly<Record<string, string>>,
+  ): void {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const snapshot = this.missions.snapshot(missionId);
+      const execution = this.executions.require(executionId);
+      for (const task of snapshot.tasks) {
+        if (!['PENDING', 'READY'].includes(task.state)) continue;
+        const nodeId = taskToNode[task.id];
+        const compiled = plan.tasks.find((candidate) => candidate.nodeId === nodeId);
+        if (nodeId === undefined || compiled === undefined || compiled.nodeType === 'control.join') continue;
+        const inbound = document.edges.filter((edge) => edge.to.nodeId === nodeId);
+        let skipReason: string | undefined;
+        for (const edge of inbound) {
+          const sourceTaskId = execution.nodeToTask[edge.from.nodeId];
+          const sourceTask = snapshot.tasks.find((candidate) => candidate.id === sourceTaskId);
+          const sourceNode = document.nodes.find((node) => node.id === edge.from.nodeId);
+          if (sourceNode?.type === 'control.condition' && sourceTask?.state === 'COMPLETED' && ['true', 'false'].includes(edge.from.port)) {
+            const decision = execution.branchDecisions.find((entry) => entry.conditionNodeId === edge.from.nodeId);
+            if (decision !== undefined && edge.from.port !== decision.selectedPort) {
+              skipReason = `unselected ${edge.from.port} branch; condition ${edge.from.nodeId} selected ${decision.selectedPort}`;
+              break;
+            }
+          }
+          if (sourceTask?.state === 'SKIPPED') {
+            skipReason = `predecessor ${edge.from.nodeId} was skipped`;
+            break;
+          }
+        }
+        if (skipReason !== undefined) {
+          this.missions.updateTask(missionId, task.id, { error: `SKIPPED: ${skipReason}` });
+          this.missions.transitionTask(missionId, task.id, 'SKIPPED');
+          changed = true;
+        }
+      }
+    }
   }
 
   /**
@@ -431,6 +476,7 @@ export class GraphRuntime {
     const maxPasses = options.maxPasses ?? 20;
     let lastReadySignature = '';
     for (let pass = 0; pass < maxPasses; pass += 1) {
+      this.skipUnselectedTasks(record.id, record.missionId, revision.document, plan, record.taskToNode);
       const ready = this.missions.readyTasks(record.missionId);
       if (ready.length === 0) break;
 
@@ -467,11 +513,15 @@ export class GraphRuntime {
             const sourceEdges = revision.document.edges.filter((edge) => edge.to.nodeId === compiled.nodeId);
             const scope: Record<string, unknown> = {};
             const incoming: Record<string, unknown> = {};
+            const sourceTaskIds: string[] = [];
             for (const edge of sourceEdges) {
               const sourceTaskId = record.nodeToTask[edge.from.nodeId];
               const sourceTask = snapshotBefore.tasks.find((candidate) => candidate.id === sourceTaskId);
-              if (sourceTask === undefined || sourceTask.state !== 'COMPLETED') {
-                throw new Error(`required predecessor ${edge.from.nodeId} has no completed output`);
+              if (sourceTask === undefined) throw new Error(`required predecessor ${edge.from.nodeId} is missing`);
+              sourceTaskIds.push(sourceTask.id);
+              if (compiled.nodeType === 'control.join' && sourceTask.state === 'SKIPPED') continue;
+              if (sourceTask.state !== 'COMPLETED') {
+                throw new Error(`required predecessor ${edge.from.nodeId} is ${sourceTask.state}, not COMPLETED`);
               }
               const value = sourceTask.outputs[edge.from.port];
               if (value === undefined) throw new Error(`required output ${edge.from.port} is absent`);
@@ -517,9 +567,36 @@ export class GraphRuntime {
                 outputs = { true: selected, false: !selected, selected };
                 break;
               }
-              case 'control.join':
-                outputs = { joined: incoming };
+              case 'control.join': {
+                const mode = compiled.configuration.mode;
+                const predecessorStates = sourceTaskIds.map((sourceTaskId) => ({
+                  task: snapshotBefore.tasks.find((candidate) => candidate.id === sourceTaskId)!,
+                  nodeId: record.taskToNode[sourceTaskId],
+                }));
+                const completed = predecessorStates.filter((entry) => entry.task.state === 'COMPLETED');
+                if (mode === 'all_succeeded' && completed.length === 0) {
+                  throw new Error('all_succeeded join has no selected successful predecessor');
+                }
+                if (mode === 'required_subset') {
+                  const required = compiled.configuration.required;
+                  if (!Array.isArray(required) || required.length === 0 || required.some((id) => typeof id !== 'string')) {
+                    throw new Error('required_subset join needs a non-empty required node id list');
+                  }
+                  const missing = (required as string[]).filter((nodeId) =>
+                    !predecessorStates.some((entry) => entry.nodeId === nodeId && entry.task.state === 'COMPLETED'),
+                  );
+                  if (missing.length > 0) throw new Error(`required join predecessor(s) did not succeed: ${missing.join(', ')}`);
+                }
+                outputs = {
+                  joined: {
+                    values: incoming,
+                    mode,
+                    completedNodeIds: completed.map((entry) => entry.nodeId),
+                    skippedNodeIds: predecessorStates.filter((entry) => entry.task.state === 'SKIPPED').map((entry) => entry.nodeId),
+                  },
+                };
                 break;
+              }
               case 'output.result':
                 outputs = { result: { ...incoming } };
                 break;
@@ -531,6 +608,21 @@ export class GraphRuntime {
             this.missions.transitionTask(record.missionId, task.id, 'RUNNING');
             this.missions.updateTask(record.missionId, task.id, { outputs });
             this.missions.transitionTask(record.missionId, task.id, 'VALIDATING');
+            if (compiled.nodeType === 'control.condition') {
+              const selected = outputs.selected;
+              const expression = compiled.configuration.expression;
+              if (typeof selected !== 'boolean' || typeof expression !== 'string') throw new Error('condition result lacks durable decision evidence');
+              this.executions.appendBranchDecision(record.id, {
+                conditionNodeId: compiled.nodeId,
+                conditionTaskId: task.id,
+                expression,
+                selected,
+                selectedPort: selected ? 'true' : 'false',
+                sourceTaskIds: [...sourceTaskIds].sort(),
+                sourceDigest: sha256(canonicalJson(scope)),
+                evaluatedAt: new Date().toISOString(),
+              });
+            }
             this.missions.transitionTask(record.missionId, task.id, 'COMPLETED');
             continue;
           } catch (error) {
@@ -620,7 +712,7 @@ export class GraphRuntime {
       state: task.state,
     }));
 
-    const allComplete = tasks.length > 0 && tasks.every((t) => t.state === 'COMPLETED');
+    const allComplete = tasks.length > 0 && tasks.every((t) => t.state === 'COMPLETED' || t.state === 'SKIPPED');
     const anyFailed = tasks.some((t) => t.state === 'FAILED');
     const state: GraphExecutionState = allComplete
       ? 'VERIFIED_COMPLETE'
