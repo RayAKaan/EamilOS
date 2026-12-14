@@ -716,6 +716,7 @@ export class GraphRuntime {
          * then stalled with every dependent PENDING, which looks like slow progress rather than a bug.
          */
         const validation = await driver.validate(record.missionId, task.id, execution);
+        if (validation.passed) blockedReason = undefined;
         if (!validation.passed) {
           const failedChecks = validation.checks.filter((c) => !c.passed).map((c) => `${c.name}${c.details === undefined ? '' : `: ${c.details}`}`);
           const retry = this.missions.retryTask(record.missionId, task.id);
