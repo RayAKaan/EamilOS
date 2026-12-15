@@ -242,6 +242,7 @@ const REGISTRY: readonly NodeTypeDefinition[] = [
     available: true,
     configuration: [
       { name: 'resumeKey', type: 'string', required: true, description: 'Stable resume key identifying this wait gate.' },
+      { name: 'delayMs', type: 'number', required: false, description: 'Optional durable minimum delay before explicit resume (0–86400000 ms).' },
     ],
     inputs: [port('subject', 'artifact')],
     outputs: [port('resumed', 'record', true)],
@@ -357,6 +358,8 @@ const REGISTRY: readonly NodeTypeDefinition[] = [
     available: true,
     configuration: [
       { name: 'revisionId', type: 'string', required: true, description: 'Immutable published graph revision id to invoke.' },
+      { name: 'inputMapping', type: 'record', required: false, description: 'Child declared input name to parent incoming input field mapping.' },
+      { name: 'outputMapping', type: 'record', required: false, description: 'Parent output field to immutable child output node id mapping.' },
     ],
     inputs: [port('inputs', 'record')],
     outputs: [port('outputs', 'record')],

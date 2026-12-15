@@ -67,6 +67,9 @@ export interface StartGraphOptions {
   readonly resourceGate?: import('../../execution/ResourceGate.js').ResourceGate;
   readonly maxPasses?: number;
   readonly timeoutMs?: number;
+  /** Internal pinned-child lineage; ordinary callers should not set these. */
+  readonly parentExecutionId?: string;
+  readonly invocationNodeId?: string;
 }
 
 export interface StartResult {
@@ -203,6 +206,8 @@ export class GraphRuntime {
       executionConstraints: options.executionConstraints ?? {},
       maxPasses: options.maxPasses ?? 20,
       timeoutMs: options.timeoutMs ?? null,
+      parentExecutionId: options.parentExecutionId ?? null,
+      invocationNodeId: options.invocationNodeId ?? null,
     }));
 
     // A same-process concurrent call may arrive after the first synchronous transaction has published its record
@@ -369,6 +374,8 @@ export class GraphRuntime {
         return [{ nodeId: task.nodeId, executable: task.configuration.command, argumentFingerprint: sha256(canonicalJson(args)) }];
       }),
       missionId: mission.id,
+      ...(options.parentExecutionId === undefined ? {} : { parentExecutionId: options.parentExecutionId }),
+      ...(options.invocationNodeId === undefined ? {} : { invocationNodeId: options.invocationNodeId }),
       nodeToTask,
       taskToNode,
       skillPins: pins,
@@ -833,14 +840,43 @@ export class GraphRuntime {
                 if (childRevision.document.nodes.some((candidate) => candidate.type === 'subworkflow.invoke')) {
                   throw new Error('nested subworkflow invocation exceeds the supported depth of one');
                 }
+                const declaredChildInputs = new Map(childRevision.document.inputs.map((port) => [port.name, port]));
+                const rawParentInputs = incoming.inputs;
+                if (rawParentInputs !== undefined && (rawParentInputs === null || typeof rawParentInputs !== 'object' || Array.isArray(rawParentInputs))) {
+                  throw new Error('subworkflow input port must contain a record');
+                }
+                const parentInputRecord = (rawParentInputs ?? {}) as Record<string, unknown>;
+                const configuredInputMap = compiled.configuration.inputMapping;
+                const childInputs: Record<string, unknown> = {};
+                if (configuredInputMap !== undefined) {
+                  if (configuredInputMap === null || typeof configuredInputMap !== 'object' || Array.isArray(configuredInputMap)) throw new Error('subworkflow inputMapping must be a record');
+                  for (const [childName, parentName] of Object.entries(configuredInputMap as Record<string, unknown>)) {
+                    const port = declaredChildInputs.get(childName);
+                    if (!port || typeof parentName !== 'string' || !(parentName in parentInputRecord)) throw new Error(`subworkflow input mapping '${childName}' must target a declared child input and present parent field`);
+                    const value = parentInputRecord[parentName];
+                    const valid = port.type === 'text' ? typeof value === 'string'
+                      : port.type === 'boolean' ? typeof value === 'boolean'
+                        : port.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
+                          : port.type === 'record' ? value !== null && typeof value === 'object' && !Array.isArray(value)
+                            : port.type === 'collection' ? Array.isArray(value) : true;
+                    if (!valid) throw new Error(`subworkflow input '${childName}' does not match declared type ${port.type}`);
+                    childInputs[childName] = value;
+                  }
+                  const unmappedRequired = childRevision.document.inputs.filter((port) => port.required && !(port.name in childInputs));
+                  if (unmappedRequired.length > 0) throw new Error(`subworkflow required input(s) are unmapped: ${unmappedRequired.map((port) => port.name).join(', ')}`);
+                } else {
+                  Object.assign(childInputs, parentInputRecord);
+                }
                 const childStart = await this.start({
                   revisionId: childRevision.id,
                   idempotencyKey: `subworkflow:${record.id}:${compiled.nodeId}:${childRevision.id}`,
                   workspaceRoot: resolve(snapshotBefore.mission.workingDir),
-                  inputs: incoming,
+                  inputs: childInputs,
                   workingDir: options.workingDir ?? snapshotBefore.mission.workingDir,
                   permissions: record.permissions,
                   resourcePolicy: record.resourcePolicy,
+                  parentExecutionId: record.id,
+                  invocationNodeId: compiled.nodeId,
                   ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
                 });
                 if (!childStart.accepted) throw new Error(`pinned subworkflow refused: ${childStart.refusal?.reason ?? childStart.state}`);
@@ -853,7 +889,20 @@ export class GraphRuntime {
                   if (resultTask?.state !== 'COMPLETED') throw new Error(`pinned subworkflow output '${candidate.name}' is not completed`);
                   return resultTask.outputs.result;
                 });
-                outputs = { outputs: { revisionId: childRevision.id, graphExecutionId: childStart.graphExecutionId, results: resultTasks } };
+                const configuredOutputMap = compiled.configuration.outputMapping;
+                const mappedOutputs: Record<string, unknown> = {};
+                if (configuredOutputMap !== undefined) {
+                  if (configuredOutputMap === null || typeof configuredOutputMap !== 'object' || Array.isArray(configuredOutputMap)) throw new Error('subworkflow outputMapping must be a record');
+                  for (const [parentName, childNodeId] of Object.entries(configuredOutputMap as Record<string, unknown>)) {
+                    if (typeof childNodeId !== 'string') throw new Error(`subworkflow output mapping '${parentName}' must reference a child output node id`);
+                    const childNode = childRevision.document.nodes.find((candidate) => candidate.id === childNodeId && candidate.type === 'output.result');
+                    if (!childNode) throw new Error(`subworkflow output mapping '${parentName}' references a missing output node '${childNodeId}'`);
+                    const childTask = childTasks.find((candidateTask) => candidateTask.id === `gt_${childRevision.graphId}_${childNodeId}`);
+                    if (childTask?.state !== 'COMPLETED') throw new Error(`pinned subworkflow mapped output '${childNode.name}' is not completed`);
+                    mappedOutputs[parentName] = childTask.outputs.result;
+                  }
+                }
+                outputs = { outputs: { revisionId: childRevision.id, graphExecutionId: childStart.graphExecutionId, results: resultTasks, ...(configuredOutputMap === undefined ? {} : { mapped: mappedOutputs }) } };
                 break;
               }
               case 'output.result':
@@ -918,9 +967,27 @@ export class GraphRuntime {
             stopThisPass = true;
             break;
           }
+          const delayMs = compiled.configuration.delayMs ?? 0;
+          if (typeof delayMs !== 'number' || !Number.isInteger(delayMs) || delayMs < 0 || delayMs > 86_400_000) {
+            blockedReason = `${compiled.name}: delayMs must be an integer from 0 to 86400000`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
+            this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          this.executions.setWaitDeadline(record.id, compiled.nodeId, delayMs);
+          const deadline = Date.parse(this.executions.require(record.id).waitDeadlines?.[compiled.nodeId] ?? '');
           if (!(record.resumedNodeIds ?? []).includes(compiled.nodeId)) {
             waitingNodeId = compiled.nodeId;
-            waitingReason = `${compiled.name}: waiting for explicit resume at node ${compiled.nodeId}`;
+            waitingReason = `${compiled.name}: waiting for explicit resume at node ${compiled.nodeId}${deadline > Date.now() ? ` until ${new Date(deadline).toISOString()}` : ''}`;
+            stopThisPass = true;
+            break;
+          }
+          if (Number.isFinite(deadline) && Date.now() < deadline) {
+            blockedReason = `${compiled.name}: resume refused until persisted wait deadline ${new Date(deadline).toISOString()}`;
+            this.executions.update(record.id, { state: 'WAITING', reason: blockedReason });
+            waitingNodeId = compiled.nodeId;
+            waitingReason = blockedReason;
             stopThisPass = true;
             break;
           }
@@ -1490,6 +1557,8 @@ export class GraphRuntime {
     if (taskId === undefined) throw new Error(`wait node ${nodeId} has no persisted mission task`);
     const task = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === taskId);
     if (task === undefined || !['READY', 'PENDING'].includes(task.state)) throw new Error(`wait node ${nodeId} cannot resume from ${task?.state ?? 'missing'}`);
+    const deadline = record.waitDeadlines?.[nodeId];
+    if (deadline !== undefined && Date.now() < Date.parse(deadline)) throw new Error(`wait node ${nodeId} cannot resume before ${deadline}`);
     this.executions.appendResumeDecision(record.id, nodeId);
     return this.run(record.id, options);
   }

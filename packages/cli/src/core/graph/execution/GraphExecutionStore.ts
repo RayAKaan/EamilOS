@@ -87,12 +87,16 @@ export interface GraphExecutionRecord {
   readonly authorizedCommandInvocations?: readonly AuthorizedCommandInvocation[];
   readonly expansions?: readonly ExpansionRecord[];
   readonly missionId: string;
+  readonly parentExecutionId?: string;
+  readonly invocationNodeId?: string;
   readonly nodeToTask: Readonly<Record<string, string>>;
   readonly taskToNode: Readonly<Record<string, string>>;
   readonly skillPins: readonly SkillPin[];
   readonly branchDecisions: readonly BranchDecision[];
   /** Explicit wait-node continuation decisions; authoritative and append-only across process restarts. */
   readonly resumedNodeIds?: readonly string[];
+  /** First-observed, immutable time gates, persisted so restarts cannot reset the delay. */
+  readonly waitDeadlines?: Readonly<Record<string, string>>;
   readonly resourcePolicy?: Readonly<Record<string, unknown>>;
   readonly approvalRequired: boolean;
   readonly createdAt: string;
@@ -255,6 +259,20 @@ export class GraphExecutionStore {
       branchDecisions: [...current.branchDecisions, decision],
       updatedAt: new Date().toISOString(),
     };
+    writeAtomic(this.path(id), JSON.stringify(next, null, 2));
+    return next;
+  }
+
+  setWaitDeadline(id: string, nodeId: string, delayMs: number, observedAt = Date.now()): GraphExecutionRecord {
+    if (!nodeId.trim() || !Number.isInteger(delayMs) || delayMs < 0 || delayMs > 86_400_000) {
+      throw new GraphExecutionStoreError('wait deadline requires a node id and an integer delay from 0 to 86400000 ms');
+    }
+    const current = this.require(id);
+    const deadlines = current.waitDeadlines ?? {};
+    const prior = deadlines[nodeId];
+    if (prior !== undefined) return current;
+    const deadline = new Date(observedAt + delayMs).toISOString();
+    const next: GraphExecutionRecord = { ...current, waitDeadlines: { ...deadlines, [nodeId]: deadline }, updatedAt: new Date().toISOString() };
     writeAtomic(this.path(id), JSON.stringify(next, null, 2));
     return next;
   }
