@@ -4,10 +4,10 @@ Current queue: **08B → 08C → 08D → 08E**. Do not begin 08F or Phase 09.
 
 ## Current checkpoint
 - Package/workstream/gate: **08B — graph control semantics; package remains OPEN**.
-- Current HEAD: `c6b7974` (`docs(phase08): refine outstanding graph gate audit`); earlier source commits: `e0a16bb` and `c0e95b8`.
+- Current HEAD: `c3c7de6` (`test(graph): integrate conditional wait and pinned child flow`); next source test update is being verified.
 - Latest commits contain verified parent-to-child cancellation propagation on pinned invocation tasks, retry exhaustion with real process count, corrected GraphModel/Studio assertions, and tests for inherited permissions/resource policy plus refusal of nested invocation before child start.
 - Latest verification: graph + mission + Studio + skill graph modules and recovery suites: **24 files / 279 passed / 5 skipped / 0 failed**. CLI+UI `npm run typecheck` passed. CLI `npm run build` passed. `git diff --check` passed. Five StartupRecovery tests were skipped and are not claimed as passes.
-- Uncommitted owned files: `packages/cli/src/core/graph/execution/GraphRuntime.test.ts`, this queue and acceptance ledger. Earlier verified source commits: `e0a16bb`, `c0e95b8`; queue refreshes: `209ee5d`, `c6b7974`. Preserve unrelated `.harness-*` artifacts. Do not stage or alter `.harness-*` artifacts.
+- Uncommitted owned files: `packages/cli/src/core/graph/execution/GraphRuntime.test.ts`, this queue and acceptance ledger. Earlier source commits: `e0a16bb`, `c0e95b8`, `c3c7de6`; queue refreshes: `209ee5d`, `c6b7974`. Preserve unrelated `.harness-*` artifacts. Do not stage or alter `.harness-*` artifacts.
 - Outstanding 08B audit: reconcile every B01–B20 against the governing detailed directive and observable evidence; specifically complete integrated conditional/join/retry/fan-out/wait/subworkflow control demonstration, subworkflow interruption/failure recovery boundaries and resource-limit enforcement beyond inheritance, full join and cancellation negative matrix, and package gate closure. Existing tests establish durable fan-out crash recovery/no-duplicate expansion, explicit wait/delay restart behavior, nesting refusal, and policy inheritance. The integrated conditional→join→durable wait/resume→pinned child flow now passes, but fan-out/retry remain demonstrated separately; continue with a single end-to-end control graph and the missing negative matrix. Do not infer PASS from tests that cover only a slice.
 
 ## Exact next operation

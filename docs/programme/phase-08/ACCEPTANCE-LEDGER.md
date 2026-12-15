@@ -361,3 +361,10 @@ does not yet combine fan-out/retry in the same graph or satisfy the full B7/B8/p
 
 Full targeted graph/mission/Studio/recovery run after the integration change: **24 files, 280 passed, 5 skipped, 0 failed**.
 CLI+UI typecheck, production build, and `git diff --check` passed.
+
+### Child failure propagation negative case
+
+Added a production-composition negative case in which the pinned child fails a deterministic transformation. The parent
+invocation remains BLOCKED, the persisted invocation reference points to the exact child execution, and the child remains
+BLOCKED under the same parent lineage; neither is reported complete. Focused test passed; latest complete relevant suite:
+**24 files / 281 passed / 5 skipped / 0 failed**. CLI+UI typecheck, production build, and `git diff --check` passed.

@@ -445,6 +445,31 @@ describe('pinned subworkflow invocation', () => {
     expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
   });
 
+  it('propagates child failure to the parent without claiming completion', async () => {
+    const childInput = node('input.objective', 'failing child input', { objective: 'child must fail', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const childTransform = node('data.transform', 'missing child field', { mapping: { result: 'variables.absent' } }, {
+      inputs: [{ name: 'value', type: 'record', required: true }], outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const child = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'failing pinned child', revision: 1,
+      nodes: [childInput, childTransform],
+      edges: [{ id: 'failing-child-input', from: { nodeId: childInput.id, port: 'variables' }, to: { nodeId: childTransform.id, port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const invoke = node('subworkflow.invoke', 'invoke failing child', { revisionId: child.id });
+    const parent = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'parent observes failure', revision: 1, nodes: [invoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
+    const started = await runtime.start({ revisionId: parent.id, idempotencyKey: 'child-failure-propagates', workspaceRoot: workspace });
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    const parentTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${parent.graphId}_${invoke.id}`)!;
+    expect(parentTask.state).toBe('BLOCKED');
+    const childExecutionId = (parentTask.outputs.subworkflowInvocation as { graphExecutionId: string }).graphExecutionId;
+    expect(runtime.get(childExecutionId)?.state).toBe('BLOCKED');
+    expect(runtime.get(childExecutionId)?.parentExecutionId).toBe(started.graphExecutionId);
+  });
+
   it('composes parent cancellation into the exact pinned child execution', async () => {
     const wait = node('control.wait', 'child operator wait', { resumeKey: 'child-cancel' }, { outputs: [{ name: 'resumed', type: 'record', required: true }] });
     const child: GraphDocument = { schemaVersion: 1, id: newGraphId(), name: 'waiting child', revision: 1, nodes: [wait], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW };
