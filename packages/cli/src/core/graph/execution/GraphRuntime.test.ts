@@ -466,7 +466,7 @@ describe('bounded finite fan-out', () => {
     writeFileSync(harnessScript, [
       '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
       `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.start'`,
-      'case "$*" in *cancel*) sleep 15;; *) sleep 0.25;; esac',
+      `case "$*" in *"interrupt recovery"*) if [ ! -f '${timingFile}.interrupt-ok' ]; then printf "%s\\n" "$BASHPID" >> '${timingFile}.interrupt-pids'; sleep 30; fi;; *cancel*) sleep 15;; *) sleep 0.25;; esac`,
       'touch "$PWD/fanout.done"',
       `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.end'`,
       'exit 0',
@@ -559,6 +559,47 @@ describe('bounded finite fan-out', () => {
       const afterCancel = missions.snapshot(cancelStart.missionId!).tasks;
       expect(afterCancel.find((candidate) => candidate.id === cancelTaskId)?.state).toBe('CANCELLED');
       expect(afterCancel.find((candidate) => candidate.id === keepTaskId)?.state).toBe('COMPLETED');
+
+      const interruptInput = node('input.collection', 'interrupt items', { values: { items: ['once'] } }, { outputs: [{ name: 'items', type: 'collection', required: true }] });
+      const interruptFanout = { ...node('parallel.fanout', 'interrupt and recover child', { maxItems: 1, maxConcurrency: 1, objectiveTemplate: 'interrupt recovery {item}', checks: ['file_exists:fanout.done'] }, {
+        inputs: [{ name: 'collection', type: 'collection', required: true }], outputs: [{ name: 'results', type: 'collection', required: true }],
+      }), retry: { maxAttempts: 2 } };
+      const interruptGraph: GraphDocument = { ...document, id: newGraphId(), name: 'interrupted fanout recovery', nodes: [interruptInput, interruptFanout], edges: [{ id: 'interrupt-edge', from: { nodeId: interruptInput.id, port: 'items' }, to: { nodeId: interruptFanout.id, port: 'collection' }, kind: 'data' }] };
+      const interruptRevision = graphs.publish(interruptGraph, NOW);
+      const interruptStart = await fanRuntime.start({ revisionId: interruptRevision.id, idempotencyKey: 'fanout-interrupted-once', workspaceRoot: workspace });
+      const interruptedRun = fanRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 4 });
+      const interruptDeadline = Date.now() + 5_000;
+      while (!existsSync(`${timingFile}.interrupt-pids`) && Date.now() < interruptDeadline) await new Promise((resolve) => setTimeout(resolve, 25));
+      const earlyInterruptedResult = await Promise.race([interruptedRun.then((summary) => ({ summary })), new Promise<null>((resolve) => setTimeout(() => resolve(null), 250))]);
+      expect(existsSync(`${timingFile}.interrupt-pids`), JSON.stringify({ earlyInterruptedResult, execution: fanRuntime.get(interruptStart.graphExecutionId), tasks: missions.snapshot(interruptStart.missionId!).tasks })).toBe(true);
+      const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);
+      try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
+      await interruptedRun;
+      const expansionAfterCrash = fanRuntime.get(interruptStart.graphExecutionId)?.expansions?.[0];
+      expect(expansionAfterCrash?.instances).toHaveLength(1);
+      expect(missions.snapshot(interruptStart.missionId!).tasks.filter((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`)).toHaveLength(1);
+      writeFileSync(`${timingFile}.interrupt-ok`, 'continue on retry');
+      fanRuntime.close();
+      const interruptionRecoveryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
+      try {
+        const recoveredInterrupted = await interruptionRecoveryRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 5 });
+        expect(recoveredInterrupted.state, recoveredInterrupted.blockedReason).toBe('VERIFIED_COMPLETE');
+        const recoveredExecution = interruptionRecoveryRuntime.get(interruptStart.graphExecutionId)!;
+        expect(recoveredExecution.expansions?.[0]?.instances).toHaveLength(1);
+        const recoveredMission = missions.snapshot(interruptStart.missionId!);
+        const interruptedChild = recoveredMission.tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`)!;
+        expect(recoveredMission.tasks.filter((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`)).toHaveLength(1);
+        expect(interruptedChild.state).toBe('COMPLETED');
+        expect(interruptedChild.attempt).toBe(2);
+        expect(interruptedChild.maxAttempts).toBe(2);
+        expect(interruptedChild.owner).toBeUndefined();
+        expect(interruptedChild.leaseId).toBeUndefined();
+        expect(interruptedChild.leaseExpiresAt).toBeUndefined();
+        expect(recoveredMission.events.filter((event) => event.taskId === interruptedChild.id && event.type === 'TASK_COMPLETED')).toHaveLength(1);
+        expect(recoveredMission.events.filter((event) => event.taskId === interruptedChild.id && event.type === 'TASK_RECOVERABLE').length).toBeGreaterThanOrEqual(1);
+        expect(interruptedChild.id).toBe(recoveredExecution.expansions?.[0]?.instances[0]?.taskId);
+        expect(readFileSync(`${timingFile}.start`, 'utf8').split('\n').filter(Boolean).length).toBeGreaterThanOrEqual(2);
+      } finally { interruptionRecoveryRuntime.close(); }
 
       const taskCountBeforeRecovery = missionTasks.length;
       fanRuntime.close();

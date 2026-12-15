@@ -502,6 +502,17 @@ export class GraphRuntime {
     if (this.workspaceIsolator) driver.attachWorkspaceIsolator(this.workspaceIsolator);
     this.activeDrivers.set(record.id, driver);
 
+    // Reconcile persisted in-flight mission attempts before deriving graph readiness. Recovery is owned
+    // by MissionRuntimeDriver/MissionEngine; a graph restart must never treat a stale RUNNING parent as
+    // completed or dispatch around it. Only interrupted CLAIMED/RUNNING/RECOVERABLE work is requeued.
+    const recovery = await driver.recover(record.missionId!);
+    if (!recovery.recovered) {
+      const reason = recovery.message ?? 'mission recovery refused';
+      this.executions.update(record.id, { state: 'BLOCKED', reason });
+      this.activeDrivers.delete(record.id);
+      return { graphExecutionId: record.id, missionId: record.missionId!, state: 'BLOCKED', passes: 0, tasks: this.missions.snapshot(record.missionId!).tasks.map((task) => ({ nodeId: record.taskToNode[task.id] ?? task.parentTaskId ?? task.id, taskId: task.id, state: task.state })), skillDeliveries: {}, blockedReason: reason };
+    }
+
     /**
      * Compose each attempt's prompt from its node's pinned skills.
      *
@@ -1227,7 +1238,7 @@ export class GraphRuntime {
             requiredCapabilities: ['nonInteractiveExecution'],
             acceptanceCriteria: fanoutChecks as string[],
             inputs: { item: instance.item, itemKey: instance.itemKey, runtimeNodeId: instance.runtimeNodeId },
-            maxAttempts: 1,
+            maxAttempts: compiled.maxAttempts,
           })));
           const assignedSection = skillSections.get(task.id);
           for (const instance of expansion.instances) {
@@ -1368,7 +1379,7 @@ export class GraphRuntime {
          * executed. That is the exact defect this codebase has been bitten by before (a record that says work
          * happened while nothing happened), so execution failure stops the pass here.
          */
-        if (execution.blockedOnHarness === true || execution.blockedReason !== undefined || ['FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED'].includes(execution.status)) {
+        if (execution.blockedOnHarness === true || execution.blockedReason !== undefined || ['FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED', 'RECOVERABLE', 'INTERRUPTED', 'TIMED_OUT'].includes(execution.status)) {
           blockedReason = `${compiled.name}: ${execution.blockedReason ?? `execution reported ${execution.status}`}`;
           this.missions.updateTask(record.missionId, task.id, { error: blockedReason });
           stopThisPass = true;

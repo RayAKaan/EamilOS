@@ -414,6 +414,12 @@ export class MissionRuntimeDriver implements RuntimeDriver {
         return false;
       }
     }
+    // Release the interrupted owner's lease through MissionEngine before replacement work is
+    // eligible. Never leave a stale owner/lease attached to READY state.
+    const current = this.missions.snapshot(missionId).tasks.find((candidate) => candidate.id === taskId);
+    if (current?.leaseId) {
+      try { this.missions.releaseLease(missionId, current.leaseId); } catch { return false; }
+    }
     // CLAIMED -> READY and RECOVERABLE -> READY are both directly permitted.
     try {
       this.advance(missionId, taskId, 'READY');
