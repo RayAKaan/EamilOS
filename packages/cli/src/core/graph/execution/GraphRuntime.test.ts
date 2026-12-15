@@ -852,6 +852,20 @@ describe('bounded retry through production graph dispatch', () => {
     expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${joinNode.id}`)?.outputs).toMatchObject({
       joined: { mode: 'all_settled', settledStatuses: { [transform.id]: 'BLOCKED', [input.id]: 'COMPLETED' } },
     });
+
+    const requiredJoin = { ...joinNode, id: newNodeId(), name: 'required-subset-join', configuration: { mode: 'required_subset', required: [input.id] } };
+    const requiredGraph = graphs.publish({ ...graph, id: newGraphId(), name: 'blocked optional predecessor required subset', nodes: [input, transform, requiredJoin], edges: [
+      { id: 'required-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
+      { id: 'required-input-join', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: requiredJoin.id, port: 'in' }, kind: 'data' },
+      { id: 'optional-failed-transform-join', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: requiredJoin.id, port: 'in' }, kind: 'data' },
+    ] }, NOW);
+    const requiredStart = await runtime.start({ revisionId: requiredGraph.id, idempotencyKey: 'required-subset-join', workspaceRoot: workspace });
+    const requiredSummary = await runtime.run(requiredStart.graphExecutionId, { workingDir: workspace, maxPasses: 6 });
+    expect(requiredSummary.state).toBe('BLOCKED');
+    expect(requiredSummary.tasks.find((task) => task.nodeId === requiredJoin.id)?.state).toBe('COMPLETED');
+    expect(missions.snapshot(requiredStart.missionId!).tasks.find((task) => task.id === `gt_${requiredGraph.graphId}_${requiredJoin.id}`)?.outputs).toMatchObject({
+      joined: { mode: 'required_subset', completedNodeIds: [input.id], settledStatuses: { [transform.id]: 'BLOCKED', [input.id]: 'COMPLETED' } },
+    });
   });
 });
 

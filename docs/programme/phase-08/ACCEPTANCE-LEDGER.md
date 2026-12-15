@@ -368,3 +368,14 @@ Added a production-composition negative case in which the pinned child fails a d
 invocation remains BLOCKED, the persisted invocation reference points to the exact child execution, and the child remains
 BLOCKED under the same parent lineage; neither is reported complete. Focused test passed; latest complete relevant suite:
 **24 files / 281 passed / 5 skipped / 0 failed**. CLI+UI typecheck, production build, and `git diff --check` passed.
+
+### Join policy correction: `required_subset` failure settlement
+
+The runtime audit found that `required_subset` validated required-success nodes only after readiness, while Mission TaskGraph
+still applied default fail-fast readiness to *all* dependencies. Thus a failed optional predecessor prevented the join from
+evaluating its required subset. Corrected the compiled join task to use the existing durable `all_settled` dependency policy
+for readiness, and allowed the runtime join to inspect terminal failed/cancelled optional predecessors while still
+requiring every configured node id to be COMPLETED. Regression covers a completed required predecessor plus a BLOCKED
+optional predecessor: the join completes with explicit settled-status evidence, while the overall graph remains BLOCKED.
+Complete relevant suite: **24 files / 281 passed / 5 skipped / 0 failed**; CLI+UI typecheck, production build, and diff
+check passed.

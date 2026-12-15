@@ -337,7 +337,7 @@ export class GraphRuntime {
         title: compiled.title,
         description: compiled.description,
         dependencies: [...compiled.dependencies],
-        ...(compiled.nodeType === 'control.join' && compiled.configuration.mode === 'all_settled'
+        ...(compiled.nodeType === 'control.join' && ['all_settled', 'required_subset'].includes(String(compiled.configuration.mode))
           ? { dependencyPolicy: 'all_settled' as const }
           : {}),
         ...(compiled.requiredCapabilities.length === 0
@@ -673,7 +673,7 @@ export class GraphRuntime {
               if (sourceTask === undefined) throw new Error(`required predecessor ${edge.from.nodeId} is missing`);
               sourceTaskIds.push(sourceTask.id);
               if (compiled.nodeType === 'control.join' && sourceTask.state === 'SKIPPED') continue;
-              const allSettledJoin = compiled.nodeType === 'control.join' && compiled.configuration.mode === 'all_settled';
+              const allSettledJoin = compiled.nodeType === 'control.join' && ['all_settled', 'required_subset'].includes(String(compiled.configuration.mode));
               if (allSettledJoin && ['FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED'].includes(sourceTask.state)) continue;
               if (sourceTask.state !== 'COMPLETED') {
                 throw new Error(`required predecessor ${edge.from.nodeId} is ${sourceTask.state}, not COMPLETED`);
