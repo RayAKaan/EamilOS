@@ -390,3 +390,12 @@ Latest 24-suite result remains **281 passed / 5 skipped / 0 failed**. No skipped
 Skips remain skips (including unavailable Herdr/environment-dependent cases). This full suite is regression evidence only and
 does not substitute for the outstanding 08B integrated fan-out/retry control demonstration, B-gate reconciliation, or any
 package acceptance decision.
+
+### Implicit typed subworkflow input contract
+
+Closed an uncovered unsafe path: when `inputMapping` was omitted, runtime previously copied every parent field to the child
+without checking child-declared inputs or required ports. It now passes only matching declared input names, validates each
+runtime value against its declared primitive/record/collection port type, and refuses a missing required child input
+before creating the child execution. A negative regression confirms parent BLOCKED and no child execution. Mapped inputs
+continue to use explicit name mapping and the same type checks. Relevant complete suites: **24 files / 282 passed / 5
+skipped / 0 failed**; CLI+UI typecheck, production build and diff check passed.

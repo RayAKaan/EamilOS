@@ -848,25 +848,30 @@ export class GraphRuntime {
                 const parentInputRecord = (rawParentInputs ?? {}) as Record<string, unknown>;
                 const configuredInputMap = compiled.configuration.inputMapping;
                 const childInputs: Record<string, unknown> = {};
+                const acceptsPortType = (port: (typeof childRevision.document.inputs)[number], value: unknown): boolean => port.type === 'text' ? typeof value === 'string'
+                  : port.type === 'boolean' ? typeof value === 'boolean'
+                    : port.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
+                      : port.type === 'record' ? value !== null && typeof value === 'object' && !Array.isArray(value)
+                        : port.type === 'collection' ? Array.isArray(value) : true;
                 if (configuredInputMap !== undefined) {
                   if (configuredInputMap === null || typeof configuredInputMap !== 'object' || Array.isArray(configuredInputMap)) throw new Error('subworkflow inputMapping must be a record');
                   for (const [childName, parentName] of Object.entries(configuredInputMap as Record<string, unknown>)) {
                     const port = declaredChildInputs.get(childName);
                     if (!port || typeof parentName !== 'string' || !(parentName in parentInputRecord)) throw new Error(`subworkflow input mapping '${childName}' must target a declared child input and present parent field`);
                     const value = parentInputRecord[parentName];
-                    const valid = port.type === 'text' ? typeof value === 'string'
-                      : port.type === 'boolean' ? typeof value === 'boolean'
-                        : port.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
-                          : port.type === 'record' ? value !== null && typeof value === 'object' && !Array.isArray(value)
-                            : port.type === 'collection' ? Array.isArray(value) : true;
-                    if (!valid) throw new Error(`subworkflow input '${childName}' does not match declared type ${port.type}`);
+                    if (!acceptsPortType(port, value)) throw new Error(`subworkflow input '${childName}' does not match declared type ${port.type}`);
                     childInputs[childName] = value;
                   }
-                  const unmappedRequired = childRevision.document.inputs.filter((port) => port.required && !(port.name in childInputs));
-                  if (unmappedRequired.length > 0) throw new Error(`subworkflow required input(s) are unmapped: ${unmappedRequired.map((port) => port.name).join(', ')}`);
                 } else {
-                  Object.assign(childInputs, parentInputRecord);
+                  for (const port of childRevision.document.inputs) {
+                    if (!(port.name in parentInputRecord)) continue;
+                    const value = parentInputRecord[port.name];
+                    if (!acceptsPortType(port, value)) throw new Error(`subworkflow input '${port.name}' does not match declared type ${port.type}`);
+                    childInputs[port.name] = value;
+                  }
                 }
+                const unmappedRequired = childRevision.document.inputs.filter((port) => port.required && !(port.name in childInputs));
+                if (unmappedRequired.length > 0) throw new Error(`subworkflow required input(s) are unmapped: ${unmappedRequired.map((port) => port.name).join(', ')}`);
                 const childStart = await this.start({
                   revisionId: childRevision.id,
                   idempotencyKey: `subworkflow:${record.id}:${compiled.nodeId}:${childRevision.id}`,

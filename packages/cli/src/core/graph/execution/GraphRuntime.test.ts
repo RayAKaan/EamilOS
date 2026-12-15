@@ -431,6 +431,31 @@ describe('protected Git integration gate', () => {
 });
 
 describe('pinned subworkflow invocation', () => {
+  it('refuses an implicit pass-through that omits a required declared child input', async () => {
+    const childInput = node('input.objective', 'child declared input', { objective: 'must receive required input' }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const child = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'required input child', revision: 1,
+      nodes: [childInput], edges: [], inputs: [{ name: 'requiredText', type: 'text', required: true }], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const parentInput = node('input.objective', 'parent input', { objective: 'missing child field', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const invoke = node('subworkflow.invoke', 'implicit child invoke', { revisionId: child.id }, { inputs: [{ name: 'inputs', type: 'record', required: true }], outputs: [{ name: 'outputs', type: 'record', required: true }] });
+    const parent = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'required input refusal', revision: 1,
+      nodes: [parentInput, invoke], edges: [{ id: 'parent-input-child', from: { nodeId: parentInput.id, port: 'variables' }, to: { nodeId: invoke.id, port: 'inputs' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const started = await runtime.start({ revisionId: parent.id, idempotencyKey: 'required-child-input-refused', workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    expect(result.blockedReason).toContain('required input(s) are unmapped: requiredText');
+    expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
+  });
+
   it('refuses nested subworkflow invocation before child execution starts', async () => {
     const leaf = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'leaf', revision: 1, nodes: [], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
     const nestedInvoke = node('subworkflow.invoke', 'nested invoke', { revisionId: leaf.id });
