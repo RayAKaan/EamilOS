@@ -383,3 +383,10 @@ check passed.
 Required-subset negative check: an otherwise identical graph requiring the blocked transform now confirms the join itself
 blocks with a named failed required node; the optional-failure success case and required-failure refusal both pass.
 Latest 24-suite result remains **281 passed / 5 skipped / 0 failed**. No skipped case is counted as pass.
+
+### Full inherited CLI suite after 08B join corrections
+
+`npm test` in `packages/cli`: **248 test files passed; 2,031 passed; 46 skipped; 0 failed** (2,077 discovered).
+Skips remain skips (including unavailable Herdr/environment-dependent cases). This full suite is regression evidence only and
+does not substitute for the outstanding 08B integrated fan-out/retry control demonstration, B-gate reconciliation, or any
+package acceptance decision.
