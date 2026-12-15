@@ -337,6 +337,13 @@ export class MissionRuntimeDriver implements RuntimeDriver {
       if (recoverable.length === 0) {
         return { recovered: true, message: 'No interrupted task needed recovery.' };
       }
+      // A persisted owner/lease means a process may still be running. Expiration is not a death
+      // observation; without a released lease from the scheduler's observed terminal path, recovery
+      // must refuse rather than authorize overlapping replacement execution.
+      const unconfirmed = recoverable.filter((task) => task.owner !== undefined || task.leaseId !== undefined);
+      if (unconfirmed.length > 0) {
+        return { recovered: false, message: `Termination is unconfirmed for owned task(s): ${unconfirmed.map((task) => `${task.id} owner=${task.owner ?? 'none'} lease=${task.leaseId ?? 'none'} expires=${task.leaseExpiresAt ?? 'unknown'}`).join('; ')}. Lease expiry alone is not termination evidence.` };
+      }
       // --- EAM-P07 CP-05: attempt a checkpointed handoff for each interrupted task. -------------
       //
       // This is the production caller §5 requires. It runs BEFORE re-queueing, because re-queueing
@@ -534,7 +541,7 @@ export class MissionRuntimeDriver implements RuntimeDriver {
    * caller decides whether to escalate.
    */
   /** Cancel one exact task through the dispatcher's retained in-flight attempt mapping. */
-  cancelTask(missionId: string, taskId: string, reason?: string): Promise<{ cancelled: boolean; wasRunning: boolean; executionId?: string }> {
+  cancelTask(missionId: string, taskId: string, reason?: string): Promise<{ cancelled: boolean; wasRunning: boolean; executionId?: string; termination: 'confirmed' | 'unknown' }> {
     return this.dispatcher.cancelTask(missionId, taskId, reason);
   }
 

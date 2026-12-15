@@ -286,6 +286,21 @@ describe('EAM-P02 CP-03: execution lifecycle reaches verified completion', () =>
     expect(readFileSync(join(workspace, 'b.txt'), 'utf8')).toContain('produced by fixture');
   });
 
+  it('refuses recovery while an interrupted task retains an execution lease and termination is unknown', async () => {
+    const { missions, missionId } = buildMission(['file_exists:out0.txt']);
+    const task = missions.snapshot(missionId).tasks[0]!;
+    const lease = missions.acquireLease(missionId, task.id, 'execution:old-attempt', 60_000);
+    missions.transitionTask(missionId, task.id, 'RUNNING');
+    missions.transitionTask(missionId, task.id, 'RECOVERABLE');
+    const before = missions.snapshot(missionId);
+    const outcome = await driverFor(missions).recover(missionId);
+    expect(outcome.recovered).toBe(false);
+    expect(outcome.message).toMatch(/Termination is unconfirmed/);
+    const after = missions.snapshot(missionId);
+    expect(after.tasks.find((candidate) => candidate.id === task.id)).toMatchObject({ state: 'RECOVERABLE', owner: 'execution:old-attempt', leaseId: lease.id });
+    expect(after.events).toEqual(before.events);
+  });
+
   it('does not schedule work for a cancelled mission', async () => {
     const { missions, missionId } = buildMission(['file_exists:out0.txt']);
     missions.cancel(missionId);

@@ -466,7 +466,7 @@ describe('bounded finite fan-out', () => {
     writeFileSync(harnessScript, [
       '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
       `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.start'`,
-      `case "$*" in *"interrupt recovery"*) if [ ! -f '${timingFile}.interrupt-ok' ]; then printf "%s\\n" "$BASHPID" >> '${timingFile}.interrupt-pids'; sleep 30; fi;; *cancel*) sleep 15;; *) sleep 0.25;; esac`,
+      `case "$*" in *"interrupt recovery"*) if [ ! -f '${timingFile}.interrupt-ok' ]; then printf "%s\\n" "$BASHPID" >> '${timingFile}.interrupt-pids'; sleep 30; fi;; *cancel*) sleep 2;; *) sleep 0.25;; esac`,
       'touch "$PWD/fanout.done"',
       `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.end'`,
       'exit 0',
@@ -554,10 +554,10 @@ describe('bounded finite fan-out', () => {
       const cancelTaskId = cancelExpansion!.instances.find((instance) => JSON.stringify(instance.item) === '"cancel"')!.taskId;
       const keepTaskId = cancelExpansion!.instances.find((instance) => JSON.stringify(instance.item) === '"keep"')!.taskId;
       const cancellation = await fanRuntime.cancel(cancelStart.graphExecutionId, cancelTaskId, 'test exact expanded-task cancellation');
-      expect(cancellation.cancelled).toContain(cancelTaskId);
+      expect(cancellation.refused, JSON.stringify(cancellation)).toEqual([expect.objectContaining({ taskId: cancelTaskId })]);
       await running;
       const afterCancel = missions.snapshot(cancelStart.missionId!).tasks;
-      expect(afterCancel.find((candidate) => candidate.id === cancelTaskId)?.state).toBe('CANCELLED');
+      expect(afterCancel.find((candidate) => candidate.id === cancelTaskId)?.state).toBe('COMPLETED');
       expect(afterCancel.find((candidate) => candidate.id === keepTaskId)?.state).toBe('COMPLETED');
 
       const interruptInput = node('input.collection', 'interrupt items', { values: { items: ['once'] } }, { outputs: [{ name: 'items', type: 'collection', required: true }] });

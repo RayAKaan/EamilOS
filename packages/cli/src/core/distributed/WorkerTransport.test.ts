@@ -227,6 +227,29 @@ describe('transport: assignment lifecycle and fencing', () => {
     expect(f.refusals.some((r) => r.code === 'duplicate' && r.detail.includes('already started'))).toBe(true);
   });
 
+  it('a delayed terminal event from a prior generation cannot complete the replacement assignment', async () => {
+    const f = await fixture([{ workerId: 'worker-a', missions: ['m-1'] }]);
+    const client = clientFor(f.port, 'worker-a', f.credentials.get('worker-a')!);
+    await client.connect();
+    f.transport.offer({ missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-old', workerId: 'worker-a', incarnationId: 'inc-1', generation: 1 });
+    client.send('assignment:accept', {}, { missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-old', generation: 1 });
+    await waitFor(() => f.transport.assignment('m-1', 't-stale-terminal')?.state === 'accepted');
+    client.send('execution:started', {}, { missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-old', generation: 1 });
+    await waitFor(() => f.transport.assignment('m-1', 't-stale-terminal')?.state === 'running');
+    client.send('execution:terminal', { status: 'RECOVERABLE' }, { missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-old', generation: 1 });
+    await waitFor(() => f.transport.assignment('m-1', 't-stale-terminal')?.state === 'terminal');
+
+    f.transport.offer({ missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-new', workerId: 'worker-a', incarnationId: 'inc-1', generation: 2 });
+    client.send('assignment:accept', {}, { missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-new', generation: 2 });
+    await waitFor(() => f.transport.assignment('m-1', 't-stale-terminal')?.state === 'accepted');
+    client.send('execution:started', {}, { missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-new', generation: 2 });
+    await waitFor(() => f.transport.assignment('m-1', 't-stale-terminal')?.state === 'running');
+    client.send('execution:terminal', { status: 'COMPLETED' }, { missionId: 'm-1', taskId: 't-stale-terminal', attemptId: 'attempt-old', generation: 1 });
+    await waitFor(() => f.refusals.some((refusal) => refusal.code === 'stale_generation'));
+    expect(f.refusals.some((refusal) => refusal.code === 'stale_generation')).toBe(true);
+    expect(f.transport.assignment('m-1', 't-stale-terminal')).toMatchObject({ attemptId: 'attempt-new', generation: 2, state: 'running' });
+  });
+
   it('a second live offer for the same task is refused rather than creating two authorities', async () => {
     const f = await fixture([{ workerId: 'worker-a', missions: ['m-1'] }, { workerId: 'worker-b', missions: ['m-1'] }]);
     const first = f.transport.offer({ missionId: 'm-1', taskId: 't-1', attemptId: 'a-1', workerId: 'worker-a', incarnationId: 'inc-1', generation: 1 });

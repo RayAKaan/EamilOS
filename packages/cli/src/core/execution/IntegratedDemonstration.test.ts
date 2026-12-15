@@ -82,17 +82,20 @@ class ControlledProcessHarness {
   private readonly script: (taskId: string, title: string) => string;
   private readonly delayMs: number;
   private readonly failOn: ReadonlySet<string>;
+  private readonly cancellationTerminationUnknown: boolean;
 
   constructor(options: {
     id: string;
     delayMs: number;
     script: (taskId: string, title: string) => string;
     failOn?: readonly string[];
+    cancellationTerminationUnknown?: boolean;
   }) {
     this.id = options.id;
     this.delayMs = options.delayMs;
     this.script = options.script;
     this.failOn = new Set(options.failOn ?? []);
+    this.cancellationTerminationUnknown = options.cancellationTerminationUnknown ?? false;
   }
 
   get adapter(): HarnessAdapter {
@@ -173,6 +176,15 @@ class ControlledProcessHarness {
         if (!child) return;
         self.cancelled.push(executionId);
         child.kill('SIGTERM');
+      },
+      cancelObserved: async (executionId: string) => {
+        if (self.cancellationTerminationUnknown) return { terminated: false, alreadyExited: false, uncertainty: 'injected unknown; child intentionally left running for safe refusal test' };
+        const child = self.children.get(executionId);
+        if (!child) return { terminated: false, alreadyExited: false, uncertainty: 'controlled child missing' };
+        self.cancelled.push(executionId);
+        const exited = new Promise<boolean>((resolve) => child.once('exit', () => resolve(true)));
+        child.kill('SIGTERM');
+        return { terminated: await Promise.race([exited, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500))]), alreadyExited: false, uncertainty: 'termination observation timed out' };
       },
       checkpoint: async () => ({ id: 'cp' }) as never,
     } as unknown as HarnessAdapter;
@@ -518,6 +530,27 @@ describe('CP-22 — integrated production verification', () => {
       `survivor ${survivorTask.state} with work intact`,
     );
   }, 180_000);
+
+  it('refuses to confirm cancellation or authorize replacement when termination is unknown', async () => {
+    const repo = freshRepo('cancel-unknown');
+    const engine = buildMission(repo, 'm-cancel-unknown', [{ id: 'only', title: 'uncertain cancellation' }]);
+    const harness = new ControlledProcessHarness({ id: 'unknown-cancel-harness', delayMs: 700, script: () => 'still-running', cancellationTerminationUnknown: true });
+    const registry = new HarnessRegistry(false);
+    registry.register(harness.adapter);
+    const dispatcher = new MissionTaskDispatcher(engine, registry, new CoordinationEngine(engine));
+    const dispatch = dispatcher.dispatchReadyTasks('m-cancel-unknown', { maxConcurrency: 1, workspaceIsolator: new GitWorkspaceIsolator({ repositoryRoot: repo }) });
+    const deadline = Date.now() + 5_000;
+    while (harness.runningCount === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(harness.runningCount).toBe(1);
+    const outcome = await dispatcher.cancelTask('m-cancel-unknown', 'only', 'test uncertain termination');
+    expect(outcome).toMatchObject({ wasRunning: true, cancelled: false, termination: 'unknown' });
+    expect(dispatcher.isCancelled('m-cancel-unknown', 'only')).toBe(false);
+    expect(engine.load('m-cancel-unknown').tasks.find((task) => task.id === 'only')?.state).toBe('RUNNING');
+    const completedDispatch = await dispatch;
+    expect(completedDispatch.tasks.filter((task) => task.taskId === 'only')).toHaveLength(1);
+    expect(harness.executions.filter((entry) => entry.taskId === 'only')).toHaveLength(1);
+    expect(engine.load('m-cancel-unknown').tasks.find((task) => task.id === 'only')?.state).toBe('VALIDATING');
+  }, 30_000);
 
   it('P07-AC-325/P07-AC-326: separate worker processes take assignments; a dead worker does not corrupt state', async () => {
     const repo = freshRepo('workers');

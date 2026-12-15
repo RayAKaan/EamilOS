@@ -1516,10 +1516,14 @@ export class GraphRuntime {
     for (const taskId of taskIds) {
       const task = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === taskId);
       if (!task || ['COMPLETED', 'CANCELLED', 'SKIPPED'].includes(task.state)) continue;
+      if (!driver && ['CLAIMED', 'RUNNING'].includes(task.state)) {
+        refused.push({ taskId, reason: 'no live execution authority can confirm termination; task state is preserved' });
+        continue;
+      }
       if (driver && ['CLAIMED', 'RUNNING'].includes(task.state)) {
         const outcome = await driver.cancelTask(record.missionId, taskId, reason);
-        if (outcome.wasRunning && !outcome.cancelled) {
-          refused.push({ taskId, reason: 'the active harness did not confirm cancellation; task state is preserved' });
+        if (outcome.wasRunning && (!outcome.cancelled || outcome.termination !== 'confirmed')) {
+          refused.push({ taskId, reason: 'cancellation was requested but process termination is unconfirmed; task state is preserved and replacement work is blocked' });
           continue;
         }
       }

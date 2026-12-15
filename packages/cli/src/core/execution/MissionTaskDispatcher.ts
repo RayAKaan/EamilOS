@@ -178,25 +178,27 @@ export class MissionTaskDispatcher {
    * harness refused" are different outcomes and a caller deciding whether work was preserved needs to
    * tell them apart.
    */
-  async cancelTask(missionId: string, taskId: string, reason = 'cancelled by caller'): Promise<{ cancelled: boolean; wasRunning: boolean; executionId?: string }> {
+  async cancelTask(missionId: string, taskId: string, reason = 'cancelled by caller'): Promise<{ cancelled: boolean; wasRunning: boolean; executionId?: string; termination: 'confirmed' | 'unknown' }> {
     const key = this.key(missionId, taskId);
-    this.cancelledTasks.add(key);
-
     const running = this.inFlight.get(key);
-    if (!running) return { cancelled: false, wasRunning: false };
+    if (!running) return { cancelled: false, wasRunning: false, termination: 'unknown' };
 
     const adapter = this.registry.get(running.harnessId);
-    if (!adapter) return { cancelled: false, wasRunning: true, executionId: running.executionId };
+    if (!adapter) return { cancelled: false, wasRunning: true, executionId: running.executionId, termination: 'unknown' };
 
     try {
-      await adapter.cancel(running.executionId);
+      if (!adapter.cancelObserved) {
+        await adapter.cancel(running.executionId); // request only; absence of observation remains UNKNOWN
+        return { cancelled: false, wasRunning: true, executionId: running.executionId, termination: 'unknown' };
+      }
+      const observation = await adapter.cancelObserved(running.executionId);
+      if (!observation.terminated && !observation.alreadyExited) return { cancelled: false, wasRunning: true, executionId: running.executionId, termination: 'unknown' };
+      this.cancelledTasks.add(key);
+      void reason;
+      return { cancelled: true, wasRunning: true, executionId: running.executionId, termination: 'confirmed' };
     } catch {
-      // A harness that cannot cancel has still been told to stop; the task remains marked cancelled so
-      // the result is not credited. Report accurately rather than pretending the process died.
-      return { cancelled: false, wasRunning: true, executionId: running.executionId };
+      return { cancelled: false, wasRunning: true, executionId: running.executionId, termination: 'unknown' };
     }
-    void reason;
-    return { cancelled: true, wasRunning: true, executionId: running.executionId };
   }
 
   /** Whether this task has been cancelled, so a caller can explain why nothing ran. */

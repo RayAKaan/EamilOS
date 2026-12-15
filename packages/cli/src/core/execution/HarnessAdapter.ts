@@ -26,6 +26,9 @@ export interface HarnessAdapter {
 
   cancel(executionId: string): Promise<void>;
 
+  /** Optional positive termination observation. A void cancel acknowledgement is not proof of death. */
+  cancelObserved?(executionId: string): Promise<{ terminated: boolean; alreadyExited: boolean; uncertainty?: string }>;
+
   checkpoint(executionId: string): Promise<ExecutionCheckpoint>;
 
   resume(
