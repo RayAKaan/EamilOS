@@ -496,9 +496,16 @@ describe('bounded finite fan-out', () => {
       inputs: [{ name: 'collection', type: 'collection', required: true }],
       outputs: [{ name: 'results', type: 'collection', required: true }],
     });
+    const aggregate = node('output.result', 'fan-out results output', { format: 'record' }, {
+      inputs: [{ name: 'items', type: 'collection', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
     const document: GraphDocument = {
       schemaVersion: 1, id: newGraphId(), name: 'finite fan-out', revision: 1,
-      nodes: [input, fanout], edges: [{ id: 'items-fanout', from: { nodeId: input.id, port: 'items' }, to: { nodeId: fanout.id, port: 'collection' }, kind: 'data' }],
+      nodes: [input, fanout, aggregate], edges: [
+        { id: 'items-fanout', from: { nodeId: input.id, port: 'items' }, to: { nodeId: fanout.id, port: 'collection' }, kind: 'data' },
+        { id: 'fanout-aggregate', from: { nodeId: fanout.id, port: 'results' }, to: { nodeId: aggregate.id, port: 'items' }, kind: 'data' },
+      ],
       inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
     };
     try {
@@ -516,6 +523,7 @@ describe('bounded finite fan-out', () => {
       const missionTasks = missions.snapshot(started.missionId!).tasks;
       expect(missionTasks.filter((task) => task.parentTaskId === `gt_${document.id}_${fanout.id}` && task.state === 'COMPLETED')).toHaveLength(3);
       expect(missionTasks.find((task) => task.id === `gt_${document.id}_${fanout.id}`)?.outputs.results).toHaveLength(3);
+      expect(missionTasks.find((task) => task.id === `gt_${document.id}_${aggregate.id}`)?.outputs.result).toMatchObject({ items: missionTasks.find((task) => task.id === `gt_${document.id}_${fanout.id}`)?.outputs.results });
       const worktreeList = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: workspace, encoding: 'utf8' });
       const isolatedPaths = worktreeList.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)).filter((path) => path !== workspace);
       expect(isolatedPaths).toHaveLength(3);
@@ -871,11 +879,23 @@ describe('conditional workflow routing', () => {
       inputs: [{ name: 'value', type: 'record', required: true }],
       outputs: [{ name: 'true', type: 'boolean', required: true }, { name: 'false', type: 'boolean', required: true }],
     });
+    const nestedWrapper = node('output.result', 'nested-condition-input', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const nestedCondition = node('control.condition', 'nested-route', { expression: 'decision == true' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'true', type: 'boolean', required: true }, { name: 'false', type: 'boolean', required: true }],
+    });
     const success = node('output.result', 'success-branch', { format: 'record' }, {
       inputs: [{ name: 'decision', type: 'boolean' }],
       outputs: [{ name: 'result', type: 'record', required: true }],
     });
-    const failure = node('output.result', 'failure-branch', { format: 'record' }, {
+    const failure = node('output.result', 'nested-failure-branch', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const outerFailure = node('output.result', 'outer-failure-branch', { format: 'record' }, {
       inputs: [{ name: 'decision', type: 'boolean' }],
       outputs: [{ name: 'result', type: 'record', required: true }],
     });
@@ -892,14 +912,18 @@ describe('conditional workflow routing', () => {
       id: newGraphId(),
       name: 'conditional-route',
       revision: 1,
-      nodes: [input, transform, condition, success, failure, join, output],
+      nodes: [input, transform, condition, nestedWrapper, nestedCondition, success, failure, outerFailure, join, output],
       edges: [
         { id: 'e-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
         { id: 'e-transform-condition', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: condition.id, port: 'value' }, kind: 'data' },
-        { id: 'e-condition-success', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: success.id, port: 'decision' }, kind: 'data' },
-        { id: 'e-condition-failure', from: { nodeId: condition.id, port: 'false' }, to: { nodeId: failure.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-condition-nested-wrapper', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: nestedWrapper.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-wrapper-nested-condition', from: { nodeId: nestedWrapper.id, port: 'result' }, to: { nodeId: nestedCondition.id, port: 'value' }, kind: 'data' },
+        { id: 'e-nested-success', from: { nodeId: nestedCondition.id, port: 'true' }, to: { nodeId: success.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-nested-failure', from: { nodeId: nestedCondition.id, port: 'false' }, to: { nodeId: failure.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-condition-failure', from: { nodeId: condition.id, port: 'false' }, to: { nodeId: outerFailure.id, port: 'decision' }, kind: 'data' },
         { id: 'e-success-join', from: { nodeId: success.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
         { id: 'e-failure-join', from: { nodeId: failure.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
+        { id: 'e-outer-failure-join', from: { nodeId: outerFailure.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
         { id: 'e-join-output', from: { nodeId: join.id, port: 'joined' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' },
       ],
       inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
@@ -917,11 +941,20 @@ describe('conditional workflow routing', () => {
     const taskById = new Map(missions.snapshot(started.missionId!).tasks.map((task) => [task.id, task]));
     expect(taskById.get(`gt_${document.id}_${success.id}`)?.state).toBe('COMPLETED');
     expect(taskById.get(`gt_${document.id}_${failure.id}`)?.state).toBe('SKIPPED');
+    expect(taskById.get(`gt_${document.id}_${outerFailure.id}`)?.state).toBe('SKIPPED');
     expect(taskById.get(`gt_${document.id}_${join.id}`)?.state).toBe('COMPLETED');
     expect(taskById.get(`gt_${document.id}_${output.id}`)?.state).toBe('COMPLETED');
     const durable = runtime.get(started.graphExecutionId)!;
-    expect(durable.branchDecisions).toHaveLength(1);
-    expect(durable.branchDecisions[0]).toMatchObject({ conditionNodeId: condition.id, selected: true, selectedPort: 'true' });
+    expect(durable.branchDecisions).toHaveLength(2);
+    expect(durable.branchDecisions.find((decision) => decision.conditionNodeId === condition.id)).toMatchObject({ selected: true, selectedPort: 'true' });
+    expect(durable.branchDecisions.find((decision) => decision.conditionNodeId === nestedCondition.id)).toMatchObject({ selected: true, selectedPort: 'true' });
+    const branchTasksBeforeRestart = missions.snapshot(started.missionId!).tasks.map(({ id, state, attempt }) => ({ id, state, attempt }));
+    runtime.close();
+    runtime = new GraphRuntime({ graphRoot: `${dir}/graphs`, executionRoot: `${dir}/execs`, skillRoot: `${dir}/skills`, missions, approvalStore: approvals });
+    const resumed = await runtime.run(started.graphExecutionId);
+    expect(resumed.state).toBe('VERIFIED_COMPLETE');
+    expect(runtime.get(started.graphExecutionId)?.branchDecisions).toHaveLength(2);
+    expect(missions.snapshot(started.missionId!).tasks.map(({ id, state, attempt }) => ({ id, state, attempt }))).toEqual(branchTasksBeforeRestart);
 
     const falseStart = await runtime.start({
       revisionId: revision.id,
@@ -934,7 +967,9 @@ describe('conditional workflow routing', () => {
     expect(falseSummary.state, falseSummary.blockedReason).toBe('VERIFIED_COMPLETE');
     const falseTasks = new Map(missions.snapshot(falseStart.missionId!).tasks.map((task) => [task.id, task]));
     expect(falseTasks.get(`gt_${document.id}_${success.id}`)?.state).toBe('SKIPPED');
-    expect(falseTasks.get(`gt_${document.id}_${failure.id}`)?.state).toBe('COMPLETED');
+    expect(falseTasks.get(`gt_${document.id}_${nestedCondition.id}`)?.state).toBe('SKIPPED');
+    expect(falseTasks.get(`gt_${document.id}_${failure.id}`)?.state).toBe('SKIPPED');
+    expect(falseTasks.get(`gt_${document.id}_${outerFailure.id}`)?.state).toBe('COMPLETED');
     expect(falseTasks.get(`gt_${document.id}_${join.id}`)?.state).toBe('COMPLETED');
     expect(runtime.get(falseStart.graphExecutionId)?.branchDecisions[0]).toMatchObject({ selected: false, selectedPort: 'false' });
   });
@@ -1123,7 +1158,7 @@ describe('deterministic graph operations', () => {
     const byId = new Map(snapshot.tasks.map((task) => [task.id, task.outputs]));
     expect(byId.get(`gt_${document.id}_${transform.id}`)?.result).toEqual({ total: 7 });
     expect(byId.get(`gt_${document.id}_${condition.id}`)?.selected).toBe(true);
-    expect(byId.get(`gt_${document.id}_${output.id}`)?.result).toEqual({ true: true });
+    expect(byId.get(`gt_${document.id}_${output.id}`)?.result).toEqual({ decision: true });
     expect(existsSync(join(workspace, '.harness-log'))).toBe(false);
   });
 });

@@ -290,7 +290,7 @@ const REGISTRY: readonly NodeTypeDefinition[] = [
     configuration: [
       { name: 'format', type: 'enum', required: false, description: 'Result shape.', options: ['record', 'text'], default: 'record' },
     ],
-    inputs: [port('value', 'record'), port('decision', 'boolean')],
+    inputs: [port('value', 'record'), port('decision', 'boolean'), port('items', 'collection')],
     outputs: [port('result', 'record', true)],
     sideEffects: ['none'],
     supportsSkills: false,

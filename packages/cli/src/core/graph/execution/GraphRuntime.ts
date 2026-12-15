@@ -673,7 +673,7 @@ export class GraphRuntime {
               }
               const value = sourceTask.outputs[edge.from.port];
               if (value === undefined) throw new Error(`required output ${edge.from.port} is absent`);
-              incoming[edge.from.port] = value;
+              incoming[edge.to.port] = value;
               scope[edge.from.port] = value;
               scope[edge.from.nodeId] = sourceTask.outputs;
               if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -780,7 +780,7 @@ export class GraphRuntime {
                 const sourceNodeId = sourceEdge.from.nodeId;
                 const sourceTaskId = record.nodeToTask[sourceNodeId];
                 const sourceTask = snapshotBefore.tasks.find((candidate) => candidate.id === sourceTaskId);
-                if (!sourceTask || sourceTask.state !== 'COMPLETED' || incoming[sourceEdge.from.port] === undefined) {
+                if (!sourceTask || sourceTask.state !== 'COMPLETED' || incoming[sourceEdge.to.port] === undefined) {
                   throw new Error(`artifact producer task and source output must be completed and attributable (state=${sourceTask?.state ?? 'missing'}, output=${incoming.source === undefined ? 'missing' : 'present'})`);
                 }
                 const workspaceRoot = realpathSync(resolve(snapshotBefore.mission.workingDir));
