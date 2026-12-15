@@ -3,18 +3,18 @@
 Current queue: **08B → 08C → 08D → 08E**. Do not begin 08F or Phase 09.
 
 ## Current checkpoint
-- Package/workstream/gate: **08B / B6 pinned subworkflow contracts; B5 timed waits partially implemented**.
-- Current HEAD: `c25e99d37632a74b2e240c6cfe61f8a3c9640bb7` (starting candidate unchanged; current implementation edits are uncommitted).
-- Completed this continuation: conditional routing now has nested true/false execution, durable decisions across a recreated GraphRuntime, and assertions that task state/attempts are unchanged on restart. Fan-out now feeds a typed collection into a downstream output node. This exposed a port-mapping defect: GraphRuntime keyed incoming values by producer port rather than consumer port. It now keys by receiving port, including artifact source lookup. `control.wait` now persists a first-observed bounded delay deadline and refuses early resume after runtime restart. Pinned subworkflows support declared input-name to parent-field mappings, parent output-name to pinned output-node mappings, and persisted parent-execution/invocation-node lineage.
-- Current verification: GraphRuntime, GraphCompiler, MissionEngine and TaskGraph suites passed (56/56); CLI typecheck and `git diff --check` passed. This is not package-level acceptance.
-- Uncommitted changes: `GraphRuntime.ts`, `GraphRuntime.test.ts`, `NodeRegistry.ts`, this queue file. Preserve unrelated `.harness-*` artifacts.
-- Outstanding 08B: nested route integrated evidence; full join matrix and durable restart; retry evidence/exhaustion; fan-out output mapping/recovery/negative cases; wait condition semantics; typed bounded subworkflow inputs/outputs, permissions, cancellation, recovery and limits; integrated B7 graph; B8 negative matrix; package suites/build/typecheck/commit.
+- Package/workstream/gate: **08B — graph control semantics; package remains OPEN**.
+- Current HEAD: `6288157758ff7bfd2fb0bfa789b734202c8ecd24` (`feat(graph): persist bounded waits and map pinned subworkflow data`).
+- Verified uncommitted work: parent-to-child cancellation propagation on pinned invocation tasks and retry exhaustion with real process count; stale GraphModel and Studio test assertions corrected to current implemented node/port semantics.
+- Latest verification: graph + mission + Studio + skill graph modules and recovery suites: **24 files / 279 passed / 5 skipped / 0 failed**. CLI+UI `npm run typecheck` passed. CLI `npm run build` passed. `git diff --check` passed. Five StartupRecovery tests were skipped and are not claimed as passes.
+- Uncommitted owned files: `packages/cli/src/core/graph/execution/GraphRuntime.ts`, `GraphRuntime.test.ts`, `GraphModel.test.ts`, `graph/studio/StudioServer.test.ts`, plus this queue and acceptance ledger. Do not stage or alter `.harness-*` artifacts.
+- Outstanding 08B audit: reconcile every B01–B20 against the governing detailed directive and observable evidence; specifically complete integrated conditional/join/retry/fan-out/wait/subworkflow control demonstration, crash-recovery/no-duplicate-expansion proof, subworkflow nesting/recursion and inherited permission/resource limits, wait condition semantics, full join and cancellation negative matrix, and package gate closure. Do not infer PASS from tests that cover only a slice.
 
 ## Exact next operation
-Run the focused GraphRuntime cases for conditional routing, fan-out aggregation, typed transform/condition/output, and artifact admission. Correct any port-contract regressions. Then continue to the next B1/B2/B3… requirement in order; do not mark any gate complete on focused-only evidence.
+Inspect the authoritative detailed B01–B20 directive/checklist in the repository/session materials and map each requirement to code plus tests. Continue implementing the first unmet requirement, prioritizing durable fan-out recovery and subworkflow safety/policy inheritance; add production-composition regression tests, rerun relevant complete suites, then update this queue and ledger with attributable evidence. Do not begin 08C while any 08B gate remains unverified.
 
 ## Package progression
-1. 08B — graph control semantics; commit and handoff before 08C.
-2. 08C — artifacts, commands, approvals and protected Git; commit before 08D.
-3. 08D — parallel scheduling and resource enforcement; commit before 08E.
-4. 08E — competitive and collaborative graph composition; commit and prepare 08F handoff.
+1. 08B — graph control semantics; complete every B gate, integrated demonstration and negative verification, validate, ledger-update and commit before 08C.
+2. 08C — typed artifacts, authorized commands, scoped approvals, protected Git integration and independent combined verification; complete C01–C20 and commit before 08D.
+3. 08D — genuine parallel execution, execution groups, hierarchical concurrency, resource admission/shared-pool accounting, Free Only and reservation reconciliation; complete D01–D24 and commit before 08E.
+4. 08E — competitive/collaborative composition, six demonstrations and all E01–E26; commit and hand off without starting 08F.

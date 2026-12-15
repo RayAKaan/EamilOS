@@ -431,6 +431,28 @@ describe('protected Git integration gate', () => {
 });
 
 describe('pinned subworkflow invocation', () => {
+  it('composes parent cancellation into the exact pinned child execution', async () => {
+    const wait = node('control.wait', 'child operator wait', { resumeKey: 'child-cancel' }, { outputs: [{ name: 'resumed', type: 'record', required: true }] });
+    const child: GraphDocument = { schemaVersion: 1, id: newGraphId(), name: 'waiting child', revision: 1, nodes: [wait], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW };
+    const childRevision = graphs.publish(child, NOW);
+    const invoke = node('subworkflow.invoke', 'invoke waiting child', { revisionId: childRevision.id });
+    const parent: GraphDocument = { schemaVersion: 1, id: newGraphId(), name: 'parent cancels child', revision: 1, nodes: [invoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW };
+    const parentRevision = graphs.publish(parent, NOW);
+    const started = await runtime.start({ revisionId: parentRevision.id, idempotencyKey: 'parent-child-cancel', workspaceRoot: workspace });
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    const parentTaskId = `gt_${parent.id}_${invoke.id}`;
+    const parentTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === parentTaskId)!;
+    const childExecutionId = (parentTask.outputs.subworkflowInvocation as { graphExecutionId: string }).graphExecutionId;
+    expect(runtime.get(childExecutionId)?.parentExecutionId).toBe(started.graphExecutionId);
+    const cancellation = await runtime.cancel(started.graphExecutionId, invoke.id, 'cancel parent invocation');
+    expect(cancellation.refused).toEqual([]);
+    expect(cancellation.cancelled).toContain(parentTaskId);
+    expect(runtime.get(childExecutionId)?.state).toBe('CANCELLED');
+    expect(missions.snapshot(runtime.get(childExecutionId)!.missionId).tasks.map((task) => ({ id: task.id, state: task.state }))).toEqual([{ id: `gt_${childRevision.graphId}_${wait.id}`, state: 'CANCELLED' }]);
+    expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === parentTaskId)?.state).toBe('CANCELLED');
+  });
+
   it('runs a published child revision once through the graph and mission authorities and records its result', async () => {
     const childInput = node('input.objective', 'child inputs', { objective: 'mapped child objective', variables: {} }, { outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }] });
     const childTransform = node('data.transform', 'echo child input', { mapping: { echo: 'variables.value' } }, { inputs: [{ name: 'value', type: 'record', required: true }], outputs: [{ name: 'result', type: 'record', required: true }] });
@@ -461,7 +483,7 @@ describe('pinned subworkflow invocation', () => {
     const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
     expect(summary.state, JSON.stringify(summary)).toBe('VERIFIED_COMPLETE');
     const parentTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${parent.id}_${invoke.id}`);
-    expect(parentTask?.outputs.outputs).toMatchObject({ revisionId: childRevision.id, results: [{ value: { echo: 'typed-mapped-value' } }], mapped: { answer: { value: { echo: 'typed-mapped-value' } } } });
+    expect(parentTask?.outputs.outputs).toMatchObject({ revisionId: childRevision.id, parentExecutionId: started.graphExecutionId, invocationNodeId: invoke.id, results: [{ value: { echo: 'typed-mapped-value' } }], mapped: { answer: { value: { echo: 'typed-mapped-value' } } } });
     const childExecutionId = (parentTask?.outputs.outputs as { graphExecutionId?: string }).graphExecutionId;
     expect(childExecutionId).toBeTruthy();
     expect(runtime.get(childExecutionId!)).toMatchObject({ revisionId: childRevision.id, parentExecutionId: started.graphExecutionId, invocationNodeId: invoke.id, inputs: { variables: { value: 'typed-mapped-value' } } });
@@ -743,7 +765,18 @@ describe('bounded retry through production graph dispatch', () => {
     expect(readFileSync(processLog, 'utf8').trim().split('\n')).toEqual(['1', '2']);
     const workTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${graph.nodes[1].id}`)!;
     expect(workTask).toMatchObject({ state: 'COMPLETED', attempt: 2, maxAttempts: 2 });
-  }, 15000);
+
+    const exhaustingGraph = { ...graph, id: newGraphId(), name: 'bounded-retry-exhaustion', nodes: graph.nodes.map((entry) => entry.name === 'work'
+      ? { ...entry, verification: { required: true, checks: ['test -f NEVER_CREATED.txt'] } }
+      : entry) };
+    const exhaustingRevision = graphs.publish(exhaustingGraph, NOW);
+    const exhaustingStart = await retryRuntime.start({ revisionId: exhaustingRevision.id, idempotencyKey: 'real-retry-exhaustion', workspaceRoot: workspace });
+    const exhausted = await retryRuntime.run(exhaustingStart.graphExecutionId, { workingDir: workspace, maxPasses: 5, timeoutMs: 10000 });
+    expect(exhausted.state).toBe('BLOCKED');
+    expect(readFileSync(processLog, 'utf8').trim().split(/\n/)).toEqual(['1', '2', '3', '4']);
+    const exhaustedTask = missions.snapshot(exhaustingStart.missionId!).tasks.find((task) => task.id === `gt_${exhaustingGraph.id}_${exhaustingGraph.nodes[1]!.id}`)!;
+    expect(exhaustedTask).toMatchObject({ state: 'RECOVERABLE', attempt: 2, maxAttempts: 2 });
+  }, 25000);
 
   it('settles a blocked deterministic predecessor and executes an all_settled join', async () => {
     const input = node('input.objective', 'input', { objective: 'settle blocked work', variables: { marker: 'available' } }, {

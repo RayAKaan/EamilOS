@@ -184,7 +184,7 @@ describe('CP-04 — graph validation', () => {
 
   it('refuses a node type that exists in the registry but has no implementation', () => {
     const document = graph([
-      node({ type: 'parallel.fanout', name: 'expand', configuration: {} }),
+      node({ type: 'intelligence.plan', name: 'plan', configuration: {} }),
     ]);
     const result = validateGraph(document);
     expect(result.diagnostics.some((d) => d.code === 'node.unavailable')).toBe(true);

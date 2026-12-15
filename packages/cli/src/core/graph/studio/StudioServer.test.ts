@@ -109,7 +109,7 @@ describe('Studio authoritative execution API', () => {
     expect(inspected.body.summary.state).toBe('VERIFIED_COMPLETE');
     expect(inspected.status).toBe(200);
     expect(inspected.body.mission.tasks.every((task: { state: string }) => task.state === 'COMPLETED')).toBe(true);
-    expect(inspected.body.mission.tasks.find((task: { id: string }) => task.id.endsWith(outputId))?.outputs.result).toMatchObject({ resumed: { resumeKey: 'studio-operator', nodeId: waitId } });
+    expect(inspected.body.mission.tasks.find((task: { id: string }) => task.id.endsWith(outputId))?.outputs.result).toMatchObject({ value: { resumeKey: 'studio-operator', nodeId: waitId } });
   });
 
   it('cancels only the explicitly scoped node through the authenticated execution API', async () => {

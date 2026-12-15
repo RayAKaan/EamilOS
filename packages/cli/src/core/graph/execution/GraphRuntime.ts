@@ -880,6 +880,7 @@ export class GraphRuntime {
                   ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
                 });
                 if (!childStart.accepted) throw new Error(`pinned subworkflow refused: ${childStart.refusal?.reason ?? childStart.state}`);
+                this.missions.updateTask(record.missionId, task.id, { outputs: { subworkflowInvocation: { graphExecutionId: childStart.graphExecutionId, missionId: childStart.missionId, revisionId: childRevision.id, parentExecutionId: record.id, invocationNodeId: compiled.nodeId } } });
                 const childSummary = await this.run(childStart.graphExecutionId, options);
                 if (childSummary.state !== 'VERIFIED_COMPLETE') throw new Error(`pinned subworkflow ended ${childSummary.state}: ${childSummary.blockedReason ?? childSummary.waitingReason ?? 'not verified complete'}`);
                 const childTasks = this.missions.snapshot(childStart.missionId!).tasks;
@@ -902,7 +903,7 @@ export class GraphRuntime {
                     mappedOutputs[parentName] = childTask.outputs.result;
                   }
                 }
-                outputs = { outputs: { revisionId: childRevision.id, graphExecutionId: childStart.graphExecutionId, results: resultTasks, ...(configuredOutputMap === undefined ? {} : { mapped: mappedOutputs }) } };
+                outputs = { outputs: { revisionId: childRevision.id, graphExecutionId: childStart.graphExecutionId, parentExecutionId: record.id, invocationNodeId: compiled.nodeId, results: resultTasks, ...(configuredOutputMap === undefined ? {} : { mapped: mappedOutputs }) } };
                 break;
               }
               case 'output.result':
@@ -1585,6 +1586,23 @@ export class GraphRuntime {
     for (const taskId of taskIds) {
       const task = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === taskId);
       if (!task || ['COMPLETED', 'CANCELLED', 'SKIPPED'].includes(task.state)) continue;
+      const parentNodeId = record.taskToNode[taskId];
+      const parentRevision = this.graphs.loadRevision(record.revisionId);
+      const parentNode = parentRevision.document.nodes.find((candidate) => candidate.id === parentNodeId);
+      const childRef = task.outputs.subworkflowInvocation as { graphExecutionId?: string; missionId?: string } | undefined;
+      if (parentNode?.type === 'subworkflow.invoke' && childRef?.graphExecutionId && childRef.missionId) {
+        const childTasks = this.missions.snapshot(childRef.missionId).tasks;
+        const childRefusals: string[] = [];
+        for (const childTask of childTasks) {
+          if (['COMPLETED', 'CANCELLED', 'SKIPPED'].includes(childTask.state)) continue;
+          const childResult = await this.cancel(childRef.graphExecutionId, childTask.id, `${reason} (parent ${graphExecutionId})`);
+          childRefusals.push(...childResult.refused.map((item) => `${item.taskId}: ${item.reason}`));
+        }
+        if (childRefusals.length > 0) {
+          refused.push({ taskId, reason: `child subworkflow cancellation is unconfirmed: ${childRefusals.join('; ')}` });
+          continue;
+        }
+      }
       if (!driver && ['CLAIMED', 'RUNNING'].includes(task.state)) {
         refused.push({ taskId, reason: 'no live execution authority can confirm termination; task state is preserved' });
         continue;
@@ -1600,6 +1618,13 @@ export class GraphRuntime {
       if (latest && !['COMPLETED', 'CANCELLED', 'SKIPPED'].includes(latest.state)) {
         this.missions.transitionTask(record.missionId, taskId, 'CANCELLED');
         cancelled.push(taskId);
+      }
+    }
+    if (refused.length === 0) {
+      const finalTasks = this.missions.snapshot(record.missionId).tasks;
+      if (finalTasks.length > 0 && finalTasks.every((task) => ['COMPLETED', 'CANCELLED', 'SKIPPED'].includes(task.state))
+        && finalTasks.some((task) => task.state === 'CANCELLED')) {
+        this.executions.update(record.id, { state: 'CANCELLED', reason: `all remaining scoped work cancelled: ${reason}` });
       }
     }
     return { cancelled, refused };
