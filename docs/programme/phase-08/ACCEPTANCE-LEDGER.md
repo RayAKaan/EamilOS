@@ -416,3 +416,11 @@ started. `GraphRuntime.cancel` now has a positive regression proving confirmed t
 `CANCELLED` state for that identity, and unaffected sibling completion. The full fan-out test (including isolated worktrees,
 expansion persistence/recovery and retry) passed; complete relevant suite **24 files / 284 passed / 5 skipped / 0 failed**.
 `git diff --check` passed; CLI+UI typecheck and production build were run in the same test batch and passed.
+
+### Founder B01–B20 acceptance reconciliation (2026-12-10)
+
+Created `docs/programme/phase-08/08B-ACCEPTANCE.md` at documentation commit `40d7e81`. The checklist records all twenty Founder-defined gates and distinguishes direct evidence from historical suite results and open acceptance. Baseline is branch `engineering/phase-08-graph-and-skill-engineering`, HEAD `e31fe0127af48b2f78b6f99de130414be839dd30`; committed `GraphRuntime.test.ts` focused suite passed **31/31** after restoring the experimental integrated test.
+
+Integrated-test diagnosis: a local node variable named `join` shadowed the imported path utility and triggered a temporal-dead-zone failure. After renaming, resumed pinned child fan-out failed because the test recreated `GraphRuntime` after waiting but omitted the custom `HarnessRegistry`; inject the same registry into the recreated runtime. Attempts to advertise `execution` or `sandboxing` in custom registration were invalid because those keys are not part of its input schema; do not retain these test edits or alter selection policy to bypass the contract. The integrated production-path requirement remains open and should be reintroduced as an additional regression while preserving current conditional acceptance coverage.
+
+The focused suite does not close 08B. Remaining evidence and adjudications are in `08B-ACCEPTANCE.md`; queue continues at B17/B18. Unrelated `.harness-*` files remain unstaged and untouched.
