@@ -4,10 +4,10 @@ Current queue: **08B → 08C → 08D → 08E**. Do not begin 08F or Phase 09.
 
 ## Current checkpoint
 - Package/workstream/gate: **08B — graph control semantics; package remains OPEN**.
-- Current HEAD: `6288157758ff7bfd2fb0bfa789b734202c8ecd24` (`feat(graph): persist bounded waits and map pinned subworkflow data`).
-- Latest commit `e0a16bb` contains verified parent-to-child cancellation propagation on pinned invocation tasks, retry exhaustion with real process count, and corrected GraphModel/Studio assertions. New uncommitted test coverage asserts inherited permissions/resource policy and refuses nested invocation before child start.
+- Current HEAD: `c0e95b8` (`test(graph): cover subworkflow policy and nesting limits`), following `e0a16bb` (`feat(graph): propagate scoped subworkflow cancellation`).
+- Latest commits contain verified parent-to-child cancellation propagation on pinned invocation tasks, retry exhaustion with real process count, corrected GraphModel/Studio assertions, and tests for inherited permissions/resource policy plus refusal of nested invocation before child start.
 - Latest verification: graph + mission + Studio + skill graph modules and recovery suites: **24 files / 279 passed / 5 skipped / 0 failed**. CLI+UI `npm run typecheck` passed. CLI `npm run build` passed. `git diff --check` passed. Five StartupRecovery tests were skipped and are not claimed as passes.
-- Uncommitted owned files: `packages/cli/src/core/graph/execution/GraphRuntime.test.ts`, plus this queue and acceptance ledger. Last source implementation/test commit: `e0a16bb`. Do not stage or alter `.harness-*` artifacts.
+- Uncommitted owned files: this queue and acceptance ledger only; source implementation/test commits: `e0a16bb`, `c0e95b8`. Preserve unrelated `.harness-*` artifacts. Do not stage or alter `.harness-*` artifacts.
 - Outstanding 08B audit: reconcile every B01–B20 against the governing detailed directive and observable evidence; specifically complete integrated conditional/join/retry/fan-out/wait/subworkflow control demonstration, crash-recovery/no-duplicate-expansion proof, subworkflow nesting/recursion and inherited permission/resource limits, wait condition semantics, full join and cancellation negative matrix, and package gate closure. Do not infer PASS from tests that cover only a slice.
 
 ## Exact next operation
