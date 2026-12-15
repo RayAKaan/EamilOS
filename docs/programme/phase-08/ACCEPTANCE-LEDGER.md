@@ -340,3 +340,12 @@ verified uncommitted 08B changes only; it does **not** close 08B or any package 
 - Initial broader run exposed stale assertions: `GraphModel.test.ts` treated now-implemented `parallel.fanout` as unavailable; changed its negative case to registered-but-unimplemented `intelligence.plan`. Studio wait output assertion expected the producer port name although the result is wrapped under its receiving `value` port; corrected to actual consumer-port contract. Rerun passed.
 - `npm run typecheck` (CLI + UI), `npm run build` (production CLI), and `git diff --check` passed after those corrections.
 - Uncommitted owned files: `GraphRuntime.ts`, `GraphRuntime.test.ts`, `GraphModel.test.ts`, `StudioServer.test.ts`; unrelated `.harness-*` artifacts are preserved and must not be staged. 08B remains open; join/recovery matrix, policies/limits, integrated demonstration and negative matrix still require audit/evidence.
+
+### Additional 08B negative/policy evidence — still an open package
+
+The pinned-child production regression now also asserts exact inherited permission grants and resource-policy data on the
+child execution. A new negative case publishes a child containing a pinned invocation, then verifies a parent invocation
+blocks before creating any child execution (depth-one nesting restriction). Focused tests passed. After these additions,
+the complete graph/mission/Studio/recovery command passed **24 files, 280 passed, 5 skipped, 0 failed**; CLI+UI typecheck,
+production build and `git diff --check` passed. These demonstrate explicit subworkflow policy propagation and the present
+nesting limit, but do not establish every B gate, all failure/restart races, or integrated B7/B8 acceptance.

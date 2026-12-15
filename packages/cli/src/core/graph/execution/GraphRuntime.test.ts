@@ -431,6 +431,20 @@ describe('protected Git integration gate', () => {
 });
 
 describe('pinned subworkflow invocation', () => {
+  it('refuses nested subworkflow invocation before child execution starts', async () => {
+    const leaf = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'leaf', revision: 1, nodes: [], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
+    const nestedInvoke = node('subworkflow.invoke', 'nested invoke', { revisionId: leaf.id });
+    const nested = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'nested child', revision: 1, nodes: [nestedInvoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
+    const rootInvoke = node('subworkflow.invoke', 'root invoke', { revisionId: nested.id });
+    const parent = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'parent nesting refusal', revision: 1, nodes: [rootInvoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
+    const started = await runtime.start({ revisionId: parent.id, idempotencyKey: 'nested-subworkflow-refusal', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    expect(result.blockedReason).toContain('nested subworkflow invocation exceeds the supported depth of one');
+    expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
+  });
+
   it('composes parent cancellation into the exact pinned child execution', async () => {
     const wait = node('control.wait', 'child operator wait', { resumeKey: 'child-cancel' }, { outputs: [{ name: 'resumed', type: 'record', required: true }] });
     const child: GraphDocument = { schemaVersion: 1, id: newGraphId(), name: 'waiting child', revision: 1, nodes: [wait], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW };
@@ -478,7 +492,9 @@ describe('pinned subworkflow invocation', () => {
       ], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
     };
     const parentRevision = graphs.publish(parent, NOW);
-    const started = await runtime.start({ revisionId: parentRevision.id, idempotencyKey: 'pinned-child-once', workspaceRoot: workspace, inputs: { variables: { payload: { value: 'typed-mapped-value' } } } });
+    const inheritedResourcePolicy = { freeOnly: true, maxConcurrentTasks: 2 };
+    const inheritedPermissions = ['command.run:/usr/bin/node'];
+    const started = await runtime.start({ revisionId: parentRevision.id, idempotencyKey: 'pinned-child-once', workspaceRoot: workspace, inputs: { variables: { payload: { value: 'typed-mapped-value' } } }, permissions: inheritedPermissions, resourcePolicy: inheritedResourcePolicy });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
     const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
     expect(summary.state, JSON.stringify(summary)).toBe('VERIFIED_COMPLETE');
@@ -486,7 +502,7 @@ describe('pinned subworkflow invocation', () => {
     expect(parentTask?.outputs.outputs).toMatchObject({ revisionId: childRevision.id, parentExecutionId: started.graphExecutionId, invocationNodeId: invoke.id, results: [{ value: { echo: 'typed-mapped-value' } }], mapped: { answer: { value: { echo: 'typed-mapped-value' } } } });
     const childExecutionId = (parentTask?.outputs.outputs as { graphExecutionId?: string }).graphExecutionId;
     expect(childExecutionId).toBeTruthy();
-    expect(runtime.get(childExecutionId!)).toMatchObject({ revisionId: childRevision.id, parentExecutionId: started.graphExecutionId, invocationNodeId: invoke.id, inputs: { variables: { value: 'typed-mapped-value' } } });
+    expect(runtime.get(childExecutionId!)).toMatchObject({ revisionId: childRevision.id, parentExecutionId: started.graphExecutionId, invocationNodeId: invoke.id, inputs: { variables: { value: 'typed-mapped-value' } }, permissions: inheritedPermissions, resourcePolicy: inheritedResourcePolicy });
     expect(missions.snapshot(runtime.get(childExecutionId!)!.missionId).tasks.map((task) => task.state)).toEqual(['COMPLETED', 'COMPLETED', 'COMPLETED']);
   });
 });
