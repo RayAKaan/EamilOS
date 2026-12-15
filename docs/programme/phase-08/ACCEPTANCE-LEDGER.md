@@ -407,3 +407,12 @@ CLI+UI typecheck, production build and diff check passed.
 Typed subworkflow negative matrix additionally verifies that an explicit mapping of string data into a declared numeric
 child input is refused before child execution creation. Complete relevant suites now **24 files / 284 passed / 5 skipped /
 0 failed**; CLI+UI typecheck, production build and diff check passed.
+
+### Confirmed scoped fan-out cancellation
+
+Hardened the fan-out regression to wait for an explicit controlled-harness marker from the selected `cancel` item before
+requesting cancellation, eliminating the prior race where a RUNNING task was observed before its OS process had actually
+started. `GraphRuntime.cancel` now has a positive regression proving confirmed termination of the exact expanded task,
+`CANCELLED` state for that identity, and unaffected sibling completion. The full fan-out test (including isolated worktrees,
+expansion persistence/recovery and retry) passed; complete relevant suite **24 files / 284 passed / 5 skipped / 0 failed**.
+`git diff --check` passed; CLI+UI typecheck and production build were run in the same test batch and passed.
