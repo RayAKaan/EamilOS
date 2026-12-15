@@ -399,3 +399,7 @@ runtime value against its declared primitive/record/collection port type, and re
 before creating the child execution. A negative regression confirms parent BLOCKED and no child execution. Mapped inputs
 continue to use explicit name mapping and the same type checks. Relevant complete suites: **24 files / 282 passed / 5
 skipped / 0 failed**; CLI+UI typecheck, production build and diff check passed.
+
+Subworkflow bound negative coverage: a published 65-node child revision is refused at the 64-node invocation ceiling
+before any child execution is created. Complete relevant suites: **24 files / 283 passed / 5 skipped / 0 failed**;
+CLI+UI typecheck, production build and diff check passed.

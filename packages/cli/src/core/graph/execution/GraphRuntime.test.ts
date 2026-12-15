@@ -456,6 +456,21 @@ describe('pinned subworkflow invocation', () => {
     expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
   });
 
+  it('refuses pinned child revisions larger than the 64-node safety bound before starting them', async () => {
+    const childNodes = Array.from({ length: 65 }, (_, index) => node('input.objective', `bounded child input ${index}`, { objective: `child ${index}` }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    }));
+    const child = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'oversized child', revision: 1, nodes: childNodes, edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
+    const invoke = node('subworkflow.invoke', 'invoke oversized child', { revisionId: child.id });
+    const parent = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'oversized child refusal', revision: 1, nodes: [invoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
+    const started = await runtime.start({ revisionId: parent.id, idempotencyKey: 'oversized-child-refusal', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    expect(result.blockedReason).toContain('subworkflow exceeds the 64-node invocation bound');
+    expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
+  });
+
   it('refuses nested subworkflow invocation before child execution starts', async () => {
     const leaf = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'leaf', revision: 1, nodes: [], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
     const nestedInvoke = node('subworkflow.invoke', 'nested invoke', { revisionId: leaf.id });
