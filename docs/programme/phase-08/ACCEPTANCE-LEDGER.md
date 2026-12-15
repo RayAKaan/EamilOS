@@ -349,3 +349,15 @@ blocks before creating any child execution (depth-one nesting restriction). Focu
 the complete graph/mission/Studio/recovery command passed **24 files, 280 passed, 5 skipped, 0 failed**; CLI+UI typecheck,
 production build and `git diff --check` passed. These demonstrate explicit subworkflow policy propagation and the present
 nesting limit, but do not establish every B gate, all failure/restart races, or integrated B7/B8 acceptance.
+
+### 08B integrated conditional/join/wait/subworkflow slice
+
+Extended the controlled nested conditional-routing graph so the selected route and skipped alternative settle through an
+`all_succeeded` join, then enter an explicit durable wait. After GraphRuntime recreation, branch decisions and all task
+states/attempt counts remain unchanged while still waiting; explicit resume continues into the pinned child revision
+and final output. The opposite branch also waits and requires explicit resume before completing. This is attributable
+production-composition evidence across routing, joins, durable wait/resume, pinned subworkflow and output mapping, but it
+does not yet combine fan-out/retry in the same graph or satisfy the full B7/B8/package acceptance.
+
+Full targeted graph/mission/Studio/recovery run after the integration change: **24 files, 280 passed, 5 skipped, 0 failed**.
+CLI+UI typecheck, production build, and `git diff --check` passed.

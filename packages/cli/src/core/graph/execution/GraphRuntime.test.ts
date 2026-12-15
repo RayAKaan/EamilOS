@@ -962,6 +962,27 @@ describe('conditional workflow routing', () => {
       inputs: [{ name: 'in', type: 'record', required: true }],
       outputs: [{ name: 'joined', type: 'record', required: true }],
     });
+    const wait = node('control.wait', 'post-join-operator-gate', { resumeKey: 'conditional-join-demo' }, {
+      inputs: [{ name: 'subject', type: 'record' }],
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const childInput = node('input.objective', 'child-receives-resume', { objective: 'continue after operator' }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const childOutput = node('output.result', 'child-typed-output', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const childRevision = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'conditional wait child', revision: 1,
+      nodes: [childInput, childOutput],
+      edges: [{ id: 'child-data', from: { nodeId: childInput.id, port: 'variables' }, to: { nodeId: childOutput.id, port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [{ name: 'answer', type: 'record', required: true }], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const invoke = node('subworkflow.invoke', 'invoke-pinned-child-after-wait', { revisionId: childRevision.id, outputMapping: { answer: childOutput.id } }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
     const output = node('output.result', 'final-output', { format: 'record' }, {
       inputs: [{ name: 'value', type: 'record' }],
       outputs: [{ name: 'result', type: 'record', required: true }],
@@ -971,7 +992,7 @@ describe('conditional workflow routing', () => {
       id: newGraphId(),
       name: 'conditional-route',
       revision: 1,
-      nodes: [input, transform, condition, nestedWrapper, nestedCondition, success, failure, outerFailure, join, output],
+      nodes: [input, transform, condition, nestedWrapper, nestedCondition, success, failure, outerFailure, join, wait, invoke, output],
       edges: [
         { id: 'e-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
         { id: 'e-transform-condition', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: condition.id, port: 'value' }, kind: 'data' },
@@ -983,7 +1004,9 @@ describe('conditional workflow routing', () => {
         { id: 'e-success-join', from: { nodeId: success.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
         { id: 'e-failure-join', from: { nodeId: failure.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
         { id: 'e-outer-failure-join', from: { nodeId: outerFailure.id, port: 'result' }, to: { nodeId: join.id, port: 'in' }, kind: 'data' },
-        { id: 'e-join-output', from: { nodeId: join.id, port: 'joined' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' },
+        { id: 'e-join-wait', from: { nodeId: join.id, port: 'joined' }, to: { nodeId: wait.id, port: 'subject' }, kind: 'data' },
+        { id: 'e-wait-subworkflow', from: { nodeId: wait.id, port: 'resumed' }, to: { nodeId: invoke.id, port: 'inputs' }, kind: 'data' },
+        { id: 'e-subworkflow-output', from: { nodeId: invoke.id, port: 'outputs' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' },
       ],
       inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
     };
@@ -996,13 +1019,14 @@ describe('conditional workflow routing', () => {
     });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
     const summary = await runtime.run(started.graphExecutionId);
-    expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(summary.state, summary.blockedReason).toBe('WAITING');
     const taskById = new Map(missions.snapshot(started.missionId!).tasks.map((task) => [task.id, task]));
     expect(taskById.get(`gt_${document.id}_${success.id}`)?.state).toBe('COMPLETED');
     expect(taskById.get(`gt_${document.id}_${failure.id}`)?.state).toBe('SKIPPED');
     expect(taskById.get(`gt_${document.id}_${outerFailure.id}`)?.state).toBe('SKIPPED');
     expect(taskById.get(`gt_${document.id}_${join.id}`)?.state).toBe('COMPLETED');
-    expect(taskById.get(`gt_${document.id}_${output.id}`)?.state).toBe('COMPLETED');
+    expect(taskById.get(`gt_${document.id}_${wait.id}`)?.state).toBe('READY');
+    expect(taskById.get(`gt_${document.id}_${output.id}`)?.state).toBe('PENDING');
     const durable = runtime.get(started.graphExecutionId)!;
     expect(durable.branchDecisions).toHaveLength(2);
     expect(durable.branchDecisions.find((decision) => decision.conditionNodeId === condition.id)).toMatchObject({ selected: true, selectedPort: 'true' });
@@ -1010,10 +1034,13 @@ describe('conditional workflow routing', () => {
     const branchTasksBeforeRestart = missions.snapshot(started.missionId!).tasks.map(({ id, state, attempt }) => ({ id, state, attempt }));
     runtime.close();
     runtime = new GraphRuntime({ graphRoot: `${dir}/graphs`, executionRoot: `${dir}/execs`, skillRoot: `${dir}/skills`, missions, approvalStore: approvals });
-    const resumed = await runtime.run(started.graphExecutionId);
-    expect(resumed.state).toBe('VERIFIED_COMPLETE');
+    const afterRestart = await runtime.run(started.graphExecutionId);
+    expect(afterRestart.state).toBe('WAITING');
     expect(runtime.get(started.graphExecutionId)?.branchDecisions).toHaveLength(2);
     expect(missions.snapshot(started.missionId!).tasks.map(({ id, state, attempt }) => ({ id, state, attempt }))).toEqual(branchTasksBeforeRestart);
+    const resumed = await runtime.resume(started.graphExecutionId, wait.id, { workingDir: workspace });
+    expect(resumed.state, resumed.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${document.id}_${output.id}`)?.state).toBe('COMPLETED');
 
     const falseStart = await runtime.start({
       revisionId: revision.id,
@@ -1023,7 +1050,9 @@ describe('conditional workflow routing', () => {
     });
     expect(falseStart.accepted, JSON.stringify(falseStart.refusal)).toBe(true);
     const falseSummary = await runtime.run(falseStart.graphExecutionId);
-    expect(falseSummary.state, falseSummary.blockedReason).toBe('VERIFIED_COMPLETE');
+    expect(falseSummary.state, falseSummary.blockedReason).toBe('WAITING');
+    const falseCompleted = await runtime.resume(falseStart.graphExecutionId, wait.id, { workingDir: workspace });
+    expect(falseCompleted.state).toBe('VERIFIED_COMPLETE');
     const falseTasks = new Map(missions.snapshot(falseStart.missionId!).tasks.map((task) => [task.id, task]));
     expect(falseTasks.get(`gt_${document.id}_${success.id}`)?.state).toBe('SKIPPED');
     expect(falseTasks.get(`gt_${document.id}_${nestedCondition.id}`)?.state).toBe('SKIPPED');
