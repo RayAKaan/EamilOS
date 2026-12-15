@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { builtinModules } from 'module';
 import { parse } from 'yaml';
 import { PathValidator, LeakDetector, OllamaDetector, ConfigNormalizer } from '../core/index.js';
 
@@ -546,27 +547,66 @@ async function checkWorkspacePermissions(): Promise<DoctorCheck> {
   }
 }
 
-async function checkDependencies(): Promise<DoctorCheck> {
-  const critical = ['path', 'fs', 'os', 'crypto'];
-  const missing = critical.filter(dep => {
-    try { require(dep); return false; } catch { return true; }
-  });
+/**
+ * EAM-P01-DEF-002: this check previously reported Node.js *built-in* modules
+ * (`path`, `fs`, `os`, `crypto`) as missing on every single run.
+ *
+ * Root cause: the package is ESM ("type": "module"), so `require` is not
+ * defined. Every `require(dep)` threw ReferenceError, was caught, and the
+ * module was reported missing. A diagnostic that fails to distinguish
+ * "cannot run this probe" from "this dependency is absent" is worse than no
+ * diagnostic: it trains users to ignore the output.
+ *
+ * Fix: verify built-ins against `module.builtinModules` (no require needed),
+ * and verify *runtime* dependencies via import.meta.resolve, which works in ESM.
+ */
+export async function checkDependencies(): Promise<DoctorCheck> {
+  const requiredBuiltins = ['path', 'fs', 'os', 'crypto'];
+  const runtimeDependencies = [
+    'commander', 'chalk', 'yaml', 'zod', 'nanoid', 'ora',
+    'execa', 'simple-git', 'ws', 'better-sqlite3', 'node-pty', 'acorn',
+  ];
 
-  if (missing.length > 0) {
+  const missingBuiltins = requiredBuiltins.filter(
+    (name) => !builtinModules.includes(name) && !builtinModules.includes(`node:${name}`),
+  );
+
+  const missingDeps: string[] = [];
+  for (const dep of runtimeDependencies) {
+    try {
+      import.meta.resolve(dep);
+    } catch {
+      missingDeps.push(dep);
+    }
+  }
+
+  if (missingBuiltins.length > 0) {
     return {
       name: 'Core dependencies',
       status: 'fail',
-      message: `Missing: ${missing.join(', ')}`,
+      message: `Node.js runtime is missing required built-ins: ${missingBuiltins.join(', ')}`,
       autoFixable: false,
-      fixInstruction: 'Reinstall: npm install'
+      fixInstruction: 'This Node.js build is incomplete. Install Node.js 20 or newer from https://nodejs.org',
     };
   }
 
+  if (missingDeps.length > 0) {
+    return {
+      name: 'Core dependencies',
+      status: 'fail',
+      message: `Installed package is missing required dependencies: ${missingDeps.join(', ')}`,
+      autoFixable: false,
+      fixInstruction: 'Reinstall EamilOS: npm install -g @eamilos/cli',
+    };
+  }
+
+  // opencode-ai is intentionally optional (see EAM-P01-DEF-001) and is never
+  // reported as missing: EamilOS discovers the `opencode` executable at runtime.
   return {
     name: 'Core dependencies',
     status: 'pass',
-    message: 'All core dependencies available',
-    autoFixable: false
+    message: `${requiredBuiltins.length} built-ins and ${runtimeDependencies.length} runtime dependencies available`,
+    autoFixable: false,
   };
 }
 

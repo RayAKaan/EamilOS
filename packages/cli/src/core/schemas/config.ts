@@ -18,7 +18,7 @@ export const ProviderConfigSchema = z.object({
   credentials: z.object({
     api_key: z.string().optional(),
     token: z.string().optional(),
-    headers: z.record(z.string()).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
     organization: z.string().optional(),
   }).optional(),
   models: z.array(ModelConfigSchema).min(1),
@@ -33,11 +33,11 @@ export const ConfigSchema = z.object({
   routing: z.object({
     mode: z.enum(['auto', 'manual', 'hybrid']).default('auto'),
     default_tier: z.enum(['cheap', 'strong']).default('cheap'),
-    task_routing: z.record(z.enum(['cheap', 'strong'])).default({}),
+    task_routing: z.record(z.string(), z.enum(['cheap', 'strong'])).default({}),
     fallback_order: z.array(z.string()).min(1),
     exploration_rate: z.number().min(0).max(1).default(0.1),
     minimum_data_points: z.number().int().min(1).default(5),
-    overrides: z.record(z.string()).default({}),
+    overrides: z.record(z.string(), z.string()).default({}),
     default_model: z.string().default('phi3:mini'),
     default_provider: z.string().default('ollama'),
   }),
@@ -75,12 +75,12 @@ export const ConfigSchema = z.object({
       enabled: z.boolean().default(true),
       failure_threshold: z.number().int().min(1).default(3),
       cooldown_minutes: z.number().int().min(1).default(30),
-    }).default({}),
+    }).prefault({}),
     adaptive_prompting: z.object({
       enabled: z.boolean().default(true),
       strategy: z.enum(['per_model', 'per_task', 'hybrid']).default('per_model'),
-    }).default({}),
-  }).default({}),
+    }).prefault({}),
+  }).prefault({}),
 });
 
 export type EamilOSConfig = z.infer<typeof ConfigSchema>;

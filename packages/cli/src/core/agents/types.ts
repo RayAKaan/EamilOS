@@ -111,4 +111,44 @@ export interface SessionConfig {
   timeoutMs?: number;
   registry?: import('./AgentRegistry.js').AgentRegistry;
   signal?: AbortSignal;
+  /**
+   * EAM-P05 CP-01 (P04-D-02) — the resource authority for this session.
+   *
+   * When present, the session may only execute the harness the gate names; `preferredAgent` and
+   * `routeTask`'s ranking become advisory and cannot dispatch anything the gate refused. Absent
+   * means Phase 03 behaviour, preserved deliberately.
+   */
+  resourceGate?: import('../execution/ResourceGate.js').ResourceGate;
+  /**
+   * EAM-P05 CP-11 (§R) — the continuity layer for this session.
+   *
+   * When present, the orchestrator captures engineering state and a checkpoint before execution and
+   * records the outcome as durable memory afterwards, so a replacement harness can reconstruct the
+   * mission from authoritative state instead of a summary of a summary (§X.30).
+   *
+   * Absent means Phase 03 behaviour, preserved deliberately: the inherited suite must keep proving
+   * something true, not be rewritten to accommodate the new path.
+   */
+  continuity?: import('../continuity/SessionContinuity.js').SessionContinuity;
+  /**
+   * EAM-P06 CP-06 (D-06-01) — the terminal backend for this session.
+   *
+   * When present, agent sessions are run on a real Herdr-native terminal (herdr-core over JSON-RPC),
+   * so the process is addressable, observable, attachable and recoverable rather than a bare child
+   * of this process. Absent means the inherited spawn path, preserved deliberately: the suite that
+   * proves Phase 05 behaviour must keep proving something true, not be rewritten around the new path.
+   *
+   * D-06-02: this seam sits below the harness fork so that BOTH the AgentFactory/BaseAgent path and
+   * the UniversalAgentRuntime path can reach it. The production `run` command goes through the
+   * former, and a backend wired only to the latter would leave the shipped command unchanged.
+   */
+  terminalBackend?: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend;
+  /**
+   * EAM-P06 CP-08 — the authoritative execution runtime composed for this session.
+   *
+   * This is the single place an authorised attempt becomes a real operating-system process. It is
+   * passed down to harness adapters so that **one** launch path exists for the attempt, whichever
+   * backend produced it. Absent means the inherited spawn path, preserved deliberately.
+   */
+  executionRuntime?: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime;
 }

@@ -10,6 +10,7 @@ export * from './FailurePolicy.js';
 export * from './ExecutionSupervisor.js';
 export * from './HarnessScheduler.js';
 
+export * from './UniversalAdapterContract.js';
 export * from './UniversalHarnessAdapter.js';
 
 export * from './OpenDotsHarnessAdapter.js';

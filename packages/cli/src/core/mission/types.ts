@@ -19,6 +19,7 @@ export const TaskStateSchema = z.enum([
   'CHECKPOINTED',
   'VALIDATING',
   'COMPLETED',
+  'SKIPPED',
   'FAILED',
   'RECOVERABLE',
   'BLOCKED',
@@ -37,7 +38,7 @@ export const EvidenceSchema = z.object({
   reference: z.string().min(1),
   passed: z.boolean(),
   createdAt: z.string().datetime(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type MissionEvidence = z.infer<typeof EvidenceSchema>;
 
@@ -53,7 +54,7 @@ export const CheckpointSchema = z.object({
   previousOwner: z.string().optional(),
   failure: z.string().optional(),
   createdAt: z.string().datetime(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type TaskCheckpoint = z.infer<typeof CheckpointSchema>;
 
@@ -66,10 +67,12 @@ export const TaskNodeSchema = z.object({
   state: TaskStateSchema,
   priority: TaskPrioritySchema.default('MEDIUM'),
   dependencies: z.array(z.string()).default([]),
+  /** Join-only dependency contract. Undefined preserves the legacy all-success semantics. */
+  dependencyPolicy: z.enum(['all_succeeded', 'all_settled']).optional(),
   requiredCapabilities: z.array(z.string()).default([]),
   acceptanceCriteria: z.array(z.string()).default([]),
-  inputs: z.record(z.unknown()).default({}),
-  outputs: z.record(z.unknown()).default({}),
+  inputs: z.record(z.string(), z.unknown()).default({}),
+  outputs: z.record(z.string(), z.unknown()).default({}),
   artifacts: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
   owner: z.string().optional(),
@@ -78,6 +81,26 @@ export const TaskNodeSchema = z.object({
   attempt: z.number().int().min(0).default(0),
   maxAttempts: z.number().int().min(0).default(3),
   idempotencyKey: z.string().min(1),
+  /**
+   * MD-014 WP-07 — how a repeated idempotency key differed from what was already stored.
+   *
+   * Present only when a caller asked to create a task whose key already exists with different content. The
+   * existing task is still returned (a repeated key is one unit of work), but the difference is carried on
+   * the result so the caller cannot believe it added something it did not.
+   */
+  idempotencyDivergence: z.string().optional(),
+  /**
+   * EAM-P07 CP-04 — the dependencies that are blocking this task, when it is BLOCKED.
+   *
+   * A block that cannot name its cause is indistinguishable from a bug. Recorded, not inferred at
+   * report time.
+   */
+  blockedBy: z.array(z.string()).optional(),
+  /**
+   * EAM-P07 CP-04 (P07-AC-058/059) — the graph revision this task was created or last re-parented
+   * under. Carried so a stale scheduling decision can be recognised as stale.
+   */
+  graphRevision: z.number().int().nonnegative().optional(),
   error: z.string().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -126,7 +149,7 @@ export const MissionSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   completedAt: z.string().datetime().optional(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type Mission = z.infer<typeof MissionSchema>;
 
@@ -146,6 +169,7 @@ export type MissionEventType =
   | 'CHECKPOINT_CREATED'
   | 'TASK_VALIDATING'
   | 'TASK_COMPLETED'
+  | 'TASK_SKIPPED'
   | 'TASK_FAILED'
   | 'TASK_RECOVERABLE'
   | 'TASK_BLOCKED'

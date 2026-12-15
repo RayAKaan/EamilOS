@@ -19,6 +19,7 @@ export const COMMANDS:readonly CommandDefinition[]=[
  page('nav.chat','Chat','chat','C'),
  page('nav.logs','Logs','logs','Z'),
  {id:'mission.start',label:'Start Mission',description:'Start a mission from the prompt',category:'mission',keywords:['run','execute'],execute:()=>({type:'message',text:'Enter a mission objective in the prompt, then press Enter.'})},
+ {id:'mission.reload',label:'Reload Mission from Store',description:'Read the current mission from the authoritative store (the same one the CLI reads)',category:'mission',keywords:['refresh','load','state','truth'],execute:()=>({type:'load-mission'})},
  {id:'execution.follow',label:'Follow Live Execution',description:'Return to the live execution stream',category:'execution',keywords:['events','stream'],execute:()=>({type:'page',page:'execution'})},
  {id:'system.help',label:'Keyboard Help',description:'Show keyboard shortcuts and command usage',category:'system',shortcut:'?',execute:()=>({type:'message',text:'Ctrl+P commands · / command input · ? help · Esc back'})},
 ];

@@ -25,10 +25,16 @@ export interface ValidationWarning {
   suggestion?: string;
 }
 
+/**
+ * EAM-P01-DEF-003: validation outcome was only ever communicated through
+ * console output; the process always exited 0. Scripts, CI and the future
+ * Free-Only policy gate cannot branch on a human-readable string.
+ * The command now returns (and the caller propagates) a boolean result.
+ */
 export async function validateCommand(options: {
   config?: string;
   verbose: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   console.log('\n  EamilOS Config Validator\n');
   console.log('  ' + '─'.repeat(50));
 
@@ -42,7 +48,7 @@ export async function validateCommand(options: {
       console.log(`    - ${p}`);
     }
     console.log('\n  Run "eamilos setup" to create a configuration.\n');
-    return;
+    return false;
   }
 
   console.log(`\n  Config: ${configPath}\n`);
@@ -110,10 +116,12 @@ export async function validateCommand(options: {
     }
 
     console.log('\n');
-  } else {
-    console.log(`\n  ❌ Config has ${errors} error(s)\n`);
-    console.log('  Run "eamilos setup" to regenerate a valid config.\n');
+    return true;
   }
+
+  console.log(`\n  ❌ Config has ${errors} error(s)\n`);
+  console.log('  Run "eamilos setup" to regenerate a valid config.\n');
+  return false;
 }
 
 export async function validateConfig(configPath: string): Promise<ValidationResult> {

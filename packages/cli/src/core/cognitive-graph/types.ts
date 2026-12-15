@@ -33,7 +33,7 @@ export const GraphNodeSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   source: GraphSourceSchema,
-  attributes: z.record(z.unknown()).default({}),
+  attributes: z.record(z.string(), z.unknown()).default({}),
 });
 export type GraphNode = z.infer<typeof GraphNodeSchema>;
 
@@ -46,7 +46,7 @@ export const GraphEdgeSchema = z.object({
   version: z.number().int().nonnegative(),
   createdAt: z.string().datetime(),
   source: GraphSourceSchema,
-  attributes: z.record(z.unknown()).default({}),
+  attributes: z.record(z.string(), z.unknown()).default({}),
 });
 export type GraphEdge = z.infer<typeof GraphEdgeSchema>;
 
@@ -59,7 +59,7 @@ export const GraphEventSchema = z.object({
   timestamp: z.string().datetime(),
   actor: z.string().min(1),
   mutationId: z.string().optional(),
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
   previousEventHash: z.string().optional(),
   hash: z.string().min(1),
 });
@@ -85,7 +85,7 @@ export const GraphMutationSchema = z.object({
   type: GraphMutationTypeSchema,
   actor: z.object({ kind: z.enum(['SYSTEM','JEV','LAYA','USER']), id: z.string().min(1) }),
   targetIds: z.array(z.string()),
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
   reason: z.string().optional(),
   createdAt: z.string().datetime(),
 });

@@ -1,0 +1,74 @@
+{
+  "environment": {
+    "node": "v20.20.2",
+    "platform": "linux",
+    "arch": "x64",
+    "cpus": 2,
+    "totalMemMb": 1983,
+    "exposeGc": true,
+    "measuredAt": "2026-12-13T09:41:33.560Z"
+  },
+  "retention": [
+    {
+      "tasks": 10,
+      "marginalMb": 0.0581,
+      "perTaskKb": 5.945
+    },
+    {
+      "tasks": 100,
+      "marginalMb": 0.1121,
+      "perTaskKb": 1.148
+    },
+    {
+      "tasks": 1000,
+      "marginalMb": 1.1488,
+      "perTaskKb": 1.176
+    },
+    {
+      "tasks": 2000,
+      "marginalMb": 2.08,
+      "perTaskKb": 1.065
+    }
+  ],
+  "timing": [
+    {
+      "tasks": 10,
+      "medianMs": 1.087
+    },
+    {
+      "tasks": 100,
+      "medianMs": 2.363
+    },
+    {
+      "tasks": 1000,
+      "medianMs": 13.224
+    },
+    {
+      "tasks": 2000,
+      "medianMs": 24.613
+    }
+  ],
+  "cpu": [
+    {
+      "work": "build+load 1000 tasks",
+      "cpuMs": 45.87
+    }
+  ],
+  "memory": {
+    "heapMb": 37.61,
+    "rssMb": 110.52,
+    "retainedMissions": 8
+  },
+  "storage": {
+    "missionFiles": 29,
+    "totalBytes": 19915146,
+    "bytesPerMission": 686729,
+    "duplicatesDetected": "not measured (content hashing across missions not performed)"
+  },
+  "growth": {
+    "10->100": 2.17,
+    "100->1000": 5.6,
+    "1000->2000": 1.86,
+    "note": "A ratio compares two points. Linear work shows a ratio near the task ratio (10x). Reporting a ratio is not reporting asymptotic complexity."
+  }
+}

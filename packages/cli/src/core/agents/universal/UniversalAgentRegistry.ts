@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { probeProcess, firstLine } from './probeProcess.js';
 import type { UniversalAgentDefinition, AgentDetectionResult, AgentHealthResult, UniversalCapabilities } from './types.js';
 import { UNIVERSAL_AGENT_CATALOG } from './catalog.js';
 import { UniversalAgentRuntime } from './AgentRuntime.js';
@@ -6,26 +6,21 @@ import { AuthenticationManager } from './AuthenticationManager.js';
 import type { UniversalAgentEventBus } from './AgentEventBus.js';
 import type { ExecutionStore } from './ExecutionStore.js';
 
-function commandExists(command: string, args: string[], timeoutMs = 3000): Promise<{ ok: boolean; version?: string; error?: string }> {
-  return new Promise((resolve) => {
-    const child = process.platform === 'win32'
-      ? spawn('cmd.exe', ['/d', '/c', command, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-      : spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = ''; let err = ''; let settled = false;
-    const finish = (result: { ok: boolean; version?: string; error?: string }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(result);
-    };
-    const timer = setTimeout(() => { try { child.kill(); } catch {} finish({ ok: false, error: 'timeout after ' + timeoutMs + 'ms' }); }, timeoutMs);
-    child.stdout?.on('data', (d: Buffer) => { out += d.toString(); });
-    child.stderr?.on('data', (d: Buffer) => { err += d.toString(); });
-    child.once('error', (e) => finish({ ok: false, error: e.message }));
-    child.once('close', (code) => finish(code === 0
-      ? { ok: true, version: (out || err).trim().split(/\r?\n/)[0] || 'installed' }
-      : { ok: false, error: err.trim() || 'exit code ' + (code ?? 'unknown') }));
-  });
+/**
+ * Probe whether an executable exists and capture its version line.
+ *
+ * Delegates to the shared bounded probe (see probeProcess.ts). The original
+ * inline implementation caused EAM-P01-DEF-005: it killed only the direct
+ * child, so a surviving grandchild held the inherited stdio pipes open and
+ * pinned the CLI process forever. Discovery must always return within its
+ * bound and never leave a process behind (MD-001 CP-06 J.5, J.6).
+ */
+async function commandExists(command: string, args: string[], timeoutMs = 3000): Promise<{ ok: boolean; version?: string; error?: string }> {
+  const result = await probeProcess(command, args, timeoutMs);
+  if (result.ok) return { ok: true, version: firstLine(result.output) || 'installed' };
+  // Preserve the exact error wording discovery surfaces to the user.
+  if (result.timedOut) return { ok: false, error: `timeout after ${timeoutMs}ms` };
+  return { ok: false, error: result.error };
 }
 
 export class UniversalAgentRegistry {
@@ -38,6 +33,14 @@ export class UniversalAgentRegistry {
   }
 
   list(): UniversalAgentDefinition[] { return [...this.definitions.values()]; }
+
+  /**
+   * Add one definition. Callers must validate first — `registerCustomHarness()` in
+   * `CustomHarnessRegistration.ts` is the only intended entry point, and it refuses to
+   * overwrite an existing id. This method deliberately does not enforce that itself, because
+   * construction with a custom definition list (§K.2) needs to seed the registry.
+   */
+  register(definition: UniversalAgentDefinition): void { this.definitions.set(definition.id, definition); }
   get(id: string): UniversalAgentDefinition | undefined { return this.definitions.get(id); }
 
   async detectOne(id: string, timeoutMs = 3000): Promise<AgentDetectionResult> {

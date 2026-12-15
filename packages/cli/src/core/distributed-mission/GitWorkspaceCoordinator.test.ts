@@ -12,7 +12,7 @@ const ops = (filesByCommit: Record<string, string[]>): GitOperations => ({
 });
 
 describe('Phase 7E Git workspace and integration authority', () => {
-  it('derives deterministic workspace identity and rejects invalid attempts', () => {
+  it('derives deterministic workspace identity and rejects invalid attempts', () => {  // P07-AC-037
     const git = new GitWorkspaceCoordinator({ baseRef: 'main', worktreeRoot: '/tmp/eamilos' });
     expect(git.allocate('m', 't', 'n', 2)).toMatchObject({
       branch: 'eamilos/mission/m/task/t/attempt-2',
@@ -34,7 +34,7 @@ describe('Phase 7E Git workspace and integration authority', () => {
     expect(plan.conflicts).toEqual([]);
   });
 
-  it('detects overlapping file ownership before mutating git', () => {
+  it('detects overlapping file ownership before mutating git', () => {  // P07-AC-037 P07-AC-096
     const git = new GitWorkspaceCoordinator({ baseRef: 'main' });
     const a = git.markReadyForIntegration(git.markActive(git.allocate('m', 'task-a', 'n1', 1)));
     const b = git.markReadyForIntegration(git.markActive(git.allocate('m', 'task-b', 'n2', 1)));
@@ -60,7 +60,7 @@ describe('Phase 7E Git workspace and integration authority', () => {
     expect(result.conflicts).toEqual([]);
   });
 
-  it('refuses cleanup while a workspace can still produce changes', async () => {
+  it('refuses cleanup while a workspace can still produce changes', async () => {  // P07-AC-096
     const git = new GitWorkspaceCoordinator({ worktreeRoot: '/tmp/eamilos' });
     const active = git.markActive(git.allocate('m', 't', 'n', 1));
     await expect(git.cleanup(active, ops({}))).rejects.toThrow('GIT_WORKSPACE_STILL_ACTIVE');

@@ -60,7 +60,7 @@ export const TaskProposalSchema = z.object({
   idempotencyKey: z.string().min(1),
   orderingAfter: z.array(z.string()).default([]),
   createdAt: z.string().datetime(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type TaskProposal = z.infer<typeof TaskProposalSchema>;
 
@@ -88,7 +88,7 @@ export const LocalPlanSchema = z.object({
   todos: z.array(LocalTodoSchema).default([]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type LocalPlan = z.infer<typeof LocalPlanSchema>;
 

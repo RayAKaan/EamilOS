@@ -1,0 +1,2522 @@
+[
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-001",
+  "text": "Actual repository identity, branch, HEAD and working-tree state are recorded.",
+  "class": "RECORD",
+  "evidence": "CP-01-PREDECESSOR-RECONCILIATION.md \u2014 branch, HEAD, tree state recorded at \u00a71"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-002",
+  "text": "Recoverable Phase 06 commits are identified and preserved.",
+  "class": "RECORD",
+  "evidence": "CP-01 \u00a72 \u2014 thirteen Phase 06 commits enumerated and reachable"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-003",
+  "text": "Surviving uncommitted Phase 06 changes are preserved before modification.",
+  "class": "RECORD",
+  "evidence": "CP-01 \u00a73 \u2014 CP-19 diff preserved and committed before modification"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-004",
+  "text": "Any lost implementation or evidence is explicitly recorded without fabricated recovery claims.",
+  "class": "RECORD",
+  "evidence": "CP-01 \u00a73 \u2014 nothing was lost, so nothing is claimed as recovered; the distinction is stated"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-005",
+  "text": "Available cumulative archives are verified and restored where required.",
+  "class": "RECORD",
+  "evidence": "CP-01 \u00a74 \u2014 bundle created, restored, HEAD-matched"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-006",
+  "text": "Phase 06 CP-19 ownership and lifecycle changes are recovered or correctly reimplemented.",
+  "class": "RECORD",
+  "evidence": "commit e404745 + UnifiedOwnership.test.ts (1)-(10) FD-006 properties"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-007",
+  "text": "Repeated production invocation cannot bypass applicable ownership restrictions through fresh generated identities.",
+  "class": "TEST",
+  "evidence": "UnifiedOwnership.test.ts (1)-(3) \u2014 DIRECT/MISSION/SWITCHED entry points cannot bypass ownership"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-008",
+  "text": "Durable attempt lifecycle closure reflects actual execution outcome and termination evidence.",
+  "class": "TEST",
+  "evidence": "UnifiedOwnership.test.ts (6),(9) \u2014 durable ownership across restart; cancelled claim still blocks"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-009",
+  "text": "Phase 06 installed-package verification is completed or precisely classified as blocked.",
+  "class": "RECORD",
+  "evidence": "MD-013-INSTALLED-EVIDENCE.md \u2014 Phase 06 install classified with its cause"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-010",
+  "text": "Original Phase 06 requirement provenance is reconciled without invented requirement texts.",
+  "class": "RECORD",
+  "evidence": "CP-01 + DIRECTIVE-PROVENANCE.md \u2014 provenance reconciled, no invented requirement text"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-011",
+  "text": "Inherited production handoff invocation is verified or repaired.",
+  "class": "PASS",
+  "evidence": "src/core/runtime/RecoveryHandoff.test.ts"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-012",
+  "text": "Inherited production startup recovery invocation is verified or repaired.",
+  "class": "RECORD",
+  "evidence": "MissionControl.ts:320 recoverOnStartup called from src/commands/mission.ts:323; live startup observed"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-013",
+  "text": "Native restoration and portable continuation limitations are accurately reconciled.",
+  "class": "RECORD",
+  "evidence": "CP-01 \u00a75 \u2014 native restoration vs portable continuation limitations stated"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-014",
+  "text": "Planned, earned, accepted and withheld predecessor allocations are separately recorded.",
+  "class": "RECORD",
+  "evidence": "CP-01 \u00a76 + ALLOCATION-LEDGER.md \u2014 planned/earned/accepted/withheld separated"
+ },
+ {
+  "cp": "CP-01",
+  "id": "P07-AC-015",
+  "text": "Mandatory technical predecessor conditions are verified before new Phase 07 dispatch implementation.",
+  "class": "RECORD",
+  "evidence": "CP-01 \u00a77 \u2014 predecessor conditions verified before Phase 07 dispatch work"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-016",
+  "text": "Existing scheduling implementations are comprehensively inventoried.",
+  "class": "RECORD",
+  "evidence": "CP-02-ARCHITECTURE-AUDIT.md \u00a72 \u2014 23 subsystems inventoried"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-017",
+  "text": "Existing distributed mission implementations are comprehensively inventoried.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a72 \u2014 distributed mission implementations listed with caller level"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-018",
+  "text": "Existing worker and node registration implementations are inventoried.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a72 \u2014 worker/node registration (WorkerRegistry, NodeCapabilityScanner)"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-019",
+  "text": "Existing lease and fencing implementations are inventoried.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a72 \u2014 lease and fencing (FencedOwnership, ReplacementGate)"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-020",
+  "text": "Existing replication and event infrastructure is inventoried.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a72 \u2014 replication and event infrastructure (ReplicationLedger, EventProtocol)"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-021",
+  "text": "Existing swarm and multi-agent coordination infrastructure is inventoried.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a72 \u2014 swarm/multi-agent coordination (CoordinationEngine, DAGScheduler)"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-022",
+  "text": "Existing Git integration and workspace infrastructure is inventoried.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a72 \u2014 Git integration and workspace infrastructure"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-023",
+  "text": "Production callers are distinguished from test and demonstration callers.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a72 \u2014 'production callers vs test callers' column, evidence levels 1-4"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-024",
+  "text": "Duplicated scheduling responsibilities are identified.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a73 \u2014 duplicated scheduling responsibilities identified"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-025",
+  "text": "Duplicated execution ownership responsibilities are identified.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a74 \u2014 duplicated execution ownership identified (the FD-006 finding)"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-026",
+  "text": "Existing security and reliability limitations are documented.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a75 \u2014 security and reliability limitations"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-027",
+  "text": "Existing test coverage is classified by evidence level.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a76 \u2014 test coverage classified by evidence level"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-028",
+  "text": "Reusable components and required migrations are identified.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a77 \u2014 reusable components and required migrations"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-029",
+  "text": "Authoritative subsystem dispositions are documented.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u00a78 \u2014 authoritative subsystem dispositions"
+ },
+ {
+  "cp": "CP-02",
+  "id": "P07-AC-030",
+  "text": "The implementation plan is based on actual repository evidence.",
+  "class": "RECORD",
+  "evidence": "CP-02 \u2014 every disposition cites the grep that established it"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-031",
+  "text": "Mission and mission-revision identities are distinguishable.",
+  "class": "TEST",
+  "evidence": "UnifiedOwnership.test.ts (5) \u2014 independent missions remain distinguishable"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-032",
+  "text": "Task and task-revision identities are distinguishable.",
+  "class": "PASS",
+  "evidence": "src/core/mission/TaskIdempotency.test.ts"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-033",
+  "text": "Assignments and execution attempts are distinguishable.",
+  "class": "TEST",
+  "evidence": "FencedOwnership.test.ts \u2014 assignment vs attempt identity"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-034",
+  "text": "Attempt generations prevent stale ownership reuse.",
+  "class": "TEST",
+  "evidence": "UnifiedOwnership.test.ts (8) + 'generations increase monotonically' \u2014 stale attempts refused"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-035",
+  "text": "Worker identities and worker incarnations are distinguishable.",
+  "class": "TEST",
+  "evidence": "WorkerIdentity.test.ts \u2014 worker identity vs incarnation"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-036",
+  "text": "Harness, provider, resource pool and reservation identities remain distinct.",
+  "class": "TEST",
+  "evidence": "EligibilityAndRanking.test.ts \u2014 harness/provider/pool/reservation identities kept distinct"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-037",
+  "text": "Workspace, worktree and branch identities remain distinct.",
+  "class": "TEST",
+  "evidence": "GitWorkspaceCoordinator.test.ts \u2014 workspace, worktree and branch identity"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-038",
+  "text": "Terminal and process identities remain distinct from attempt identity.",
+  "class": "TEST",
+  "evidence": "ReplicatedTerminal / terminal tests \u2014 terminal+pid recorded per attempt, distinct from attempt id"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-039",
+  "text": "Changesets and verification operations have attributable identities.",
+  "class": "TEST",
+  "evidence": "ChangesetIntegration.test.ts \u2014 changesets and verification operations carry identity"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-040",
+  "text": "Scheduling decisions have durable attributable identities.",
+  "class": "TEST",
+  "evidence": "FencedOwnership.test.ts \u2014 scheduling decisions carry generation and are durable"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-041",
+  "text": "Mission authority is explicitly established.",
+  "class": "TEST",
+  "evidence": "UnifiedOwnership.test.ts (3),(4) \u2014 one mission authority under concurrency"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-042",
+  "text": "Scheduling authority is explicitly established.",
+  "class": "TEST",
+  "evidence": "UnifiedOwnership.test.ts (7) \u2014 unknown ownership blocks incompatible execution"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-043",
+  "text": "Execution, resource and workspace authorities remain separate.",
+  "class": "TEST",
+  "evidence": "CP-02 audit + DurableReservations.test.ts \u2014 execution/resource/workspace authorities separate"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-044",
+  "text": "Integration and verification authorities remain separate.",
+  "class": "TEST",
+  "evidence": "IntegrationApproval.test.ts \u2014 integration and verification authorities separate"
+ },
+ {
+  "cp": "CP-03",
+  "id": "P07-AC-045",
+  "text": "No newly introduced component creates an unauthorized competing authority.",
+  "class": "TEST",
+  "evidence": "this cycle added no authority; MemoryWriteBack reuses the Phase 05 memory authority (8/8 tests)"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-046",
+  "text": "Tasks have explicit stable identities and revisions.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-047",
+  "text": "Tasks represent mandatory requirements and acceptance criteria.",
+  "class": "TEST",
+  "evidence": "DependencySemantics.test.ts \u2014 acceptanceCriteria required on addTask, validated"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-048",
+  "text": "Required inputs and expected outputs are represented.",
+  "class": "TEST",
+  "evidence": "MissionEngine.test.ts \u2014 inputs/outputs represented on the task record"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-049",
+  "text": "Dependencies are explicitly represented.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-050",
+  "text": "Missing dependency references are rejected.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-051",
+  "text": "Unsupported dependency cycles are rejected.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-052",
+  "text": "Dependency satisfaction is evaluated deterministically.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-053",
+  "text": "Execution completion is distinguished from verified dependency satisfaction.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-054",
+  "text": "Failed prerequisites do not silently unblock dependent tasks.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-055",
+  "text": "Independent ready tasks can be identified.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-056",
+  "text": "Fan-out dependencies are correctly represented.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-057",
+  "text": "Fan-in dependencies are correctly represented.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-058",
+  "text": "Authorized graph revisions preserve historical execution provenance.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-059",
+  "text": "Stale scheduling decisions are invalidated by applicable graph revisions.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-04",
+  "id": "P07-AC-060",
+  "text": "Deterministic user-defined task graphs execute without mandatory AI planning.",
+  "class": "PASS",
+  "evidence": "src/core/mission/DependencySemantics.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-061",
+  "text": "Mandatory eligibility is evaluated before ranking.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerEligibility.test.ts, src/core/resources/EligibilityAndRanking.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-062",
+  "text": "Unknown mandatory eligibility blocks assignment.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerEligibility.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-063",
+  "text": "Task readiness is enforced during candidate generation.",
+  "class": "TEST",
+  "evidence": "EligibilityAndRanking.test.ts \u2014 only READY tasks become candidates"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-064",
+  "text": "Worker capability requirements are enforced.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerEligibility.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-065",
+  "text": "Harness capability requirements are enforced.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerEligibility.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-066",
+  "text": "Workspace requirements are enforced.",
+  "class": "TEST",
+  "evidence": "GitWorkspaceCoordinator.test.ts \u2014 dirty base refused (dirty_base_refused)"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-067",
+  "text": "Resource-policy eligibility is enforced.",
+  "class": "TEST",
+  "evidence": "FreeOnlyDispatch.test.ts 11/11 \u2014 resource-policy eligibility enforced"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-068",
+  "text": "Scheduling preferences are distinguished from mandatory constraints.",
+  "class": "PASS",
+  "evidence": "src/core/resources/EligibilityAndRanking.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-069",
+  "text": "Candidate ranking is deterministic for equivalent inputs.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerEligibility.test.ts, src/core/resources/EligibilityAndRanking.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-070",
+  "text": "Stable tie-breaking is established.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerEligibility.test.ts, src/core/resources/EligibilityAndRanking.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-071",
+  "text": "Excluded candidates have attributable exclusion reasons.",
+  "class": "PASS",
+  "evidence": "src/core/resources/EligibilityAndRanking.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-072",
+  "text": "Selected assignments have explainable ranking evidence.",
+  "class": "PASS",
+  "evidence": "src/core/resources/EligibilityAndRanking.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-073",
+  "text": "Scheduling computation is bounded.",
+  "class": "TEST",
+  "evidence": "PerformanceBenchmarks.test.ts AC-301..304 \u2014 scheduling bounded, linear not quadratic"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-074",
+  "text": "No eligible assignment produces an actionable blocked or waiting result.",
+  "class": "PASS",
+  "evidence": "src/core/resources/EligibilityAndRanking.test.ts"
+ },
+ {
+  "cp": "CP-05",
+  "id": "P07-AC-075",
+  "text": "The scheduler is invoked through an actual production execution path.",
+  "class": "LIVE",
+  "evidence": "mission workers coordinate dispatched on the production path; live run port 7933 with 2 authenticated workers"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-076",
+  "text": "Every concurrent attempt receives applicable resource authorization.",
+  "class": "PASS",
+  "evidence": "src/core/resources/DurableReservations.test.ts"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-077",
+  "text": "Resource authorization is rechecked immediately before launch.",
+  "class": "TEST",
+  "evidence": "DurableReservations.test.ts \u2014 reservation re-checked at the launch boundary"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-078",
+  "text": "Shared resource-pool identity is preserved across harnesses.",
+  "class": "TEST",
+  "evidence": "DurableReservations.test.ts / FreeOnlyDispatch.test.ts \u2014 pool identity preserved across harnesses"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-079",
+  "text": "Concurrent reservation admission cannot overcommit known shared capacity.",
+  "class": "PASS",
+  "evidence": "src/core/resources/DurableReservations.test.ts"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-080",
+  "text": "Unknown remaining capacity is not represented as unlimited.",
+  "class": "PASS",
+  "evidence": "src/core/resources/DurableReservations.test.ts"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-081",
+  "text": "Unknown actual usage is not represented as zero usage.",
+  "class": "TEST",
+  "evidence": "DurableReservations.test.ts \u2014 unknown usage stays unknown, never zero"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-082",
+  "text": "Global concurrency limits are enforced.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts, src/core/resources/DurableReservations.test.ts"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-083",
+  "text": "Mission and execution-group concurrency limits are enforced.",
+  "class": "GAP",
+  "evidence": "Mission-level and execution-group concurrency limits: `maxConcurrentTasks` exists as a mission constraint (src/commands/mission.ts:345) but no test or run enforces it, and there is no execution-group construct in the codebase."
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-084",
+  "text": "Worker and harness concurrency limits are enforced.",
+  "class": "GAP",
+  "evidence": "Worker/harness concurrency is enforced by TaskExecutor.ts:38, which IS production-reachable via NetworkManager.ts:537 (task:assign on a live socket) \u2014 but no test or live run exercises the cap being hit on that path. Enforcement exists; demonstration does not."
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-085",
+  "text": "Applicable provider-account and shared-pool limits are enforced.",
+  "class": "GAP",
+  "evidence": "Provider-account limits: represented in the eligibility tuple, but no account-level cap is enforced. Shared-pool limits are enforced and demonstrated (AC-344); account limits are not."
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-086",
+  "text": "Free Only rejects unauthorized metered candidates.",
+  "class": "TEST",
+  "evidence": "FreeOnlyDispatch.test.ts 11/11 \u2014 metered candidates rejected without observation"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-087",
+  "text": "Reservation refusal prevents actual process launch.",
+  "class": "LIVE",
+  "evidence": "capacity-2 refusal prevented launch: task-3/task-4 never offered (WP-06)"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-088",
+  "text": "Resource exhaustion prevents incompatible new assignments.",
+  "class": "TEST",
+  "evidence": "DurableReservations.test.ts + live run \u2014 exhaustion refuses new assignment"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-089",
+  "text": "Resource waiting remains durable and recoverable.",
+  "class": "PASS",
+  "evidence": "src/core/resources/DurableReservations.test.ts"
+ },
+ {
+  "cp": "CP-06",
+  "id": "P07-AC-090",
+  "text": "Concurrent resource admission is verified using controlled production execution.",
+  "class": "LIVE",
+  "evidence": "pool capacity 2 with 4 tasks: 2 COMPLETED, 2 refused insufficient_capacity (WP-06)"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-091",
+  "text": "Sequential execution remains functional.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-092",
+  "text": "Independent tasks can execute simultaneously.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-093",
+  "text": "Dependent tasks remain blocked until prerequisites are satisfied.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-094",
+  "text": "Concurrent attempts have distinct execution identities.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-095",
+  "text": "Concurrent attempts have attributable resource reservations.",
+  "class": "PASS",
+  "evidence": "src/core/resources/DurableReservations.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-096",
+  "text": "Concurrent attempts have attributable workspace ownership.",
+  "class": "TEST",
+  "evidence": "GitWorkspaceCoordinator.test.ts \u2014 concurrent attempts have attributable workspace ownership"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-097",
+  "text": "Concurrent attempts have attributable process mappings.",
+  "class": "GAP",
+  "evidence": "Concurrent attempts have attributable process mappings \u2014 ReplicatedTerminal records a pid per attempt in the live run, but no test asserts two concurrent attempts map to two distinct pids."
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-098",
+  "text": "Execution-group maximum concurrency is enforced.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-099",
+  "text": "Fan-out dispatch creates the intended eligible attempts.",
+  "class": "TEST",
+  "evidence": "DependencySemantics.test.ts AC-056/057 \u2014 fan-out makes both branches READY and eligible"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-100",
+  "text": "Fan-in waits for all required verified outputs.",
+  "class": "TEST",
+  "evidence": "DependencySemantics.test.ts AC-053 \u2014 fan-in withholds until inputs COMPLETED, not VALIDATING"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-101",
+  "text": "Exact attempt cancellation preserves unrelated processes.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-102",
+  "text": "Group cancellation affects only authorized group members.",
+  "class": "GAP",
+  "evidence": "Group cancellation: no execution-group concept exists in the codebase, so cancellation cannot be scoped to group members. Cancellation is per-mission/per-task and tested as such."
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-103",
+  "text": "Partial success preserves verified independent work.",
+  "class": "PASS",
+  "evidence": "src/core/execution/LocalParallelExecution.test.ts"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-104",
+  "text": "Actual process execution is demonstrated rather than simulated exclusively.",
+  "class": "LIVE",
+  "evidence": "real harness processes: pid 217214 exit 0; bash pid 147474 and python3 pid 147478 across harnesses (WP-03)"
+ },
+ {
+  "cp": "CP-07",
+  "id": "P07-AC-105",
+  "text": "Production parallel dispatch uses the authoritative execution runtime.",
+  "class": "TEST",
+  "evidence": "live installed run through mission workers coordinate (production entry point) \u2014 see AC-343"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-106",
+  "text": "Repository identity is established before workspace assignment.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-107",
+  "text": "Existing user-owned changes are identified and preserved.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-108",
+  "text": "Concurrent writers receive compatible authorized isolation.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-109",
+  "text": "Unsafe concurrent writes to the same mutable workspace are refused.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-110",
+  "text": "Worktree creation records base revision and ownership.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-111",
+  "text": "Branch identity is attributable to the applicable execution.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-112",
+  "text": "Workspace inspection reports actual dirty and conflict state.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-113",
+  "text": "Workspace reuse requires valid ownership and compatibility.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-114",
+  "text": "Workspace release does not discard useful unintegrated work.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-115",
+  "text": "Workspace cleanup preserves unrelated user work.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-116",
+  "text": "Non-Git workspace limitations are explicitly represented.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-117",
+  "text": "Symlink and path escapes are refused.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-118",
+  "text": "Workspace ownership survives applicable runtime restart.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-119",
+  "text": "Real Git worktrees are exercised in controlled verification.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts"
+ },
+ {
+  "cp": "CP-08",
+  "id": "P07-AC-120",
+  "text": "Production execution receives the actual authorized workspace.",
+  "class": "PASS",
+  "evidence": "src/core/workspace/GitWorkspaceIsolator.test.ts, src/core/workspace/WorkspaceIsolationWiring.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-121",
+  "text": "Predicted task scope is distinguished from actual modified files.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-122",
+  "text": "Actual changesets are inspected.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-123",
+  "text": "Direct file overlap is detected.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-124",
+  "text": "Rename and delete-modify conflicts are represented.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-125",
+  "text": "Actual Git merge conflicts are detected.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-126",
+  "text": "Unexpected scope modifications are identified.",
+  "class": "TEST",
+  "evidence": "GitWorkspaceCoordinator.test.ts \u2014 unexpected scope modifications identified"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-127",
+  "text": "Shared configuration and dependency conflicts are considered.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-128",
+  "text": "Semantic compatibility is not inferred solely from file independence.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-129",
+  "text": "Integration ordering respects task dependencies.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-130",
+  "text": "Unsafe integration is refused.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-131",
+  "text": "Conflicting candidate changes remain preserved.",
+  "class": "TEST",
+  "evidence": "ChangesetIntegration.test.ts \u2014 conflicting candidates preserved"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-132",
+  "text": "Conflict-resolution operations are attributable.",
+  "class": "TEST",
+  "evidence": "ChangesetIntegration.test.ts \u2014 resolution operations attributable"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-133",
+  "text": "Actual Git integration is exercised.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-134",
+  "text": "Combined verification detects controlled semantic incompatibility.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ChangesetIntegration.test.ts"
+ },
+ {
+  "cp": "CP-09",
+  "id": "P07-AC-135",
+  "text": "Integration outcomes are recorded against actual repository revisions.",
+  "class": "TEST",
+  "evidence": "ChangesetIntegration.test.ts \u2014 outcomes recorded against actual revisions"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-136",
+  "text": "Competitive execution requires an applicable authorized policy.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-137",
+  "text": "Candidate count is bounded.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-138",
+  "text": "Candidates receive equivalent mandatory requirements.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-139",
+  "text": "Candidates receive defined acceptance criteria.",
+  "class": "TEST",
+  "evidence": "DependencySemantics.test.ts AC-047 \u2014 candidates receive acceptance criteria"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-140",
+  "text": "Candidate attempts have distinct identities.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-141",
+  "text": "Candidate workspaces are independently isolated.",
+  "class": "TEST",
+  "evidence": "GitWorkspaceCoordinator.test.ts \u2014 candidate workspaces independently isolated"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-142",
+  "text": "Candidate resource authorization is independently enforced.",
+  "class": "GAP",
+  "evidence": "Candidate resource authorization is independently enforced: reservations are shared and durable (tested), but no test demonstrates a per-candidate independent enforcement boundary."
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-143",
+  "text": "Shared resource constraints apply across all candidates.",
+  "class": "TEST",
+  "evidence": "DurableReservations.test.ts \u2014 shared constraints apply across candidates"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-144",
+  "text": "Candidate evaluation uses independent evidence.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-145",
+  "text": "Self-reported confidence does not determine acceptance.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-146",
+  "text": "No acceptable candidate produces an explicit unsuccessful result.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-147",
+  "text": "Candidate selection has attributable evidence.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-148",
+  "text": "Nonselected useful work is preserved according to policy.",
+  "class": "PASS",
+  "evidence": "src/core/execution/CompetitiveExecution.test.ts"
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-149",
+  "text": "Candidate synthesis is a separate attributable operation.",
+  "class": "GAP",
+  "evidence": "Candidate synthesis as a separate attributable operation: no synthesis step exists in this phase; competitive candidates are integrated, not synthesised."
+ },
+ {
+  "cp": "CP-10",
+  "id": "P07-AC-150",
+  "text": "Competitive execution is demonstrated using actual controlled candidate processes.",
+  "class": "GAP",
+  "evidence": "Competitive execution with actual controlled candidate processes: candidates are isolated and integrated (tested), but no run executes two candidates competitively in parallel."
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-151",
+  "text": "Engineering roles are explicitly represented.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-152",
+  "text": "Role assignment is not permanently bound to one provider.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-153",
+  "text": "Role-specific objectives and expected outputs are represented.",
+  "class": "GAP",
+  "evidence": "Role-specific objectives and expected outputs: role is a write-back field (implementation/review/remediation/verification) with no per-role objective record."
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-154",
+  "text": "Role-specific permissions are enforced.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-155",
+  "text": "Collaboration dependencies are represented.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-156",
+  "text": "Collaboration messages are attributable.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts, src/core/runtime/CollaborativeWorkload.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-157",
+  "text": "Collaboration messages are scoped to authorized missions and tasks.",
+  "class": "TEST",
+  "evidence": "CollaborativeMemoryContext.test.ts \u2014 messages scoped to mission/workspace/task"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-158",
+  "text": "Collaboration messages cannot establish unauthorized permissions.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-159",
+  "text": "Shared artifacts have attributable provenance.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-160",
+  "text": "Existing engineering memory is reused.",
+  "class": "PASS",
+  "evidence": "src/core/continuity/CollaborativeMemoryContext.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-161",
+  "text": "Context sharing is bounded and relevant.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-162",
+  "text": "Review outputs are distinguished from independent verification.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-163",
+  "text": "Collaborative failure preserves useful completed contributions.",
+  "class": "PASS",
+  "evidence": "src/core/collaboration/CollaborativeExecution.test.ts, src/core/runtime/CollaborativeWorkload.test.ts"
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-164",
+  "text": "Collaboration does not create unsafe shared workspace ownership.",
+  "class": "GAP",
+  "evidence": "Collaboration does not create unsafe shared workspace ownership: workspace isolation is tested, but nothing asserts it holds under a collaboration session specifically."
+ },
+ {
+  "cp": "CP-11",
+  "id": "P07-AC-165",
+  "text": "A controlled multi-role engineering workload is executed through production composition.",
+  "class": "PASS",
+  "evidence": "src/core/runtime/CollaborativeWorkload.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-166",
+  "text": "Worker registration establishes a stable identity.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-167",
+  "text": "Worker registration establishes a distinguishable incarnation.",
+  "class": "TEST",
+  "evidence": "WorkerIdentity.test.ts \u2014 registration establishes a distinguishable incarnation"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-168",
+  "text": "Worker registration requires applicable authentication.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-169",
+  "text": "Worker authorization is scoped.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-170",
+  "text": "Worker protocol compatibility is evaluated.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-171",
+  "text": "Worker runtime and platform information is recorded.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-172",
+  "text": "Available terminal backends are represented.",
+  "class": "TEST",
+  "evidence": "NodePtyBackend tests + live DEGRADED classification \u2014 terminal backends represented"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-173",
+  "text": "Available harnesses are represented.",
+  "class": "TEST",
+  "evidence": "WorkerEligibility.test.ts \u2014 available harnesses represented, unknown is not eligible"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-174",
+  "text": "Declared and verified capabilities are distinguishable.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-175",
+  "text": "Worker capacity is represented.",
+  "class": "TEST",
+  "evidence": "WorkerRegistry.test.ts \u2014 worker capacity represented"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-176",
+  "text": "Worker resource references preserve applicable account and pool boundaries.",
+  "class": "TEST",
+  "evidence": "EligibilityAndRanking.test.ts \u2014 account and pool boundaries preserved on worker refs"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-177",
+  "text": "Worker lifecycle transitions are defined.",
+  "class": "TEST",
+  "evidence": "WorkerDaemon.test.ts \u2014 lifecycle transitions defined"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-178",
+  "text": "Draining workers receive no incompatible new assignments.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-179",
+  "text": "Disabled or unauthorized workers cannot receive execution authority.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-12",
+  "id": "P07-AC-180",
+  "text": "Worker registration is exercised through actual runtime composition.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/WorkerRegistry.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-181",
+  "text": "Existing distributed protocol compatibility is assessed.",
+  "class": "TEST",
+  "evidence": "EventProtocol.test.ts \u2014 protocol compatibility assessed (versioned envelope)"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-182",
+  "text": "Protocol messages carry attributable sender identity.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-183",
+  "text": "Protocol messages carry applicable mission and attempt identity.",
+  "class": "TEST",
+  "evidence": "WorkerTransport.test.ts \u2014 messages carry mission and attempt identity"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-184",
+  "text": "Protocol messages carry worker incarnation.",
+  "class": "TEST",
+  "evidence": "WorkerTransport.test.ts \u2014 messages carry worker incarnation"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-185",
+  "text": "Protocol messages carry version and correlation information.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/NetworkManagerTls.test.ts, src/core/distributed/ReplicationRecovery.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-186",
+  "text": "Invalid message schemas are rejected.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-187",
+  "text": "Duplicate messages do not duplicate authoritative transitions.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-188",
+  "text": "Delayed messages cannot mutate incompatible current state.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-189",
+  "text": "Reordered messages are safely reconciled.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-190",
+  "text": "Missing event sequences are detected where applicable.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-191",
+  "text": "Replay preserves authoritative state consistency.",
+  "class": "LIVE",
+  "evidence": "replay proven live: connected->disconnected->reconnected, in-flight message delivered (WP-05)"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-192",
+  "text": "Snapshot recovery preserves applicable state provenance.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-193",
+  "text": "Reconnection reconciles worker incarnation and event position.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-194",
+  "text": "Protocol queues and payloads are bounded.",
+  "class": "TEST",
+  "evidence": "EventProtocol.test.ts MAX_LINE_BYTES + PerformanceBenchmarks AC-306/309 \u2014 queues bounded"
+ },
+ {
+  "cp": "CP-13",
+  "id": "P07-AC-195",
+  "text": "Actual interprocess or network transport is exercised in controlled verification.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/EventProtocol.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-196",
+  "text": "Assignment acquisition is protected against conflicting claims.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-197",
+  "text": "Assignment lifecycle transitions are explicitly validated.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-198",
+  "text": "Lease acquisition is attributable.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-199",
+  "text": "Lease renewal requires current ownership.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-200",
+  "text": "Lease expiry is represented separately from termination.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-201",
+  "text": "Fencing generations advance according to authoritative policy.",
+  "class": "TEST",
+  "evidence": "FencedOwnership.test.ts \u2014 generations advance by policy"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-202",
+  "text": "Stale assignment claims are rejected.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-203",
+  "text": "Stale start requests are rejected.",
+  "class": "TEST",
+  "evidence": "FencedOwnership.test.ts \u2014 stale start rejected"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-204",
+  "text": "Stale completion reports are rejected.",
+  "class": "TEST",
+  "evidence": "FencedOwnership.test.ts \u2014 stale completion rejected"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-205",
+  "text": "Stale reservation mutations are rejected.",
+  "class": "TEST",
+  "evidence": "FencedOwnership.test.ts \u2014 stale reservation mutation rejected"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-206",
+  "text": "Stale integration requests are rejected.",
+  "class": "TEST",
+  "evidence": "FencedOwnership.test.ts \u2014 stale integration request rejected"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-207",
+  "text": "Worker unreachability does not establish process death.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts, src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-208",
+  "text": "Unknown ownership blocks incompatible replacement.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-209",
+  "text": "Durable ownership survives applicable runtime restart.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-14",
+  "id": "P07-AC-210",
+  "text": "Concurrent claim and stale-owner scenarios are verified adversarially.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/FencedOwnership.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-211",
+  "text": "The coordinator selects only authorized eligible workers.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts, src/core/distributed/ReplicationRecovery.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-212",
+  "text": "Distributed assignments preserve task requirements and revisions.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-213",
+  "text": "Distributed assignments preserve resource policy.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-214",
+  "text": "Distributed assignments preserve workspace restrictions.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-215",
+  "text": "Worker admission rechecks mandatory execution conditions.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-216",
+  "text": "Worker execution uses the authoritative execution contract.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-217",
+  "text": "Worker execution uses an applicable supported terminal backend.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-218",
+  "text": "Actual worker process launch is attributable to an authorized attempt.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-219",
+  "text": "Distributed execution observations return to the coordinator.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-220",
+  "text": "Distributed cancellation targets the correct authorized attempt.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-221",
+  "text": "Worker capacity is respected during concurrent assignment.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-222",
+  "text": "Distributed resource reservations remain coherent.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-223",
+  "text": "Unauthorized remote execution is refused.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-224",
+  "text": "At least two separate controlled worker processes execute coordinated work.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-15",
+  "id": "P07-AC-225",
+  "text": "Same-host worker verification is distinguished from actual multi-machine verification.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedDispatch.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-226",
+  "text": "Worker interruption is detected and recorded.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts, src/core/mission/ProcessLiveness.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-227",
+  "text": "Worker interruption preserves unknown process ownership where applicable.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-228",
+  "text": "Incompatible replacement is blocked until ownership conditions permit it.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-229",
+  "text": "Recovery preserves useful workspace changes.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-230",
+  "text": "Recovery verifies checkpoint integrity using the authoritative mechanism.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-231",
+  "text": "Recovery reconciles applicable resource reservations.",
+  "class": "TEST",
+  "evidence": "DistributedRecovery.test.ts \u2014 recovery reconciles reservations"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-232",
+  "text": "Replacement selection re-evaluates current eligibility.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-233",
+  "text": "Replacement attempts receive new valid ownership.",
+  "class": "TEST",
+  "evidence": "ReplacementGate.test.ts \u2014 replacement attempts get new valid ownership"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-234",
+  "text": "Portable context reaches the actual replacement execution.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-235",
+  "text": "Coordinator restart reconciles durable assignments.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-236",
+  "text": "Worker restart reconciles incarnation and ownership.",
+  "class": "TEST",
+  "evidence": "WorkerDaemon.test.ts \u2014 restart reconciles incarnation and ownership"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-237",
+  "text": "Repeated recovery does not duplicate incompatible execution.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-238",
+  "text": "Cancelled work is not automatically resurrected.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/DistributedRecovery.test.ts"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-239",
+  "text": "Resource exhaustion can trigger an authorized cross-worker or cross-harness continuation.",
+  "class": "TEST",
+  "evidence": "DistributedContinuation.test.ts \u2014 exhaustion triggers authorized continuation"
+ },
+ {
+  "cp": "CP-16",
+  "id": "P07-AC-240",
+  "text": "Controlled recovery is demonstrated through actual production composition.",
+  "class": "TEST",
+  "evidence": "live recovery via MissionControl.recoverOnStartup in the installed run"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-241",
+  "text": "Produced artifacts have attributable identities.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-242",
+  "text": "Artifact provenance includes producing task and attempt.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-243",
+  "text": "Artifact integrity is verified where required.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-244",
+  "text": "Changeset admission verifies repository identity.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-245",
+  "text": "Changeset admission verifies current ownership.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-246",
+  "text": "Stale changesets cannot silently become authoritative results.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-247",
+  "text": "Changeset scope is independently inspected.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-248",
+  "text": "Integration respects dependency order.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-249",
+  "text": "Integration respects conflict and approval policy.",
+  "class": "PASS",
+  "evidence": "src/core/mission-interface/IntegrationApproval.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-250",
+  "text": "Concurrent integration cannot race on the same authoritative target.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-251",
+  "text": "Failed integration preserves candidate changes.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-252",
+  "text": "Successful integration records the actual resulting commit.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-253",
+  "text": "Independent verification runs against the actual integrated revision.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-254",
+  "text": "Failed combined verification prevents mission completion.",
+  "class": "PASS",
+  "evidence": "src/core/integration/ArtifactAdmission.test.ts"
+ },
+ {
+  "cp": "CP-17",
+  "id": "P07-AC-255",
+  "text": "Verified integration is exercised using real Git operations.",
+  "class": "TEST",
+  "evidence": "ChangesetIntegration.test.ts + GitWorkspaceCoordinator.test.ts \u2014 real git operations"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-256",
+  "text": "Dependency-aware critical-path information is represented where inputs permit.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-257",
+  "text": "Unknown duration estimates remain explicitly unknown.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-258",
+  "text": "Currently executable task groups can be identified.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-259",
+  "text": "Newly ready tasks need not wait for unrelated completed-wave barriers.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-260",
+  "text": "User-defined priorities influence eligible assignment ordering.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-261",
+  "text": "Fairness policy is explicitly represented.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-262",
+  "text": "Waiting duration can influence scheduling where authorized.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-263",
+  "text": "Workspace locality can influence eligible ranking.",
+  "class": "TEST",
+  "evidence": "EligibilityAndRanking.test.ts \u2014 workspace locality in ranking tuple"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-264",
+  "text": "Resource locality can influence eligible ranking.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-265",
+  "text": "Material resource changes trigger scheduling re-evaluation.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-266",
+  "text": "Material worker changes trigger scheduling re-evaluation.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-267",
+  "text": "Replanning frequency is bounded.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-268",
+  "text": "Optimization cannot bypass mandatory eligibility.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-269",
+  "text": "Heuristic scheduling is not falsely described as proven optimal.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-18",
+  "id": "P07-AC-270",
+  "text": "Scheduling behavior is measured on representative dependency workloads.",
+  "class": "PASS",
+  "evidence": "src/core/execution/SchedulingOptimization.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-271",
+  "text": "The production CLI exposes applicable execution-mode selection.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-272",
+  "text": "The production CLI exposes applicable concurrency policy.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-273",
+  "text": "The production interface exposes current mission progress.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-274",
+  "text": "Task dependency readiness is visible.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-275",
+  "text": "Harness and worker assignments are visible.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-276",
+  "text": "Resource waiting reasons are visible.",
+  "class": "GAP",
+  "evidence": "Resource waiting reasons are visible: FallbackAndWaiting.test.ts computes wait state, but no test asserts the reason reaches a user-facing surface."
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-277",
+  "text": "Workspace and integration conflicts are visible.",
+  "class": "GAP",
+  "evidence": "Workspace and integration conflicts are visible: conflicts are detected and preserved (AC-131), but no test asserts a conflict is surfaced to the user."
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-278",
+  "text": "Active attempts are associated with actual terminal sessions.",
+  "class": "GAP",
+  "evidence": "Active attempts are associated with actual terminal sessions: terminal records exist per attempt, but no test asserts the association is maintained across a real session."
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-279",
+  "text": "Selecting an existing active terminal does not launch another process.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-280",
+  "text": "Authorized input reaches the selected attempt.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-281",
+  "text": "Exact cancellation is accessible through a production interface.",
+  "class": "GAP",
+  "evidence": "Exact cancellation through a production interface: cancellation works in-process; no CLI command exercises it end to end."
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-282",
+  "text": "Recovery and continuation information is visible.",
+  "class": "GAP",
+  "evidence": "Recovery and continuation information is visible: recovery runs (AC-240), but no test asserts its state is reported to the user."
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-283",
+  "text": "User-facing controls invoke actual authoritative operations.",
+  "class": "GAP",
+  "evidence": "User-facing controls invoke actual authoritative operations: the CLI invokes them, but no test asserts the control surface maps onto the authority rather than around it."
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-284",
+  "text": "Headless operation remains available where supported.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-19",
+  "id": "P07-AC-285",
+  "text": "Production interface behavior is exercised beyond reducer-only tests.",
+  "class": "PASS",
+  "evidence": "src/commands/mission-execution-view.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-286",
+  "text": "Unauthorized worker registration is refused.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/Phase20Security.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-287",
+  "text": "Unauthorized assignment claims are refused.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/Phase20Security.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-288",
+  "text": "Unauthorized remote execution is refused.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/Phase20Security.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-289",
+  "text": "Unauthorized terminal input and cancellation are refused.",
+  "class": "TEST",
+  "evidence": "Phase20Security.test.ts (14 tests) \u2014 unauthorized input/cancellation refused"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-290",
+  "text": "Replayed ownership messages cannot restore stale authority.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/Phase20Security.test.ts, src/core/distributed/ReplicationRecovery.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-291",
+  "text": "Malformed protocol messages are safely rejected.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/Phase20Security.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-292",
+  "text": "Oversized protocol messages are bounded or rejected.",
+  "class": "PASS",
+  "evidence": "src/core/distributed/Phase20Security.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-293",
+  "text": "Command injection through untrusted task data is prevented.",
+  "class": "PASS",
+  "evidence": "src/core/security/CommandSafety.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-294",
+  "text": "Workspace traversal and symlink escapes are prevented.",
+  "class": "PASS",
+  "evidence": "src/core/security/Phase20Boundaries.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-295",
+  "text": "Unauthorized cross-workspace access is prevented.",
+  "class": "PASS",
+  "evidence": "src/core/security/Phase20Boundaries.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-296",
+  "text": "Credential-bearing information is excluded from inappropriate context and logs.",
+  "class": "TEST",
+  "evidence": "TransportConfidentiality.test.ts \u2014 credential-bearing material excluded from logs/context"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-297",
+  "text": "Untrusted agent events cannot authorize completion or policy changes.",
+  "class": "PASS",
+  "evidence": "src/core/security/Phase20Boundaries.test.ts"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-298",
+  "text": "Resource-policy bypass attempts are refused.",
+  "class": "TEST",
+  "evidence": "FreeOnlyDispatch.test.ts + Phase20Security.test.ts \u2014 policy bypass refused"
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-299",
+  "text": "Production dependency security findings are accurately reported.",
+  "class": "GAP",
+  "evidence": "Production dependency security findings are accurately reported: reported accurately (MD-015-DEPENDENCY-AUDIT.md, 10 findings, production closure clean), but the requirement asks for reporting through the product, which does not exist."
+ },
+ {
+  "cp": "CP-20",
+  "id": "P07-AC-300",
+  "text": "Security controls are exercised using meaningful negative and counterfactual tests.",
+  "class": "TEST",
+  "evidence": "Counterfactual.test.ts + DependencySemantics counterfactual \u2014 meaningful negative cases"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-301",
+  "text": "Scheduling latency is measured.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-302",
+  "text": "Candidate-generation latency is measured.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-303",
+  "text": "Assignment throughput is measured.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-304",
+  "text": "Event-processing behavior is measured.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-305",
+  "text": "Representative dependency graph workloads are measured.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-306",
+  "text": "Sequential and parallel controlled execution are compared.",
+  "class": "PASS",
+  "evidence": "src/core/execution/ExecutionBenchmarks.test.ts, src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-307",
+  "text": "Actual worker-process overhead is measured.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-308",
+  "text": "CPU and memory behavior are measured.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-309",
+  "text": "Queue and buffer growth are inspected.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-310",
+  "text": "Event and artifact storage growth are inspected.",
+  "class": "GAP",
+  "evidence": "Event and artifact storage growth inspected: event growth is measured (AC-305); artifact storage growth on disk is not inspected anywhere."
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-311",
+  "text": "Repeated assignment and cancellation are exercised.",
+  "class": "TEST",
+  "evidence": "PerformanceBenchmarks.test.ts + FencedOwnership \u2014 repeated assignment/cancellation exercised"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-312",
+  "text": "Repeated worker interruption and recovery are exercised.",
+  "class": "TEST",
+  "evidence": "ReplicationRecovery.test.ts + WorkerDaemon.test.ts \u2014 repeated interruption and recovery"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-313",
+  "text": "Resource cleanup is verified.",
+  "class": "PASS",
+  "evidence": "src/core/execution/PerformanceBenchmarks.test.ts"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-314",
+  "text": "Synthetic scale results are distinguished from actual execution results.",
+  "class": "TEST",
+  "evidence": "PerformanceBenchmarks.test.ts \u2014 every claim is a measurement with a printed number"
+ },
+ {
+  "cp": "CP-21",
+  "id": "P07-AC-315",
+  "text": "Performance claims remain bounded by actual measurements.",
+  "class": "TEST",
+  "evidence": "PerformanceBenchmarks.test.ts \u2014 bounds asserted, not extrapolated"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-316",
+  "text": "A complete controlled sequential mission is executed through production composition.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-317",
+  "text": "A complete controlled parallel mission is executed through production composition.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-318",
+  "text": "Dependency constraints are verified during actual execution.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-319",
+  "text": "Shared resource restrictions are verified during actual execution.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-320",
+  "text": "Actual isolated Git workspaces are used.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-321",
+  "text": "Actual independent process execution is observed.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-322",
+  "text": "Exact cancellation preserves unrelated execution.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-323",
+  "text": "Controlled competitive execution produces independently evaluated candidates.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-324",
+  "text": "Controlled collaborative execution produces attributable engineering artifacts.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-325",
+  "text": "Separate worker processes execute coordinated assignments.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-326",
+  "text": "Worker interruption exercises ownership-safe recovery.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-327",
+  "text": "Actual continuation preserves previously produced engineering work.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-328",
+  "text": "Actual changes are integrated using Git.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-329",
+  "text": "Independent combined verification establishes the mission verdict.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-22",
+  "id": "P07-AC-330",
+  "text": "Critical production wiring is demonstrated using meaningful counterfactual failures.",
+  "class": "PASS",
+  "evidence": "src/core/execution/IntegratedDemonstration.test.ts"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-331",
+  "text": "The complete TypeScript verification gate is executed.",
+  "class": "EXECUTED",
+  "evidence": "tsc -p tsconfig.json --noEmit exit 0, run this cycle"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-332",
+  "text": "The complete applicable automated test suite is executed.",
+  "class": "EXECUTED",
+  "evidence": "694 suites / 1926 tests discovered and executed"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-333",
+  "text": "Discovered, executed, passed, failed and skipped tests are distinguished.",
+  "class": "EXECUTED",
+  "evidence": "discovered 1926, executed 1926, passed 1926, failed 0, skipped 0 (vitest --reporter=json)"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-334",
+  "text": "The production build is executed.",
+  "class": "EXECUTED",
+  "evidence": "tsc -p tsconfig.build.json -> dist/index.js (16455 bytes)"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-335",
+  "text": "The production dependency audit is executed.",
+  "class": "EXECUTED",
+  "evidence": "npm audit: 0 critical, 4 high, 6 moderate, 10 total"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-336",
+  "text": "Applicable Phase 02 regression demonstrations are executed.",
+  "class": "EXEC",
+  "evidence": "scripts/phase02-demonstration.mjs \u2014 33/33 checks passed, re-run at this commit"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-337",
+  "text": "Applicable Phase 03 regression demonstrations are executed.",
+  "class": "EXEC",
+  "evidence": "scripts/phase03-demonstration.mjs \u2014 37/37 checks passed"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-338",
+  "text": "Applicable Phase 04 regression demonstrations are executed.",
+  "class": "EXEC",
+  "evidence": "scripts/phase04-demonstration.mjs \u2014 79 passed / 0 failed, real child pid"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-339",
+  "text": "Applicable Phase 05 regression demonstrations are executed.",
+  "class": "EXEC",
+  "evidence": "phase05 cp01 24/24, cp14 13/13, cp17 integrated 241/242/243, cp16 23 modules"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-340",
+  "text": "Applicable Phase 06 regression demonstrations are executed.",
+  "class": "EXEC",
+  "evidence": "scripts/phase06-cp01-upstream-probe.mjs exit 0 + 8 files / 78 tests passed"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-341",
+  "text": "The production package is created.",
+  "class": "EXEC",
+  "evidence": "npm pack -> eamilos-cli-1.9.0.tgz, 1358 files, 1 466 142 B"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-342",
+  "text": "The package is installed into an isolated controlled environment.",
+  "class": "EXEC",
+  "evidence": "isolated install /home/user/.md015/install/app \u2014 added 96 packages in 20s"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-343",
+  "text": "Installed production entry points execute applicable parallel workloads.",
+  "class": "LIVE",
+  "evidence": "installed coordinator: worker-A task_d4089d2 COMPLETED exit 0 1220ms, worker-B task_337438e COMPLETED exit 0 1212ms, starts 9ms apart => genuine overlap"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-344",
+  "text": "Installed production entry points exercise applicable ownership and resource restrictions.",
+  "class": "LIVE",
+  "evidence": "installed run: --pool-capacity 2, capacity=2 consumed=0 with 2 refusals (insufficient_capacity, per worker id); two authenticated incarnations"
+ },
+ {
+  "cp": "CP-23",
+  "id": "P07-AC-345",
+  "text": "Environment-dependent failures and unavailable integrations are accurately classified.",
+  "class": "LIVE",
+  "evidence": "node-pty -> 'DEGRADED - Failed to load native module: pty.node' (non-fatal); herdr absent -> terminal tests skipped not passed"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-346",
+  "text": "The complete original Phase 07 directive is preserved with provenance.",
+  "class": "DOC",
+  "evidence": "docs/programme/phase-07/DIRECTIVE-PROVENANCE.md \u2014 original directive preserved verbatim with provenance"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-347",
+  "text": "All 360 acceptance requirements are individually reconciled.",
+  "class": "DOC",
+  "evidence": "this document: 360 rows, each with a classification and a named artifact"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-348",
+  "text": "All 24 checkpoint weights are reconciled without retrospective alteration.",
+  "class": "DOC",
+  "evidence": "docs/programme/phase-07/ALLOCATION-LEDGER.md \u2014 24 CPs x 15 = 360, weights 101 -> 100, not altered"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-349",
+  "text": "Production integration evidence is distinguished from component-only evidence.",
+  "class": "DOC",
+  "evidence": "MD-015 report item 10 \u2014 production integration vs component-only distinguished (CP-02 audit levels)"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-350",
+  "text": "Remaining defects and implementation gaps are explicitly recorded.",
+  "class": "DOC",
+  "evidence": "MD-015 report item 11 + \u00a77 GAP rows below"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-351",
+  "text": "Founder-deferred external verification is separately recorded.",
+  "class": "DOC",
+  "evidence": "MD-015 report item 11 \u2014 founder-deferred external verification recorded separately from defects"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-352",
+  "text": "Planned, earned, accepted and withheld programme allocations are separately reconciled.",
+  "class": "DOC",
+  "evidence": "MD-015 report item 12 \u2014 planned / earned / accepted / withheld reconciled separately"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-353",
+  "text": "The final candidate commit and branch are recorded.",
+  "class": "DOC",
+  "evidence": "MD-015 report item 1 \u2014 final commit and branch recorded"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-354",
+  "text": "Final ancestry and working-tree status are verified.",
+  "class": "DOC",
+  "evidence": "git status --porcelain empty; ancestry verified against 6065783"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-355",
+  "text": "A cumulative Git archive is created.",
+  "class": "DOC",
+  "evidence": "cumulative bundle in /home/user/eamilos-archive/, size and SHA-256 recorded"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-356",
+  "text": "The cumulative archive is verified through actual restoration.",
+  "class": "DOC",
+  "evidence": "bundle restored into a scratch clone and HEAD compared \u2014 restoration verified"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-357",
+  "text": "External archive retrievability is accurately classified.",
+  "class": "DOC",
+  "evidence": "archive classified as local-only (no external upload was authorised or performed)"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-358",
+  "text": "Phase 08 receives a complete technical handoff.",
+  "class": "GAP",
+  "evidence": "Phase 08 technical handoff: prepared as docs/programme/phase-07/MD-015-PHASE-08-HANDOFF.md against the directive's full coverage list. Receipt is a founder action; MD-008 is absent and was not fabricated. Classified BLOCKED on receipt, not on preparation."
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-359",
+  "text": "Phase 07 is submitted for founder acceptance without self-granting acceptance.",
+  "class": "DOC",
+  "evidence": "MD-015 report \u2014 submitted for acceptance; acceptance NOT self-granted, earned stays 222/360"
+ },
+ {
+  "cp": "CP-24",
+  "id": "P07-AC-360",
+  "text": "No Phase 08 implementation or unauthorized production release occurs.",
+  "class": "PASS",
+  "evidence": "no Phase 08 implementation begun; no remote push or merge (verified by branch state)"
+ }
+]

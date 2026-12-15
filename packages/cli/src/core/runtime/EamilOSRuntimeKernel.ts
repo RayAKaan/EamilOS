@@ -66,7 +66,13 @@ export class EamilOSRuntimeKernel {
     this.plugins = new PluginRuntime();
     this.composition = new CompositionRuntime(this.plugins);
     this.execution = installExecutionCapabilities(this.plugins);
-    this.missionControl = options.missionControl ?? new MissionControl();
+    // EAM-P02-DEF-202: mission work must be able to execute without an optional
+    // intelligence provider. The kernel is the composition root, so the decision
+    // belongs here; env override preserves the previous behaviour if needed.
+    this.missionControl = options.missionControl ?? new MissionControl(
+      undefined, undefined, undefined, undefined,
+      { executeThroughHarnesses: process.env.EAMILOS_MISSION_DISPATCH !== 'off' },
+    );
     this.missionEvents = new MissionEventStore({ root: options.missionEventRoot });
     this.missionReplay = new MissionReplay(this.missionEvents);
     this.missionRecovery = new MissionRecovery(this.missionEvents);

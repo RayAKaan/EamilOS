@@ -6,6 +6,9 @@ export type SessionEventType =
   | 'agent.started'
   | 'agent.output'
   | 'agent.fallback'
+  | 'resource.routed'
+  | 'resource.reserved'
+  | 'resource.unreserved'
   | 'agent.completed'
   | 'agent.error'
   | 'agent.cancelled'
@@ -20,7 +23,12 @@ export type SessionEventType =
   | 'session.completed'
   | 'session.error'
   | 'permission.requested'
-  | 'budget.updated';
+  | 'budget.updated'
+  // EAM-P05 CP-11 — continuity layer activity. Observable, so a TUI can show that a checkpoint was
+  // taken and what was skipped; and so a missing checkpoint is visible rather than silent.
+  | 'continuity.captured'
+  | 'continuity.recorded'
+  | 'continuity.failed';
 
 export type SessionEvent = {
   type: SessionEventType;
@@ -32,6 +40,10 @@ export interface SessionEventMap {
   'agent.started': { agentId: string };
   'agent.output': { agentId: string; content: string };
   'agent.fallback': { from: string; to: string; reason: string };
+  /** EAM-P05 CP-01 — which harness the resource authority permitted, and why. */
+  'resource.routed': { harnessId: string; reason: string; preferenceOverridden: boolean };
+  'resource.reserved': { reservationId: string; harnessId: string };
+  'resource.unreserved': { harnessId: string; reason: string };
   'agent.completed': { agentId: string; result: AgentResponse };
   'agent.error': { agentId: string; error: string; errorType?: string };
   'agent.cancelled': { agentId: string; reason?: string };
@@ -47,4 +59,11 @@ export interface SessionEventMap {
   'session.cancelled': { reason: string };
   'permission.requested': { agentId: string; action: string; details: string; requestId?: string };
   'budget.updated': { tokensUsed: number; cost: number };
+  'continuity.captured': { checkpointId: string | null; resumedFrom: string | null; gaps?: string[] };
+  'continuity.recorded': {
+    checkpointId: string | null;
+    memoryWrites: Array<{ kind: string; status: 'inserted' | 'duplicate' | 'corrected' }>;
+    gaps: string[];
+  };
+  'continuity.failed': { stage: 'begin' | 'end'; error: string };
 }

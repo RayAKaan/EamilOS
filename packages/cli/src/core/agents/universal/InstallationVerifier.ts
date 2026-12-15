@@ -1,19 +1,18 @@
-import { spawn } from 'node:child_process';
+import { probeProcess, firstLine } from './probeProcess.js';
 import type { UniversalAgentDefinition, AgentDetectionResult } from './types.js';
 
-function probe(command: string, args: string[], timeoutMs: number): Promise<AgentDetectionResult> {
-  return new Promise((resolve) => {
-    const child = process.platform === 'win32'
-      ? spawn('cmd.exe', ['/d', '/c', command, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-      : spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = ''; let done = false;
-    const finish = (value: AgentDetectionResult) => { if (done) return; done = true; clearTimeout(timer); resolve(value); };
-    const timer = setTimeout(() => { try { child.kill(); } catch {} finish({ id: command, installed: false, error: 'verification timeout' }); }, timeoutMs);
-    child.stdout?.on('data', d => { output += d.toString(); });
-    child.stderr?.on('data', d => { output += d.toString(); });
-    child.once('error', e => finish({ id: command, installed: false, error: e.message }));
-    child.once('close', code => finish({ id: command, installed: code === 0, version: output.trim().split(/\r?\n/)[0] || undefined, error: code === 0 ? undefined : output.trim() || 'verification failed' }));
-  });
+async function probe(command: string, args: string[], timeoutMs: number): Promise<AgentDetectionResult> {
+  // Shared bounded probe — see probeProcess.ts (EAM-P01-DEF-005).
+  const result = await probeProcess(command, args, timeoutMs);
+  if (result.timedOut) {
+    return { id: command, installed: false, error: 'verification timeout' };
+  }
+  return {
+    id: command,
+    installed: result.ok,
+    version: result.ok ? (firstLine(result.output) || undefined) : undefined,
+    error: result.ok ? undefined : (result.error ?? 'verification failed'),
+  };
 }
 
 export class InstallationVerifier {

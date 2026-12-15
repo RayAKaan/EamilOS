@@ -28,7 +28,15 @@
   "author": "",
   "license": "MIT",
   "devDependencies": {
-    "esbuild": "^0.28.1"
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@xyflow/react": "^13.1.0",
+    "esbuild": "^0.28.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
-  "dependencies": {}
+  "dependencies": {
+    "simple-git": "^4.3.0",
+    "zod": "^4.6.7"
+  }
 }

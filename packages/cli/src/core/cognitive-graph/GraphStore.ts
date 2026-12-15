@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import type { GraphSnapshot } from './types.js';
 import { GraphSnapshotSchema } from './types.js';
 import { GraphValidator } from './GraphValidator.js';
+import { statePath } from '../stateRoot.js';
 
 export interface GraphStore {
   load(missionId: string): Promise<GraphSnapshot | undefined>;
@@ -10,7 +11,7 @@ export interface GraphStore {
 }
 
 export class FilesystemGraphStore implements GraphStore {
-  constructor(private readonly root = join(process.cwd(), '.eamilos', 'cognitive-graph')) {}
+  constructor(private readonly root = statePath('cognitive-graph')) {}
 
   private path(missionId: string): string { return join(this.root, `${missionId}.json`); }
 

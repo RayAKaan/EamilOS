@@ -21,6 +21,8 @@ import { SessionStore, getSessionStore } from './SessionStore.js';
 import { planTask, suggestExecutionStrategy } from '../planning/TaskPlanner.js';
 import { routeTask } from '../routing/AgentRouter.js';
 import { getPermissionService } from '../permissions.js';
+import type { ResourceGate } from '../execution/ResourceGate.js';
+import type { HarnessDescriptor } from '../execution/types.js';
 import type { EamilOSAgent } from '../agents/EamilOSAgent.js';
 import type { AgentRequest, AgentResponse, ProposedFileChange, ExecutionStrategy, AgentMode, SessionConfig } from '../agents/types.js';
 import type { ExecutionPolicy } from '../policy/ExecutionPolicy.js';
@@ -38,6 +40,14 @@ export interface SessionResult {
   appliedChanges: string[];
   errors: string[];
   duration: number;
+  /**
+   * EAM-P05 CP-11 — the task partition this run produced, when it produced one.
+   *
+   * Optional and absent by default: the orchestrator does not fabricate task states to fill a
+   * checkpoint. A run that produced no task partition leaves the checkpoint to record only what was
+   * actually observed.
+   */
+  taskStates?: Array<{ id: string; title: string; state: string }>;
 }
 
 const SYSTEM_PROMPT = `
@@ -51,6 +61,38 @@ Respond with valid JSON:
   "files": [{"path": "relative/path.ext", "content": "..."}]
 }
 `.trim();
+
+/**
+ * EAM-P05 CP-01 — adapt a discovered agent record to the router's `HarnessDescriptor` shape.
+ *
+ * The registry and the router describe the same thing differently: the registry's `RegisteredAgent`
+ * is flat and optional-heavy, the router's descriptor is strict. Rather than change either (both
+ * have consumers), the adapter is explicit and total — every field the descriptor requires is
+ * derived from something the registry actually said. `provider` falls back to the agent id, which is
+ * what `keyForDescriptor` assumes for an unbound harness, so the two stay consistent.
+ */
+function toHarnessDescriptor(agent: unknown): HarnessDescriptor {
+  const record = (agent ?? {}) as Record<string, unknown>;
+  const id = typeof record.id === 'string' && record.id.length > 0 ? record.id : 'unknown';
+  const capabilities = (record.capabilities ?? {}) as Record<string, boolean>;
+  return {
+    id,
+    name: typeof record.name === 'string' && record.name.length > 0 ? record.name : id,
+    kind: 'cli',
+    provider: typeof record.provider === 'string' && record.provider.length > 0 ? record.provider : id,
+    args: [],
+    capabilities: {
+      supportsStreaming: Boolean(capabilities.supportsStreaming),
+      supportsFiles: Boolean(capabilities.supportsFiles ?? capabilities.code),
+      supportsImages: Boolean(capabilities.supportsImages),
+      supportsTools: Boolean(capabilities.supportsTools ?? capabilities.code),
+      supportsCancellation: Boolean(capabilities.supportsCancellation),
+    },
+    supportedModes: ['execution'],
+    status: 'available',
+    availability: { available: true },
+  } as unknown as HarnessDescriptor;
+}
 
 export class SessionOrchestrator extends EventEmitter {
   private registry: AgentRegistry;
@@ -70,6 +112,36 @@ export class SessionOrchestrator extends EventEmitter {
   private readonly agentScope = new AgentScope();
   /** Canonical mission-level history; EventSourcedSession remains the compatibility projection. */
   private missionEventStore: MissionEventStore;
+  /**
+   * EAM-P05 CP-01 (P04-D-02, FD-004 item 4) — the resource authority, when one is supplied.
+   *
+   * When present, this session may only execute a harness the gate named. It is not a preference
+   * and not a hint: `routeTask`'s ranking is discarded, and a `null` harness means nothing runs.
+   * When absent, behaviour is exactly Phase 03's — preserved deliberately, so the inherited suite
+   * keeps proving something true.
+   */
+  private readonly resourceGate: ResourceGate | null;
+
+  /**
+   * EAM-P05 CP-11 — the continuity layer, when one is supplied.
+   *
+   * This is the caller the continuity components did not have. Before it existed, `EngineeringMemoryStore`,
+   * `CheckpointStore`, workspace capture and context reconstruction were built and tested but invoked by
+   * nothing; `PRODUCTION-INTEGRATION-MATRIX.md` recorded six `NOT_WIRED` rows because a green unit suite
+   * proves a component works, not that the product uses it.
+   */
+  private readonly continuity: import('../continuity/SessionContinuity.js').SessionContinuity | null;
+  /**
+   * EAM-P06 CP-06 — the terminal backend, when one is supplied (D-06-01/D-06-02).
+   *
+   * Held rather than merely accepted so that a later checkpoint can route execution onto it. At this
+   * checkpoint it is available to the session and reported in the result, but the harness launch
+   * itself is unchanged: routing execution through it is CP-08/CP-09 work, and claiming it now
+   * would be the "adapter exists" completion §AL explicitly rejects.
+   */
+  private readonly terminalBackend: import('../terminal/backend/TerminalBackendContract.js').TerminalBackend | null;
+  /** EAM-P06 CP-08 — the authoritative runtime that owns process creation. */
+  private readonly executionRuntime: import('../execution/authoritative/AuthoritativeExecutionRuntime.js').AuthoritativeExecutionRuntime | null;
 
   constructor(config: SessionConfig) {
     super();
@@ -86,6 +158,10 @@ export class SessionOrchestrator extends EventEmitter {
     this.permissionService = getPermissionService();
     this.eventSession = new EventSourcedSession('uninitialized', { status: 'created', goal: config.goal });
     this.missionEventStore = new MissionEventStore();
+    this.resourceGate = config.resourceGate ?? null;
+    this.continuity = config.continuity ?? null;
+    this.terminalBackend = config.terminalBackend ?? null;
+    this.executionRuntime = config.executionRuntime ?? null;
     this.permissionService.on('permission:requested', (request) => {
       this.emit('permission.requested', {
         agentId: request.agentId,
@@ -168,6 +244,19 @@ export class SessionOrchestrator extends EventEmitter {
     this.sessionStore.createSession(this.config.goal, this.config.mode, this.config.strategy, this.sessionId);
 
     let finalResult: SessionResult | null = null;
+    /**
+     * EAM-P05 CP-01 — the reservation taken for this session, released in `finally` whether the run
+     * succeeds, fails, or is cancelled. V.11: a reservation is always released or expired; the TTL is
+     * a backstop for a killed process, not the normal path.
+     */
+    let reservation: import('../resources/Reservations.js').Reservation | null = null;
+    /**
+     * CP-11 — continuity bookkeeping. Declared outside the try so `finally` can close the run even when
+     * it is cancelled or throws.
+     */
+    let continuityStart: import('../continuity/SessionContinuity.js').ContinuityOutcome | null = null;
+    const continuityLayer = this.continuity;
+    let continuityTasks: Array<{ id: string; title: string; state: string }> = [];
 
     try {
       this.throwIfAborted();
@@ -178,8 +267,40 @@ export class SessionOrchestrator extends EventEmitter {
       }
       this.throwIfAborted();
 
+      // EAM-P05 CP-01 — the resource authority is consulted BEFORE planning and routing, and its
+      // answer replaces both. Deciding after `routeTask` would be deciding with the old ranking
+      // already done, which is how a refusal turns into a fallthrough.
+      const discovered = this.registry.getAvailableAgents(this.config.mode);
+      const routed = this.routeThroughResourceAuthority(discovered);
+      reservation = routed.reservation;
+      if (routed.refusal !== null) {
+        await this.commitEvent('session.refused', { reason: routed.refusal });
+        return this.refusedResult(routed.refusal);
+      }
+      const available = routed.permitted as ReturnType<typeof this.registry.getAvailableAgents>;
+      if (available.length === 0) {
+        return this.refusedResult('no harness is available to execute this session');
+      }
+
+      // EAM-P05 CP-11 — capture before execution. This runs *after* the resource gate: a session the
+      // gate refused must not leave a checkpoint behind, because a checkpoint is a statement that work
+      // was about to happen.
+      if (continuityLayer !== null) {
+        try {
+          continuityStart = continuityLayer.beginRun(this.config.goal, continuityTasks);
+          this.emit('continuity.captured', {
+            checkpointId: continuityStart.openingCheckpoint?.checkpointId ?? null,
+            resumedFrom: continuityStart.resumed?.fromCheckpointId ?? null,
+            gaps: continuityStart.gaps,
+          });
+        } catch (error) {
+          // Continuity failure never blocks execution: it is evidence *about* the run, not a
+          // precondition for it. The gap is emitted so it cannot vanish.
+          this.emit('continuity.failed', { stage: 'begin', error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+
       // Plan: decompose goal into subtasks
-      const available = this.registry.getAvailableAgents(this.config.mode);
       const plan = planTask(this.config.goal, available.length > 0 ? available : undefined);
 
        // Determine effective strategy
@@ -215,6 +336,9 @@ export class SessionOrchestrator extends EventEmitter {
       }
 
       finalResult = result;
+      // Task states are reported by the execution path when it has them. Absent means the run did not
+      // produce a task partition, and the checkpoint records that honestly instead of inventing states.
+      continuityTasks = result.taskStates ?? continuityTasks;
       result.duration = Date.now() - this.startTime;
       await this.commitEvent('session.completed', { success: result.success, duration: result.duration });
       return result;
@@ -235,6 +359,38 @@ export class SessionOrchestrator extends EventEmitter {
         duration: Date.now() - this.startTime,
       };
     } finally {
+      // Consumption is not known here, so the reservation is released without an actual figure
+      // rather than with a guessed one. A guess would corrupt the ledger's consumed total, which is
+      // the number a later decision depends on.
+      if (reservation !== null && this.resourceGate?.routing != null) {
+        this.resourceGate.routing.release(reservation);
+      }
+
+      // CP-11 — record the outcome as durable memory and close with a checkpoint. Runs for success,
+      // failure and cancellation alike: an interrupted run is exactly the case a replacement harness
+      // most needs evidence about.
+      if (continuityLayer !== null && continuityStart !== null) {
+        try {
+          const ended = continuityLayer.endRun(
+            {
+              success: finalResult?.success ?? false,
+              tasks: continuityTasks,
+              summary: finalResult?.agentUsed !== undefined
+                ? `${this.config.goal} — executed by ${finalResult.agentUsed}`
+                : this.config.goal,
+              ...(errors.length > 0 ? { error: errors.join('; ') } : {}),
+            },
+            continuityStart.resumed,
+          );
+          this.emit('continuity.recorded', {
+            checkpointId: ended.closingCheckpoint?.checkpointId ?? null,
+            memoryWrites: ended.memoryWrites,
+            gaps: ended.gaps,
+          });
+        } catch (error) {
+          this.emit('continuity.failed', { stage: 'end', error: error instanceof Error ? error.message : String(error) });
+        }
+      }
       await this.invariants.verify();
       this.sessionStore.recordResult(
         finalResult?.success ?? (!errors.length),
@@ -247,14 +403,156 @@ export class SessionOrchestrator extends EventEmitter {
     }
   }
 
+  /**
+   * EAM-P05 CP-01 (P04-D-02, FD-004 items 4 and 5) — the single point where the resource authority
+   * constrains this session.
+   *
+   * ## Why this is one function and not a check in each executor
+   *
+   * `SessionOrchestrator` has several ways to reach an adapter: single, fallback, swarm, and the
+   * registry's own "best" shortcut. A guard written into each of them is a guard that will be
+   * forgotten in the fifth one — which is exactly how P04-D-02 happened in the first place. So the
+   * gate is consulted once, here, and every executor receives a list that is already restricted.
+   *
+   * ## What the gate is asked
+   *
+   * The task shape is derived from the goal, not invented: no capabilities are claimed on the
+   * user's behalf, so the router sees an unconstrained task and its policy decision — not a
+   * capability guess — is what governs. `harnesses` is what discovery actually saw, because the
+   * router must choose among things that exist.
+   *
+   * ## What happens when it refuses
+   *
+   * `SessionResult` with `success: false` and the gate's own reason. Not an empty success, not a
+   * silent fallthrough to the old ranking. A refusal that reads like a success is how a bypass gets
+   * reported as a pass.
+   */
+  private routeThroughResourceAuthority(available: unknown[]): {
+    permitted: unknown[];
+    refusal: string | null;
+    reservation: import('../resources/Reservations.js').Reservation | null;
+  } {
+    if (this.resourceGate === null || !this.resourceGate.active) {
+      return { permitted: available, refusal: null, reservation: null };
+    }
+
+    const descriptors = available.map((agent) => toHarnessDescriptor(agent));
+
+    const outcome = this.resourceGate.decide({
+      task: {
+        // A synthetic task carrying only what is known. `requiredCapabilities` is empty because the
+        // TUI prompt has not been analysed into capabilities, and asserting some would be a guess
+        // dressed as a requirement.
+        id: 'session-task',
+        requiredCapabilities: [],
+      } as never,
+      harnesses: descriptors,
+      retrySameHarness: false,
+    });
+
+    if (outcome.harnessId === null) {
+      return { permitted: [], refusal: outcome.reason, reservation: null };
+    }
+
+    const chosen = available.filter((agent) => (agent as { id?: string }).id === outcome.harnessId);
+    if (chosen.length === 0) {
+      // The gate named something discovery did not offer. Refusing is the only safe reading: a
+      // harness nobody listed cannot have been checked for eligibility.
+      return {
+        permitted: [],
+        refusal: `resource authority selected '${outcome.harnessId}', which discovery did not report as available`,
+        reservation: null,
+      };
+    }
+
+    // FD-004 item 4 names the *reservation* boundary alongside policy, eligibility, ranking and
+    // dispatch. Reserving here — before the adapter exists — is what stops two concurrent sessions
+    // both being told the last unallocated unit is theirs.
+    const reservation = this.reserveFor(outcome.decision, outcome.harnessId);
+    if (reservation.ok === false) {
+      return { permitted: [], refusal: reservation.reason, reservation: null };
+    }
+
+    this.emit('resource.routed', {
+      harnessId: outcome.harnessId,
+      reason: outcome.reason,
+      preferenceOverridden: outcome.preferenceOverridden,
+    } as never);
+
+    return { permitted: chosen, refusal: null, reservation: reservation.reservation };
+  }
+
+  /**
+   * Reserve capacity for this session's single execution.
+   *
+   * A session runs one goal, so the reservation is one unit against the routed resource and its TTL
+   * is the session timeout. A resource with **no declared capacity** is not reservable — the ledger
+   * refuses to reserve blind (`no capacity is declared`), and refusing is correct: inventing a
+   * capacity would let the reservation layer claim to protect an allowance it never read. In that
+   * case a reservation is skipped rather than failing the session, and the skip is emitted so it is
+   * visible rather than assumed away.
+   */
+  private reserveFor(
+    decision: import('../resources/ResourceRouter.js').RoutingDecision | null,
+    harnessId: string,
+  ): { ok: boolean; reason: string; reservation: import('../resources/Reservations.js').Reservation | null } {
+    if (decision === null || this.resourceGate === null) {
+      return { ok: true, reason: 'no routing decision to reserve against', reservation: null };
+    }
+    const gateRouter = this.resourceGate.routing;
+    if (gateRouter === null) {
+      return { ok: true, reason: 'resource gate holds no router', reservation: null };
+    }
+
+    const outcome = gateRouter.reserve(decision, {
+      amount: 1,
+      holder: `session:${this.sessionId || 'unnamed'}:${harnessId}`,
+      ttlMs: this.config.timeoutMs ?? 240000,
+    });
+
+    if (outcome.ok) {
+      this.emit('resource.reserved', { reservationId: outcome.reservation.reservationId, harnessId } as never);
+      return { ok: true, reason: 'reserved', reservation: outcome.reservation };
+    }
+
+    // No declared capacity is an absence of information, not a refusal by policy.
+    if (/no capacity is declared/.test(outcome.reason)) {
+      this.emit('resource.unreserved', { harnessId, reason: outcome.reason } as never);
+      return { ok: true, reason: outcome.reason, reservation: null };
+    }
+
+    return { ok: false, reason: `resource reservation refused: ${outcome.reason}`, reservation: null };
+  }
+
+  private refusedResult(reason: string): SessionResult {
+    return {
+      success: false,
+      goal: this.config.goal,
+      strategy: this.config.strategy,
+      mode: this.config.mode,
+      fileChanges: [],
+      appliedChanges: [],
+      errors: [`Resource policy refused to execute: ${reason}`],
+      duration: Date.now() - this.startTime,
+    };
+  }
+
   private async executeSingle(routing: import('../routing/AgentRouter.js').RoutingDecision): Promise<SessionResult> {
     const agentId = routing.selectedAgents[0] || this.config.preferredAgent;
+    // When the resource authority is in force there is no "best adapter" escape hatch: asking the
+    // registry for whatever it likes would re-open the bypass through the back door.
     const agent = agentId
-      ? AgentFactory.createAdapter(agentId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs })
-      : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
+      ? AgentFactory.createAdapter(agentId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs, ...(this.executionRuntime ? { executionRuntime: this.executionRuntime } : {}) })
+      : this.resourceGate !== null && this.resourceGate.active
+        ? null
+        : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
 
     if (!agent) {
-      return this.noAgentResult('No available agent found');
+      return this.noAgentResult(
+        this.resourceGate !== null && this.resourceGate.active
+          ? 'The resource authority permitted no harness for this session'
+          : 'No available agent found',
+      );
     }
 
     this.agents.set(agent.id, agent);
@@ -276,19 +574,31 @@ export class SessionOrchestrator extends EventEmitter {
 
   private async executeFallback(routing: import('../routing/AgentRouter.js').RoutingDecision): Promise<SessionResult> {
     const primaryId = routing.selectedAgents[0] || this.config.preferredAgent;
+    const routed = this.resourceGate !== null && this.resourceGate.active;
     const preferred = primaryId
-      ? AgentFactory.createAdapter(primaryId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs })
-      : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
+      ? AgentFactory.createAdapter(primaryId, { workingDir: this.config.workingDir, timeoutMs: this.config.timeoutMs, ...(this.executionRuntime ? { executionRuntime: this.executionRuntime } : {}) })
+      : routed
+        ? null
+        : await AgentFactory.createBestAdapter(this.registry, this.config.mode);
 
     if (!preferred) {
-      return this.noAgentResult('No available agent found');
+      return this.noAgentResult(
+        routed
+          ? 'The resource authority permitted no harness for this session'
+          : 'No available agent found',
+      );
     }
 
     const allAvailable = this.registry.getAvailableAgents(this.config.mode);
-    const remainingAvailable = allAvailable
-      .filter(a => a.id !== preferred.id && !routing.fallbackChain.includes(a.id))
-      .sort((a, b) => a.priority - b.priority)
-      .map(a => a.id);
+    // Routed sessions do not expand the candidate list beyond what the authority permitted:
+    // "everything else that happens to be available" is precisely the unauthorized fallback FD-004
+    // item 5 requires us to prevent.
+    const remainingAvailable = routed
+      ? []
+      : allAvailable
+          .filter(a => a.id !== preferred.id && !routing.fallbackChain.includes(a.id))
+          .sort((a, b) => a.priority - b.priority)
+          .map(a => a.id);
 
     const candidateIds = [
       preferred.id,
@@ -303,6 +613,7 @@ export class SessionOrchestrator extends EventEmitter {
       const agentId = candidateIds[i];
       const adapter = AgentFactory.createAdapter(agentId, {
         workingDir: this.config.workingDir,
+        ...(this.executionRuntime ? { executionRuntime: this.executionRuntime } : {}),
         timeoutMs: this.config.timeoutMs,
       });
       if (!adapter) continue;
@@ -350,9 +661,14 @@ export class SessionOrchestrator extends EventEmitter {
   }
 
   private async executeSwarm(routing: import('../routing/AgentRouter.js').RoutingDecision): Promise<SessionResult> {
+    // Routed sessions never widen a swarm beyond the resources the authority admitted. An unrouted
+    // session keeps the Phase 03 behaviour of fanning out to the first three available agents.
+    const routed = this.resourceGate !== null && this.resourceGate.active;
     const agentIds = routing.selectedAgents.length > 0
       ? routing.selectedAgents
-      : this.registry.getAvailableAgents(this.config.mode).slice(0, 3).map(a => a.id);
+      : routed
+        ? []
+        : this.registry.getAvailableAgents(this.config.mode).slice(0, 3).map(a => a.id);
 
     if (agentIds.length === 0) {
       return this.noAgentResult('No available agents for swarm');

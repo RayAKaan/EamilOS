@@ -54,7 +54,7 @@ export class ConfigLoader {
     const result = ConfigSchema.safeParse(converted);
 
     if (!result.success) {
-      const errors = result.error.errors.map(
+      const errors = result.error.issues.map(
         (e) => `  - ${e.path.join('.')}: ${e.message}`
       );
       throw new Error(

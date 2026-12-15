@@ -117,10 +117,40 @@ export class MissionEngine {
     return snapshot.mission;
   }
 
+
+  /**
+   * MD-014 WP-07 — idempotent task creation that does not silently lose work.
+   *
+   * `addTask` returned any task bearing the same `idempotencyKey` and discarded the caller's input, so a
+   * planner that re-entered a mission with the same key was told its task existed while its new title and
+   * description were thrown away — the returned object was the OLD task. `addTasks` did the opposite and did
+   * not dedupe within the batch at all, so the same key meant two different things on two paths.
+   *
+   * The rule is now one rule: a repeated key returns the existing task, and a repeated key whose request
+   * DIFFERS is reported rather than quietly resolved. A repeated key with identical content is a genuine
+   * retry and stays silent, because that is what idempotency is for.
+   */
+  /** A stand-in carrying the requested values, so divergence can be computed before the task exists. */
+  private static placeholderFor(key: string, input: { title?: string; description?: string }): TaskNode {
+    return { id: `pending:${key}`, title: input.title, description: input.description } as TaskNode;
+  }
+
+  private static describeDivergence(existing: TaskNode, input: { title?: string; description?: string }): string | undefined {
+    const changed: string[] = [];
+    if (input.title !== undefined && existing.title !== input.title) {
+      changed.push(`title '${existing.title}' -> '${input.title}'`);
+    }
+    if (input.description !== undefined && existing.description !== input.description) {
+      changed.push('description');
+    }
+    return changed.length === 0 ? undefined : changed.join(', ');
+  }
+
   addTask(missionId: string, input: {
     title: string;
     description: string;
     dependencies?: string[];
+    dependencyPolicy?: 'all_succeeded' | 'all_settled';
     parentTaskId?: string;
     priority?: TaskPriority;
     requiredCapabilities?: string[];
@@ -136,7 +166,17 @@ export class MissionEngine {
       : input.id
         ? snapshot.tasks.find((candidate) => candidate.id === input.id)
         : undefined;
-    if (existing) return existing;
+    if (existing) {
+      /**
+       * The existing task is returned — the caller's work is NOT re-created, because a repeated key is by
+       * definition the same unit of work. But when the request differs, that difference is reported on the
+       * returned value instead of being lost, so a planner cannot believe it added something it did not.
+       */
+      const divergence = MissionEngine.describeDivergence(existing, input);
+      return divergence === undefined
+        ? existing
+        : Object.assign(existing, { idempotencyDivergence: divergence });
+    }
 
     const graph = new TaskGraph(snapshot.tasks);
     const task = graph.add({ missionId, ...input });
@@ -149,6 +189,115 @@ export class MissionEngine {
     return task;
   }
 
+  /**
+   * EAM-P07 CP-21 (P07-AC-304) — add many tasks with ONE persist.
+   *
+   * `addTask` loads, validates a graph, and rewrites the whole mission file. Called in a loop that is
+   * O(N) writes of an O(N) document — quadratic in bytes written, which is what the benchmark measured
+   * after the schema-validation fix (49.9x cost for 10x tasks).
+   *
+   * This batches: the graph is built once, tasks are appended, readiness is recomputed once, and the
+   * snapshot is persisted once. It is not a "fast path" that skips checks — each task still goes through
+   * `graph.add`, and `get()` still validates the file on the way back in.
+   */
+  addTasks(
+    missionId: string,
+    inputs: ReadonlyArray<{
+      title: string;
+      description: string;
+      dependencies?: string[];
+      dependencyPolicy?: 'all_succeeded' | 'all_settled';
+      parentTaskId?: string;
+      priority?: TaskPriority;
+      requiredCapabilities?: string[];
+      acceptanceCriteria?: string[];
+      inputs?: Record<string, unknown>;
+      maxAttempts?: number;
+      id?: string;
+      idempotencyKey?: string;
+    }>,
+  ): TaskNode[] {
+    const snapshot = this.load(missionId);
+    const graph = new TaskGraph(snapshot.tasks);
+    const created: TaskNode[] = [];
+    const pending: Parameters<TaskGraph['add']>[0][] = [];
+    /**
+     * Dedupe within the batch as well as against persisted tasks. Without the in-batch pass, two inputs
+     * carrying one key in a single call created two tasks, so the batch path and the single path disagreed
+     * about what a key means.
+     */
+    /**
+     * Entries are resolved AFTER the graph accepts the batch, so a duplicate key inside one call returns the
+     * real created task — not a placeholder the caller cannot act on.
+     */
+    const firstIndexOfKey = new Map<string, number>();
+    // The FIRST input for each key, so a duplicate is compared against what was actually requested first.
+    const firstInputOfKey = new Map<string, { title?: string; description?: string }>();
+    const duplicatesOfIndex = new Map<number, Array<{ index: number; divergence?: string }>>();
+
+    for (const input of inputs) {
+      const existing = input.idempotencyKey
+        ? snapshot.tasks.find((candidate) => candidate.idempotencyKey === input.idempotencyKey)
+        : input.id
+          ? snapshot.tasks.find((candidate) => candidate.id === input.id)
+          : undefined;
+      if (existing) {
+        created.push(existing);
+        continue;
+      }
+      const key = input.idempotencyKey ?? (input.id === undefined ? undefined : `id:${input.id}`);
+      if (key !== undefined) {
+        const already = firstIndexOfKey.get(key);
+        if (already !== undefined) {
+          const list = duplicatesOfIndex.get(already) ?? [];
+          const firstInput = firstInputOfKey.get(key) ?? {};
+          list.push({
+            index: created.length,
+            divergence: MissionEngine.describeDivergence(MissionEngine.placeholderFor(key, firstInput), input),
+          });
+          duplicatesOfIndex.set(already, list);
+          // Reserve the slot now; it is filled with the real task after the graph runs.
+          created.push(undefined as unknown as TaskNode);
+            continue;
+        }
+        firstIndexOfKey.set(key, created.length);
+        firstInputOfKey.set(key, { title: input.title, description: input.description });
+      }
+      created.push(undefined as unknown as TaskNode);
+      pending.push({ missionId, ...input });
+    }
+
+    // ONE whole-graph validation for the whole batch instead of one per task.
+    const added = graph.addMany(pending);
+    // `pending` order is the order of the slots that are still empty in `created`.
+    const emptySlots: number[] = [];
+    for (let index = 0; index < created.length; index += 1) {
+      if (created[index] === undefined) emptySlots.push(index);
+    }
+    for (let index = 0; index < added.length; index += 1) {
+      const task = added[index] as TaskNode;
+      snapshot.mission.taskIds.push(task.id);
+      const slot = emptySlots[index];
+      if (slot !== undefined) created[slot] = task;
+    }
+    // Now the duplicates can point at the real task, with the divergence that was computed earlier.
+    for (const [firstIndex, duplicates] of duplicatesOfIndex) {
+      const real = created[firstIndex];
+      if (real === undefined) continue;
+      for (const duplicate of duplicates) {
+        created[duplicate.index] = duplicate.divergence === undefined
+          ? real
+          : ({ ...real, idempotencyDivergence: duplicate.divergence } as TaskNode);
+      }
+    }
+    snapshot.tasks = graph.all();
+    this.touch(snapshot);
+    this.emitIn(snapshot, 'TASK_CREATED', { count: created.length });
+    this.refreshAndEmitReady(snapshot);
+    this.persist(snapshot);
+    return created;
+  }
+
   transitionTask(missionId: string, taskId: string, state: TaskState): TaskNode {
     const snapshot = this.load(missionId);
     const graph = new TaskGraph(snapshot.tasks);
@@ -156,6 +305,27 @@ export class MissionEngine {
     snapshot.tasks = graph.all();
     this.touch(snapshot);
     this.emitIn(snapshot, this.eventForTaskState(state), { state }, taskId);
+    this.persist(snapshot);
+    return task;
+  }
+
+  /** Requeue a failed attempt only when its durable attempt budget permits it. */
+  retryTask(missionId: string, taskId: string): TaskNode | undefined {
+    const snapshot = this.load(missionId);
+    const graph = new TaskGraph(snapshot.tasks);
+    const current = graph.get(taskId);
+    if (current === undefined || !['RECOVERABLE', 'FAILED'].includes(current.state)) return undefined;
+    // `LeaseManager.acquire()` owns the attempt counter and increments it when the next claim
+    // actually happens. Do not pre-increment here: doing so consumed the final allowed attempt before
+    // the retry was dispatched (maxAttempts=2 allowed only one real process launch).
+    if (current.attempt >= current.maxAttempts) return undefined;
+    const task = graph.transition(taskId, 'READY');
+    task.outputs = {};
+    task.error = undefined;
+    task.updatedAt = new Date().toISOString();
+    snapshot.tasks = graph.all();
+    this.touch(snapshot);
+    this.emitIn(snapshot, 'TASK_READY', { state: 'READY', retry: task.attempt, maxAttempts: task.maxAttempts }, taskId);
     this.persist(snapshot);
     return task;
   }
@@ -336,6 +506,7 @@ export class MissionEngine {
       CHECKPOINTED: 'CHECKPOINT_CREATED',
       VALIDATING: 'TASK_VALIDATING',
       COMPLETED: 'TASK_COMPLETED',
+      SKIPPED: 'TASK_SKIPPED',
       FAILED: 'TASK_FAILED',
       RECOVERABLE: 'TASK_RECOVERABLE',
       BLOCKED: 'TASK_BLOCKED',

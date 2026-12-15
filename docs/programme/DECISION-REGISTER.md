@@ -227,3 +227,176 @@ wins and the directive is amended — never silently reinterpreted (§D.2).
 3. Which platform is the founder's primary development machine (affects D-07 tiering and Phase 06).
 4. Is npm publication of 1.9.0 intended, or should the README be corrected downward to 1.8.3 until
    Phase 12?
+
+---
+
+## Part 5 — Founder decisions recorded in Phase 01
+
+Both entries below were issued by the founder in explicit written instruction on 2026-12-10. The
+engineering agent transcribed them; it did not decide them. Neither entry changes any technical
+evidence, readiness measure, or defect status.
+
+### F-01 — Phase 00 accepted; Phase 01 authorised to continue
+
+- **Date:** 2026-12-10 · **Phase:** 00 → 01 · **Status:** `FOUNDER_APPROVED`
+- **Decision:** Phase 00 ACCEPTANCE record moved from `SUBMITTED_FOR_ACCEPTANCE` to
+  `FOUNDER_ACCEPTED`; Phase 01 authorised to continue from its current checkpoint.
+- **Conditions stated by the founder:**
+  - Preserve the historical fact that **Phase 01 commenced before** formal Phase 00 acceptance was
+    recorded. Do not backdate the approval. Do not repeat completed work.
+  - Record the approval in this register, in `PROGRAMME-STATUS.md`, and in the relevant acceptance
+    records.
+  - Do **not** conflate founder acceptance with independent technical validation.
+- **Consequences:** Phase 00 is closed as accepted. M1 (programme progress) is unaffected — Phase 00
+  carries no programme weight, and no readiness measure moves because a document was accepted.
+  D-01…D-09 remain `PROPOSED`: accepting a phase is not approving the architectural directions that
+  phase recommended.
+- **Recorded in:** `docs/programme/phase-00/ACCEPTANCE.md` (header + "Acceptance decision" section),
+  `docs/programme/PROGRAMME-STATUS.md` §1.
+
+### F-02 — CP-07 deferred as founder-authorised real-environment validation
+
+- **Date:** 2026-12-10 · **Phase:** 01 · **Status:** `FOUNDER_APPROVED`
+- **Context:** CP-07 (real harness execution, 15 % of Phase 01) requires invoking a genuine
+  provider-backed harness. This environment contains **no harness binaries**, and the founder's own
+  harness installations are **not reachable from this execution environment**. MD-001 forbids
+  substituting a mock or recording a fabricated pass, so the checkpoint could only be `BLOCKED`.
+- **Decision:** CP-07 is recorded as
+  **`DEFERRED — Founder-authorized, pending real-environment validation`**, and the founder will
+  personally perform real harness execution and end-to-end validation after all 12 development
+  phases are complete.
+- **Explicit constraints stated by the founder:**
+  - Do **not** install additional harnesses, use external accounts, or substitute mocked execution
+    for real verification.
+  - Do **not** mark CP-07 as passed, and do **not** claim real harness execution has been verified.
+  - The deferral must **not** block subsequent phases; continue all remaining engineering work
+    without waiting.
+  - Apply the same treatment to later **environment-dependent** verification requirements, while
+    still completing all feasible implementation and automated testing.
+- **What "deferred" means operationally — and what it does not:** the checkpoint stays unimplemented
+  and unverified. Work that does *not* require a real harness still proceeds in full: fixtures,
+  process-lifecycle correctness, workspace isolation, validation gating, failure handling, automated
+  tests. Anything that would require a mock harness to "pass" is **not** written, and no result is
+  upgraded. The deferral is inherited by CP-10 and CP-12 as a standing backlog item.
+- **Consequences:** Phase 01 can reach a defined terminal state without a real harness invocation,
+  and that state is reported as *incomplete on Q.6*, not as complete.
+- **Recorded in:** `docs/programme/phase-01/ACCEPTANCE-MATRIX.md` §Q.6,
+  `docs/programme/PROGRAMME-STATUS.md`, and the Phase 01 final validation backlog.
+
+---
+
+## Phase 04 decisions (2026-12-10)
+
+**D-04-01 — Free Only rejects subscription-included resources.**
+A subscription is not free: it is a cost already paid, and drawing on it consumes an allowance the
+founder bought. A user wanting the subscription selects Subscription Included, and the rejection says
+so by name. *Consequence:* a founder with only a subscription and Free Only sees refusals, with an
+instruction naming the correct policy.
+
+**D-04-02 — Subscription Included permits an unobserved allowance; no other policy does.**
+Two of the three providers examined document no remaining-quota header
+(`PROVIDER-RESOURCE-EVIDENCE.md` §3.4). Requiring an observation would refuse every subscription
+resource in practice. The cost falls on the founder's own subscription, so proceeding is proportionate,
+and the assumption is recorded in the decision.
+
+**D-04-03 — `ResourceGate` is inert when no router is configured.**
+Deleting `CandidateSelector` would break eight paths; leaving it authoritative would leave two
+authorities. The gate makes the router authoritative *when present* and preserves Phase 03 exactly
+when absent. *Consequence:* the 837 inherited tests remain evidence about the product.
+
+**D-04-04 — A replenishment is not a contradiction.**
+Allowance going up is normal for a token-bucket provider. Only a DECREASE beyond tolerance is a
+contradiction. Found by fixture, fixed in `92641dc`; both directions tested.
+
+**D-04-05 — The TUI path is recorded FAIL, not deferred.**
+`P04-AC-018` and `-151` are implementation requirements with an owner. §Z.3 forbids reclassifying them
+as founder-deferred verification. *Consequence:* Phase 04 is assessed at 98, not 100.
+
+**D-04-06 — No acceptance granted by engineering.**
+The assessment (98/100) is a recommendation. The founder decides whether the two FAILs may carry into
+Phase 05.
+
+## Founder decisions
+
+**FD-004 — Phase 04 qualified acceptance (2026-12-10).**
+Qualified development acceptance of Phase 04 at **98 / 100**, preserving both FAILs and the deferred
+external verification. `P04-D-02` carries into Phase 05 as a **mandatory inherited P1 defect** and must
+be repaired as the **first** Phase 05 implementation checkpoint. **8.82 pp of 9 pp released; 0.18 pp
+retained** until `P04-AC-018` and `P04-AC-151` are repaired and verified — the later release is a
+reconciliation of withheld allocation, **not new Phase 05 progress**. TUI routing is **not cosmetic**:
+every TUI-originated execution must pass the same authoritative policy, eligibility, ranking,
+reservation and execution boundaries as CLI and mission execution, demonstrated by controlled
+execution rather than by asserting a mock was called. All Phase 04 corrections, tests, demonstrations,
+security gates and inherited gaps are preserved. Full record: `phase-04/FOUNDER-DECISION-004.md`.
+*Supersedes:* D-04-06 (the decision engineering declined to take).
+
+**D-05-01 — MD-005 §Y text is committed before any Phase 05 implementation.**
+All 263 requirement statements were recorded in
+`phase-05/ACCEPTANCE-REQUIREMENTS-MD005-SECTION-Y.md` in the commit that opens the phase, before a
+single line of Phase 05 code. Phase 02 closed with 126 of 133 texts unrecoverable because it did not
+do this; the cost is paid once per phase and it is cheap. *Consequence:* the acceptance matrix can
+quote every requirement rather than paraphrase an intention.
+
+**D-05-02 — The retained Phase 04 allocation is reconciled, never double-counted.**
+Repairing `P04-D-02` releases the 0.18 pp withheld by FD-004. That 0.18 pp is Phase 04's,
+recognised late; it is excluded from Phase 05's own 8 % claim. Reported as two separate figures.
+
+**D-05-03 — The resource authority is composed in exactly one place.**
+`loadResourceAuthority()` is the only production construction site for a router or gate. It refuses to
+build from a registry it cannot validate, from state that failed validation, or from facts it was not
+given. *Consequence:* "no authority" is always accompanied by a reason printed where the user can see
+it, and there is no second composition path to drift from this one.
+
+**D-05-04 — Permission is derived from the registry's authorisation statements, not left empty.**
+`permissionFor` is default-deny, which is right for a user control nobody filled in. It was wrong for
+the registry, which states `authorised: true|false` on every binding. Leaving the control surface empty
+produced a product that refused every resource for `permission` — safe and useless, and a product that
+only refuses teaches users to disable the check. *Consequence:* an unauthorised binding stays refused;
+an authorised one is not refused for lack of a permission nobody ever had a way to grant.
+
+**D-05-05 — Authentication is never assumed, even to make routing work.**
+After D-05-04 every resource was refused for `authentication: not probed`. The repair was an explicit
+`axes` injection point, not a default. EAMILOS may not authenticate (F-02) and §C.4 forbids
+infrastructure granting permission by itself. *Consequence:* a fresh installation routes nothing until a
+probe supplies facts. Read as correct behaviour with a poor message (**P05-D-01**), not as a bug to be
+worked around.
+
+**FD-005 — CP-01 accepted; `-018`/`-151` reconciliation authorised (2026-12-10).**
+CP-01 engineering corrections accepted at `56692b8`. `P04-AC-018`, `P04-AC-151`, `P05-AC-013` and
+`P05-AC-014` may be marked PASS **only where evidence satisfies the complete original texts**;
+`P04-D-02` and `P05-D-02` closed where evidence establishes resolution; **0.18 pp released**; CP-01
+recorded at **7/7**. The historical finding — that Phase 04's resource router was never connected to
+production execution — is **preserved, not erased**. Full record: `phase-05/FOUNDER-DECISION-005.md`.
+
+**D-05-06 — P05-D-01 is an operational gap: severity raised P3 → P2, owner CP-02.**
+A product that cannot route anything on a fresh installation has not integrated with production; the
+message was the smaller half of the problem. The fail-closed behaviour is preserved, and nothing is
+fabricated to make routing succeed. What changes is that the wiring must actually exist: discovery must
+supply the facts the authority needs, and readiness must be derived from what was observed rather than
+defaulting to "unknown forever". *Consequence:* CP-02 is no longer only architecture recovery; it
+carries a repair.
+
+---
+
+**D-05-07 — Phase 05 adopts integrity contracts rather than new formats (2026-12-10).** CP-02's audit
+found six checkpoint implementations and five memory stores. The phase adds **one memory record type**
+(SQLite, authority-ranked) and **one checkpoint contract** (content hash, sequence, parent, atomic
+publish) adopted from `comms/a2a/EamilosCheckpointStore.ts`. It adds no seventh checkpoint shape and
+merges no memory stores. Rationale: a seventh format is a portability liability, and the requirement set
+needs the *properties*, not another file layout.
+
+**D-05-08 — Continuity is wired as an optional dependency, not a mandatory stage (2026-12-10).**
+`SessionConfig.continuity` mirrors CP-01's `resourceGate`. When absent, behaviour is Phase 03's exactly.
+Rationale: the inherited 1251-test suite must keep proving something true rather than being rewritten to
+accommodate a new path, and continuity failure must never block execution — it is evidence *about* a
+run, not a precondition for it.
+
+**D-05-09 — Handoff and recovery remain unwired at Phase 05 close (2026-12-10).** Both are complete and
+tested. Neither is invoked by a product path, because no product path yet requests a handoff or runs a
+recovery at startup. Recorded as `NOT_WIRED` rather than claimed as integrated, which is the exact
+discipline `P04-D-02` was repaired to establish.
+
+**D-05-10 — No command may resume, approve or clear a blocking condition (2026-12-10).**
+`P05-AC-201`/`-203` are satisfied through CP-11's authorization requirement plus the existing mission and
+approval surfaces. A `continuity switch --force` would have created a second authorization path
+(§A.6/§D.2), so it does not exist.

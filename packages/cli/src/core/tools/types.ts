@@ -27,7 +27,7 @@ export const LogDecisionArgsSchema = z.object({
   taskId: z.string(),
   decision: z.string(),
   rationale: z.string().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type LogDecisionArgs = z.infer<typeof LogDecisionArgsSchema>;
@@ -37,7 +37,7 @@ export const ExecuteCommandArgsSchema = z.object({
   command: z.string(),
   workingDir: z.string().optional(),
   timeout: z.number().optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
 });
 
 export type ExecuteCommandArgs = z.infer<typeof ExecuteCommandArgsSchema>;

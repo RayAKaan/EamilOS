@@ -1,9 +1,10 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MissionPolicySchema, type MissionPolicy } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 export class MissionPolicyStore {
-  constructor(private readonly root = join(process.cwd(), '.eamilos', 'mission-policies')) {}
+  constructor(private readonly root = statePath('mission-policies')) {}
 
   private path(missionId: string): string {
     return join(this.root, `${missionId}.json`);

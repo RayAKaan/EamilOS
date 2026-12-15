@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { DecisionAction } from './types.js';
 import type { FusionSource, HistoricalOutcome } from './DecisionFusionTypes.js';
+import { statePath } from '../stateRoot.js';
 
 const OutcomeSchema = z.object({
   source: z.enum(['deterministic','jev','laya','historical']).optional(),
@@ -13,7 +14,7 @@ const OutcomeSchema = z.object({
 });
 
 export class DecisionOutcomeStore {
-  constructor(private readonly baseDir = join(process.cwd(), '.eamilos', 'intelligence')) {
+  constructor(private readonly baseDir = statePath('intelligence')) {
     mkdirSync(this.baseDir, { recursive: true });
   }
 

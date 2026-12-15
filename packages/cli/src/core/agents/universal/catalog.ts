@@ -25,28 +25,79 @@ const cli = (
 export const UNIVERSAL_AGENT_CATALOG: UniversalAgentDefinition[] = [
   cli('opencode', 'OpenCode', 'opencode', 'opencode',
     { strategy: 'npm', package: 'opencode-ai', command: 'npm install -g opencode-ai' },
-    { webResearch: true, longContext: true, local: true, cloud: true },
-    { integrationStatus: 'production', upstreamUrl: 'https://opencode.ai' }),
+    { webResearch: true, longContext: true, local: true, cloud: true, structuredOutput: true, persistentSessions: true, resumeSessions: true },
+    {
+      integrationStatus: 'production', upstreamUrl: 'https://opencode.ai',
+      // Verified against https://opencode.ai/docs/cli (accessed 2026-12-10):
+      //   `opencode run [message..]` runs one turn non-interactively.
+      //   --format json emits JSONL events (NOT --output-format).
+      //   --session <id> continues a specific session; --continue the last one.
+      runArgs: (prompt: string) => ['run', prompt],
+      promptDelivery: 'argv',
+    }),
   cli('claude-code', 'Claude Code', 'anthropic', 'claude',
     { strategy: 'npm', package: '@anthropic-ai/claude-code', command: 'npm install -g @anthropic-ai/claude-code' },
-    { webResearch: true, longContext: true, local: false, cloud: true },
-    { integrationStatus: 'production', upstreamUrl: 'https://docs.anthropic.com/en/docs/claude-code' }),
+    { webResearch: true, longContext: true, local: false, cloud: true, structuredOutput: true, resumeSessions: true, persistentSessions: true },
+    {
+      integrationStatus: 'production', upstreamUrl: 'https://code.claude.com/docs/en/cli-reference',
+      // Verified against https://code.claude.com/docs/en/cli-reference and /headless
+      // (accessed 2026-12-10): `claude -p <prompt>` is print/SDK mode; session
+      // persistence is disabled by default in print mode, so a session id is only
+      // available via --output-format json. `--resume <id>` restores a session.
+      runArgs: (prompt: string) => ['-p', prompt],
+      promptDelivery: 'argv',
+    }),
   cli('gemini-cli', 'Gemini CLI', 'google', 'gemini',
     { strategy: 'npm', package: '@google/gemini-cli', command: 'npm install -g @google/gemini-cli' },
-    { webResearch: true, longContext: true, multimodal: true, local: false, cloud: true },
-    { integrationStatus: 'production', upstreamUrl: 'https://github.com/google-gemini/gemini-cli' }),
+    { webResearch: true, longContext: true, multimodal: true, local: false, cloud: true, structuredOutput: true, resumeSessions: true },
+    {
+      integrationStatus: 'production', upstreamUrl: 'https://github.com/google-gemini/gemini-cli',
+      // Verified against docs/cli/headless.md (accessed 2026-12-10): `gemini -p`
+      // forces non-interactive mode; --output-format text|json|stream-json.
+      // Documented exit codes: 0 success, 1 general, 41 auth, 42 input,
+      // 52 cancelled, 53 max turns, 54 tool error. These are classified in
+      // core/execution/errorTaxonomy.ts, not guessed here.
+      runArgs: (prompt: string) => ['-p', prompt],
+      promptDelivery: 'argv',
+    }),
   cli('aider', 'Aider', 'aider', 'aider',
     { strategy: 'pip', package: 'aider-chat', command: 'python -m pip install aider-chat' },
-    { webResearch: false, longContext: false, local: true, cloud: true },
-    { upstreamUrl: 'https://aider.chat' }),
+    { webResearch: false, longContext: false, local: true, cloud: true, git: true },
+    {
+      upstreamUrl: 'https://aider.chat',
+      // Verified against https://aider.chat/docs (accessed 2026-12-10):
+      // `aider --message <text>` is the documented single-shot form; aider
+      // requires a git repository unless --no-git is passed. EamilOS does not
+      // pass --no-git: the workspace must be a repo or the user is told.
+      runArgs: (prompt: string) => ['--message', prompt],
+      promptDelivery: 'argv',
+    }),
   cli('goose', 'Goose', 'block', 'goose',
-    { strategy: 'manual', notes: 'Use the official Goose installer for the target platform.' },
-    { mcp: true },
-    { upstreamUrl: 'https://block.github.io/goose/' }),
+    { strategy: 'manual', notes: 'Install the official Goose CLI (a Rust binary; brew install block-goose-cli on macOS/Linux).' },
+    { mcp: true, structuredOutput: true, resumeSessions: true, persistentSessions: true },
+    {
+      upstreamUrl: 'https://goose-docs.ai/docs/guides/running-tasks/',
+      // Verified against goose-docs.ai and the goose-run(1) manpage (accessed
+      // 2026-12-10): `goose run -t "<text>"` is headless; the prompt is NOT a
+      // positional argument. --no-session avoids writing a session file.
+      // The previous catalog form (npx @block/goose run <prompt>) invoked the
+      // retired Python package and passed the prompt positionally — wrong twice.
+      runArgs: (prompt: string) => ['run', '-t', prompt],
+      promptDelivery: 'argv',
+    }),
   cli('codex-cli', 'Codex CLI', 'openai', 'codex',
     { strategy: 'npm', package: '@openai/codex', command: 'npm install -g @openai/codex' },
-    { longContext: true, cloud: true },
-    { integrationStatus: 'production', upstreamUrl: 'https://github.com/openai/codex' }),
+    { longContext: true, cloud: true, structuredOutput: true, resumeSessions: true, sandboxing: true },
+    {
+      integrationStatus: 'production', upstreamUrl: 'https://developers.openai.com/codex/noninteractive',
+      // Verified against developers.openai.com/codex/noninteractive (accessed
+      // 2026-12-10): the prompt is a POSITIONAL argument to `codex exec`;
+      // there is no --prompt flag. Runs read-only sandbox by default.
+      // `codex exec resume <id>` continues a thread; the thread id arrives in
+      // the first --json event (thread.started). --full-auto is deprecated.
+      runArgs: (prompt: string) => ['exec', prompt],
+      promptDelivery: 'argv',
+    }),
   cli('deepseek-harness', 'DeepSeek Harness', 'deepseek', 'dsh',
     { strategy: 'manual', package: '@deepseek-ai/dsh', notes: 'Install the DeepSeek harness/provider separately.' },
     { webResearch: true, longContext: true },
@@ -114,8 +165,14 @@ export const UNIVERSAL_AGENT_CATALOG: UniversalAgentDefinition[] = [
     { upstreamUrl: 'https://github.com/letta-ai/letta-code' }),
   cli('continue-cli', 'Continue CLI', 'continue', 'cn',
     { strategy: 'npm', package: '@continuedev/cli', command: 'npm install -g @continuedev/cli' },
-    { mcp: true, headless: true },
-    { upstreamUrl: 'https://github.com/continuedev/continue' }),
+    { mcp: true },
+    {
+      upstreamUrl: 'https://github.com/continuedev/continue',
+      // CAT-02 correction: this entry asserted headless: true while carrying no
+      // invocation at all. Continue's CLI is documented at docs.continue.dev but
+      // its headless one-shot form was not verified in this phase, so the claim
+      // is withdrawn rather than guessed. Classified CATALOG_ONLY in the audit.
+    }),
   cli('swe-agent', 'SWE-agent', 'princeton', 'sweagent',
     { strategy: 'pip', package: 'swe-agent', command: 'python -m pip install sweagent' },
     { planning: true, testing: true },

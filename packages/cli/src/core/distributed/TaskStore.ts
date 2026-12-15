@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { PersistedTask, TaskStoreConfig, RemoteTaskResult, TaskPriority } from './types.js';
+import { withFileLock } from '../state/FileLock.js';
 
 export class TaskStore {
   private filePath: string;
@@ -21,23 +22,44 @@ export class TaskStore {
     this.loadAll();
   }
 
+  /**
+   * EAM-P07 CP-03 — save under an inter-process lock.
+   *
+   * The previous version wrote its in-memory copy straight to disk. Between two processes that is a
+   * lost update: B loads, A loads, A writes, B writes — B's file never saw A's claim, and A's claim
+   * is **silently gone**. A vanished attempt claim permits duplicate execution, so this is not a
+   * performance nicety.
+   *
+   * The critical section is short (re-read, merge, write) and contains no execution.
+   */
   save(task: PersistedTask): void {
-    this.tasks[task.taskId] = {
-      ...task,
-      timestamp: task.timestamp || Date.now(),
-      attempts: task.attempts || 1,
-    };
-    this.persist();
+    withFileLock(this.lockPath, `save ${task.taskId}`, () => {
+      // Re-read inside the lock: the in-memory map may predate another process's write.
+      this.loadAll();
+      this.tasks[task.taskId] = {
+        ...task,
+        timestamp: task.timestamp || Date.now(),
+        attempts: task.attempts || 1,
+      };
+      this.persist();
+    });
+  }
+
+  /** The lock file sits beside the store so both are removed together. */
+  private get lockPath(): string {
+    return this.filePath + '.lock';
   }
 
   update(taskId: string, updates: Partial<PersistedTask>): void {
-    if (!this.tasks[taskId]) return;
-
-    this.tasks[taskId] = {
-      ...this.tasks[taskId],
-      ...updates,
-    };
-    this.persist();
+    withFileLock(this.lockPath, `update ${taskId}`, () => {
+      this.loadAll();
+      if (!this.tasks[taskId]) return;
+      this.tasks[taskId] = {
+        ...this.tasks[taskId],
+        ...updates,
+      };
+      this.persist();
+    });
   }
 
   get(taskId: string): PersistedTask | undefined {
@@ -45,8 +67,11 @@ export class TaskStore {
   }
 
   delete(taskId: string): void {
-    delete this.tasks[taskId];
-    this.persist();
+    withFileLock(this.lockPath, `delete ${taskId}`, () => {
+      this.loadAll();
+      delete this.tasks[taskId];
+      this.persist();
+    });
   }
 
   loadAll(): Record<string, PersistedTask> {

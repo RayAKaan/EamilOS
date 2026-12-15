@@ -15,11 +15,12 @@ import {
   type ExecutionRecord,
   type ExecutionSnapshot,
 } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 export class ExecutionStore {
   private readonly baseDir: string;
 
-  constructor(baseDir = join(process.cwd(), '.eamilos', 'executions')) {
+  constructor(baseDir = statePath('executions')) {
     this.baseDir = baseDir;
     mkdirSync(this.baseDir, { recursive: true });
   }

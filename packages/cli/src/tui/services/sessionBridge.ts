@@ -8,6 +8,15 @@ export interface SessionBridgeCallbacks {
   getModel: () => AppModel;
   onLog: (text: string) => void;
   registry: AgentRegistry;
+  /**
+   * EAM-P05 CP-01 (P04-D-02, FD-004 items 4 and 5) — the resource authority.
+   *
+   * This is the whole defect in one line: before CP-01 there was no way to pass a resource decision
+   * into this path, so the TUI could start any available harness regardless of billing, allowance or
+   * policy. It is optional so that the inherited TUI tests keep exercising Phase 03 behaviour, and
+   * `tui.ts` always supplies one.
+   */
+  resourceGate?: import('../../core/execution/ResourceGate.js').ResourceGate;
 }
 
 export interface ExecutionController {
@@ -37,7 +46,7 @@ export async function runSession(
   mode: string,
   callbacks: SessionBridgeCallbacks
 ): Promise<void> {
-  const { dispatch, getModel, onLog, registry } = callbacks;
+  const { dispatch, getModel, onLog, registry, resourceGate } = callbacks;
   const controller = new AbortController();
   activeController = { abortController: controller, taskId: `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` };
   const taskId = activeController.taskId;
@@ -75,6 +84,7 @@ export async function runSession(
     timeoutMs: 120000,
     registry,
     signal: controller.signal,
+    resourceGate,
   });
 
   let executionController: ExecutionController | null = null;

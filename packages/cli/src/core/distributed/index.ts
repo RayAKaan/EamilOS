@@ -6,3 +6,8 @@ export * from './TaskDistributor.js';
 export * from './TaskExecutor.js';
 export * from './TaskStore.js';
 export { PartialResultStore, initPartialResultStore, getPartialResultStore } from './PartialResultStore.js';
+export * from './WorkerRegistry.js';
+export * from './EventProtocol.js';
+export * from './FencedOwnership.js';
+export * from './DistributedDispatch.js';
+export * from './DistributedRecovery.js';

@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AgentResponse } from '../types.js';
+import { statePath } from '../../stateRoot.js';
 
 export interface ExecutionRecord {
   id: string;
@@ -22,7 +23,7 @@ export class ExecutionStore {
   private loaded = false;
   private writeChain: Promise<void> = Promise.resolve();
 
-  constructor(private readonly filePath = join(process.cwd(), '.eamilos', 'executions.json')) {}
+  constructor(private readonly filePath = statePath('executions.json')) {}
 
   async load(): Promise<void> {
     try {

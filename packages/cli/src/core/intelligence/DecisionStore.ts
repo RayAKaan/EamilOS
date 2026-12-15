@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { DecisionRecord, StrategicLoopState } from './types.js';
+import { statePath } from '../stateRoot.js';
 
 const SnapshotSchema = z.object({
   missionId: z.string().min(1),
@@ -23,7 +24,7 @@ interface Snapshot {
 }
 
 export class DecisionStore {
-  constructor(private readonly baseDir = join(process.cwd(), '.eamilos', 'intelligence')) {
+  constructor(private readonly baseDir = statePath('intelligence')) {
     mkdirSync(this.baseDir, { recursive: true });
   }
 

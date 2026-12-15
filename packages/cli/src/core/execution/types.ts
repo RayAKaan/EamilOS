@@ -137,7 +137,7 @@ export const ExecutionCheckpointSchema = z.object({
   artifacts: z.array(ArtifactReferenceSchema).default([]),
   workspaceSnapshot: z.string().optional(),
   resumeContext: z.string().optional(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type ExecutionCheckpoint = z.infer<typeof ExecutionCheckpointSchema>;
 
@@ -157,14 +157,31 @@ export const ExecutionRequestSchema = z.object({
     dependencies: z.array(z.string()).default([]),
     priorOutput: z.string().optional(),
     checkpoint: ExecutionCheckpointSchema.optional(),
+    /**
+     * P07-AC-160 (MD-013 §12) — prior engineering memory, retrieved from the Phase 05 store.
+     *
+     * Carried in the request so it reaches the harness through the SAME prompt path as every other piece
+     * of context. A separate channel would be a second way for a harness to be briefed, and the two would
+     * eventually disagree.
+     */
+    engineeringMemory: z.string().optional(),
+    /**
+     * EAM-P08 CP-06 — methodology assigned to this attempt by the workflow author.
+     *
+     * Carried in the request, like `engineeringMemory`, so that every adapter can place it in the prompt it
+     * actually sends. The adapter composes the final prompt from context and does not use `request.prompt`
+     * verbatim; supplying skills only through `request.prompt` silently dropped them, which meant a node could
+     * report that it ran with an assigned methodology while the harness never saw it.
+     */
+    assignedSkills: z.string().optional(),
   }),
   resources: z.object({
     readSet: z.array(ResourceRefSchema),
     writeSet: z.array(ResourceRefSchema),
   }),
   timeoutMs: z.number().int().positive(),
-  environment: z.record(z.string()).default({}),
-  policy: z.record(z.unknown()).default({}),
+  environment: z.record(z.string(), z.string()).default({}),
+  policy: z.record(z.string(), z.unknown()).default({}),
 });
 export type HarnessExecutionRequest = z.infer<typeof ExecutionRequestSchema>;
 

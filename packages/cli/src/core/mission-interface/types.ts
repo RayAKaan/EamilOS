@@ -77,10 +77,46 @@ export interface MissionStartResult {
   result?: MissionRunResult;
 }
 
+/** One step of the bounded mission lifecycle, recorded for the operator. */
+export interface MissionLifecycleRecord {
+  step: number;
+  /** e.g. EXECUTED_COMPLETED, VALIDATION_PASSED, VALIDATION_FAILED, NOTHING_SCHEDULABLE */
+  outcome: string;
+  taskId?: string;
+  detail?: string;
+}
+
 export interface MissionRunResult {
   missionId: string;
   status: MissionStatus;
-  loop: AutonomousLoopResult;
+  /** Present when the mission ran through the autonomous loop. */
+  loop?: AutonomousLoopResult;
+  /**
+   * Present when mission work was dispatched deterministically to harnesses
+   * (EAM-P02-DEF-202). One entry per dispatch pass.
+   */
+  dispatch?: import('../execution/MissionTaskDispatcher.js').DispatchSummary[];
+  /** True when at least one harness attempt completed during dispatch. */
+  completed?: boolean;
+  /** True when ready work exists but no eligible harness could perform it. */
+  blocked?: boolean;
+  /** True when the mission has no executable work (see MissionTaskDispatcher). */
+  idle?: boolean;
+  /** Actionable explanation when `blocked` is true. */
+  blockedReason?: string;
+  /**
+   * Bounded record of the lifecycle steps actually taken (CP-03). Lets a caller see
+   * that execution happened and whether verification passed, rather than inferring
+   * it from a status string.
+   */
+  lifecycle?: MissionLifecycleRecord[];
+  /** Classified readiness at the end of the run (see MissionReadinessClassifier). */
+  readiness?: string;
+  /**
+   * True when acceptance verification failed or was inconclusive. Distinct from
+   * `completed: false`: the work ran, but it was not accepted.
+   */
+  verificationFailed?: boolean;
 }
 
 export interface MissionHistoryEntry {

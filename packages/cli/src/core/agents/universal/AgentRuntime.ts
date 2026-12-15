@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid';
-import { getTerminalSessionManager } from '../../terminal/TerminalSessionManager.js';
+import { getTerminalSessionManager, type StopResult } from '../../terminal/TerminalSessionManager.js';
 import type { AgentRequest, AgentResponse } from '../types.js';
 import type { UniversalAgentDefinition, UniversalAgentSession } from './types.js';
 import type { UniversalAgentEventBus } from './AgentEventBus.js';
@@ -189,6 +189,16 @@ export class UniversalAgentRuntime {
         void manager.stopSession(session.terminalId);
         void finish(this.failure('Agent execution timed out', 'timeout', startedAt, output), 'recovering');
       }, timeoutMs);
+
+      // A short-lived executable can exit between createSession() spawning it and these listeners
+      // being attached. EventEmitter does not replay `session:exited`; reconcile the authoritative
+      // session snapshot after subscribing so a completed process cannot leave this promise pending.
+      const terminalSnapshot = manager.getSession(session.terminalId);
+      if (terminalSnapshot?.status === 'exited') {
+        onExit({ sessionId: session.terminalId, agentId: this.definition.id, exitCode: terminalSnapshot.exitCode ?? -1 });
+      } else if (terminalSnapshot?.status === 'failed') {
+        onFailed({ sessionId: session.terminalId, agentId: this.definition.id, error: terminalSnapshot.stderr || 'terminal process failed before listeners attached' });
+      }
     });
   }
 
@@ -198,12 +208,25 @@ export class UniversalAgentRuntime {
     return getTerminalSessionManager().write(session.terminalId, input);
   }
 
-  async stop(sessionId: string): Promise<void> {
+  /**
+   * Stop a session and report what was observed (EAM-P02-DEF-204).
+   *
+   * The session status only becomes `stopped` when the underlying process is
+   * confirmed gone. If termination could not be confirmed the status records that,
+   * so a caller can never mark an execution CANCELLED while its process still runs.
+   */
+  async stop(sessionId: string): Promise<StopResult> {
     const session = this.sessions.get(sessionId);
-    if (!session) return;
-    await getTerminalSessionManager().stopSession(session.terminalId);
-    session.status = 'stopped';
+    if (!session) {
+      return {
+        sessionId, terminated: false, escalatedTo: 'none', alreadyExited: false,
+        uncertainty: 'No such session in this runtime.',
+      };
+    }
+    const result = await getTerminalSessionManager().stopSession(session.terminalId);
+    session.status = result.terminated ? 'stopped' : 'failed';
     this.options.events?.emitEvent({ type: 'agent:stopped', agentId: this.definition.id, sessionId, timestamp: Date.now() });
+    return result;
   }
 
   getSession(sessionId: string): UniversalAgentSession | undefined { return this.sessions.get(sessionId); }

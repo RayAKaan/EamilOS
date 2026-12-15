@@ -116,6 +116,11 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     await this.ensureStoreLoaded();
     const runtime = this.createRuntime(request);
     this.runtime = runtime;
+    // EAM-P02 CP-06: retain the runtime that owns a live execution so cancellation can
+    // reach it. Without this, the adapter held only the MOST RECENT runtime, so a
+    // cancel arriving while an execution was starting (its session not yet registered
+    // in the runtime map) matched nothing and reported "no execution was started".
+    this.activeRuntimes.set(request.executionId, runtime);
     const response = await runtime.execute({
       id: request.executionId,
       sessionId: request.executionId,
@@ -152,14 +157,75 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     return result;
   }
 
+  /** Runtimes holding live executions, keyed by execution id (CP-06). */
+  private readonly activeRuntimes = new Map<string, UniversalAgentRuntime>();
+
   async cancel(executionId: string): Promise<void> {
-    const session = this.runtime?.getSessions().find((item) => item.id === executionId || item.status === 'running');
-    if (session && this.runtime) {
-      await this.runtime.stop(session.id);
-      return;
+    await this.cancelObserved(executionId);
+  }
+
+  /**
+   * Cancel and report what was observed (EAM-P02-DEF-204).
+   *
+   * `cancel()` is retained for the existing `HarnessAdapter` contract, but callers
+   * that need to know whether the process actually died must use this. A void return
+   * cannot distinguish "stopped" from "asked to stop".
+   */
+  async cancelObserved(executionId: string): Promise<{
+    terminated: boolean;
+    alreadyExited: boolean;
+    escalatedTo: string;
+    uncertainty?: string;
+  }> {
+    // Prefer the runtime that owns THIS execution, including one still starting.
+    const owning = this.activeRuntimes.get(executionId);
+    const runtime = owning ?? this.runtime;
+    if (owning) this.activeRuntimes.delete(executionId);
+
+    if (!runtime) {
+      return {
+        terminated: false, alreadyExited: false, escalatedTo: 'none',
+        uncertainty: 'Adapter has no runtime; no execution was started by it.',
+      };
     }
+
+    // EAM-P02-DEF-201: cancellation must target the requested execution and
+    // nothing else. The previous implementation matched
+    // `item.id === executionId || item.status === 'running'`, so cancelling one
+    // execution stopped whichever unrelated session happened to be running.
+    // Never substitute a different session for the one asked for.
+    const sessions = runtime.getSessions();
+    const targeted = sessions.find((item) => item.id === executionId);
+    if (targeted) {
+      const result = await runtime.stop(targeted.id);
+      return {
+        terminated: result.terminated,
+        alreadyExited: result.alreadyExited,
+        escalatedTo: String(result.escalatedTo),
+        uncertainty: result.uncertainty,
+      };
+    }
+
     const record = this.store.get(executionId);
-    if (record?.sessionId && this.runtime) await this.runtime.stop(record.sessionId);
+    if (record?.sessionId) {
+      const viaRecord = sessions.find((item) => item.id === record.sessionId);
+      if (viaRecord) {
+        const result = await runtime.stop(viaRecord.id);
+        return {
+          terminated: result.terminated,
+          alreadyExited: result.alreadyExited,
+          escalatedTo: String(result.escalatedTo),
+          uncertainty: result.uncertainty,
+        };
+      }
+    }
+
+    // Nothing to stop for this execution. Report that honestly by doing nothing:
+    // stopping an unrelated session would be a wrong kill, not a best effort.
+    return {
+      terminated: false, alreadyExited: false, escalatedTo: 'none',
+      uncertainty: `No session or record matches execution '${executionId}'; nothing was stopped.`,
+    };
   }
 
   async checkpoint(executionId: string): Promise<ExecutionCheckpoint> {
@@ -223,6 +289,12 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
       context.dependencies.length ? `DEPENDENCIES:\n${context.dependencies.map((item) => `- ${item}`).join('\n')}` : '',
       context.priorOutput ? `PRIOR OUTPUT:\n${context.priorOutput}` : '',
       context.checkpoint ? `RESUME CHECKPOINT:\n${context.checkpoint.output}` : '',
+      // P07-AC-160 — placed after the task's own context and before the closing instruction, so a harness
+      // reads what it is being asked to do first and then what earlier work established.
+      context.engineeringMemory ? context.engineeringMemory : '',
+      // EAM-P08 CP-06 — assigned methodology, ahead of the task instruction so the harness reads what
+      // discipline to apply before what to produce.
+      context.assignedSkills ? context.assignedSkills : '',
       `TASK:\n${request.prompt}`,
     ].filter(Boolean).join('\n\n');
   }

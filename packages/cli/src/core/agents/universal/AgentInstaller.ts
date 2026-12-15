@@ -1,22 +1,20 @@
-import { spawn } from 'node:child_process';
+import { probeProcess } from './probeProcess.js';
 import type { AgentInstallationResult, AgentInstallOptions, AgentRemovalResult, UniversalAgentDefinition } from './types.js';
 import { InstallationPlanner } from './InstallationPlanner.js';
 import { InstallationVerifier } from './InstallationVerifier.js';
 import { GitHubReleaseInstaller } from './GitHubReleaseInstaller.js';
 
-function run(command: string, args: string[] = [], timeoutMs = 120000): Promise<{ code: number | null; output: string }> {
-  return new Promise((resolve, reject) => {
-    const child = process.platform === 'win32'
-      ? spawn('cmd.exe', ['/d', '/c', command, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-      : spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = ''; let settled = false;
-    const finish = (value: { code: number | null; output: string }) => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
-    const timer = setTimeout(() => { try { child.kill(); } catch {} if (!settled) { settled = true; reject(new Error(`command timeout after ${timeoutMs}ms`)); } }, timeoutMs);
-    child.stdout?.on('data', d => { output += d.toString(); });
-    child.stderr?.on('data', d => { output += d.toString(); });
-    child.once('error', e => { clearTimeout(timer); reject(e); });
-    child.once('close', code => finish({ code, output: output.trim() }));
+async function run(command: string, args: string[] = [], timeoutMs = 120000): Promise<{ code: number | null; output: string }> {
+  // Shared bounded probe — see probeProcess.ts (EAM-P01-DEF-005). Installers
+  // are npm/curl pipelines that spawn their own children, so this one also
+  // needs the whole tree terminated on timeout.
+  const result = await probeProcess(command, args, timeoutMs, {
+    shell: process.platform === 'win32',
   });
+  if (result.timedOut) {
+    throw new Error(`command timeout after ${timeoutMs}ms`);
+  }
+  return { code: result.code, output: result.output };
 }
 
 async function prerequisiteAvailable(name: string, timeoutMs: number): Promise<boolean> {

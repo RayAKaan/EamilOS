@@ -282,3 +282,35 @@ have never been proven to work together. Only 17 are verified, and 9 are activel
 
 None of these are reasons to rewrite. In each case the required *seam already exists in well-typed
 code*; the work is to fill it, prove it, and then stop calling unproven things done.
+
+---
+
+## Phase 04 update (2026-12-10) — §G resource intelligence
+
+**RES-01…RES-11, the free-tier resource engine, now exists in implementation.**
+
+| Capability | Before Phase 04 | After Phase 04 | Verified against a real provider |
+|---|---|---|---|
+| Resource identity (harness/provider/account/model/pool) | absent | branded types + registry | n/a |
+| Observation and quota model | 4 optional booleans + a USD counter | observation store with unknown as a first-class value | **no** |
+| Availability state | one enum, 8 values | six orthogonal axes + transitions | **no** |
+| Free Only | **did not exist** | implemented, rejects unknown billing | **no** |
+| Subscription Included | absent | implemented | **no** |
+| Local Only | absent | implemented | **no** |
+| Budget Controlled | a USD counter | implemented with stated limitations | **no** |
+| Best Available | implicit | implemented | **no** |
+| Manual | absent | implemented, cannot bypass policy | **no** |
+| Eligibility filtering | `CandidateSelector` only | three-stage filter with machine-readable reasons | **no** |
+| Deterministic ranking | capability score only | lexicographic total order, no external model | **no** |
+| Shared pools and reservations | absent | ledger with TTL and reconciliation | **no** |
+| Safe fallback | retry-class table | §D.3 park rule + billing-class pinning | **no** |
+| Reset-aware waiting | absent | probe-before-trust | **no** |
+| User controls | absent | 4 CLI commands | **no** |
+
+**Catalog position unchanged and must never be combined:** 35 catalog · 3 dedicated adapters ·
+6 documentation-verified · 6 selectable · 23 `CATALOG_ONLY` · 3 `UNSUPPORTED` · 1 `BLOCKED` ·
+6 controlled-process-verified (synthetic) · **0 real-harness-verified**.
+
+**The resource layer is the first part of §G that exists in code rather than in a plan.** It has never
+seen a real provider. That sentence belongs in the same paragraph as the achievement, not in a
+footnote.

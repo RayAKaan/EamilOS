@@ -17,6 +17,8 @@ import { helloCommand } from './commands/hello.js';
 import { hiCommand } from './commands/hi.js';
 import { registerAgentsCommand } from './commands/agents.js';
 import { registerCostCommand } from './commands/cost.js';
+import { registerResourcesCommand } from './commands/resources.js';
+import { registerContinuityCommand } from './commands/continuity.js';
 import { registerDecisionsCommand } from './commands/decisions.js';
 import { registerHistoryCommand } from './commands/history.js';
 import { connectCommand } from './commands/connect.js';
@@ -25,12 +27,19 @@ import { registerMissionCommand } from './commands/mission.js';
 import { registerCoordinationCommand } from './commands/coordination.js';
 import { registerIntelligenceCommand } from './commands/intelligence.js';
 import { graphShow, graphVerify, graphWhy } from './commands/graph.js';
+import { studioServe } from './commands/studio.js';
+import { workflowApprovalDecision, workflowApprovals, workflowCreateFromTemplate, workflowExport, workflowExportSkill, workflowImport, workflowImportSkill, workflowImportSkillBundle, workflowInspect, workflowPlan, workflowPublish, workflowResume, workflowRun, workflowSkillAdopt, workflowSkillDelete, workflowSkills, workflowTemplates, workflowValidate } from './commands/workflow.js';
 import { registerLoopCommand } from './commands/loop.js';
 import { createMultiAgentCommands } from './multi-agent/index.js';
 import { detectAllProviders, selectBestProvider } from './detection/detectProviders.js';
 import { readFile } from 'fs/promises';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
+
+/** Accumulates repeatable CLI options (--accept a --accept b). */
+function collect(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkgPath = resolve(__dirname, '../package.json');
@@ -176,7 +185,10 @@ program
   .option('--verbose', 'Show detailed output', false)
   .action(async (options) => {
     try {
-      await validateCommand({ config: options.config, verbose: options.verbose });
+      const valid = await validateCommand({ config: options.config, verbose: options.verbose });
+      // EAM-P01-DEF-003: surface validation outcome in the exit status so
+      // scripts and CI can gate on it.
+      if (!valid) process.exitCode = 1;
     } catch (error) {
       handleFatalError(error);
     }
@@ -198,11 +210,19 @@ program
   .option('--debug', 'Show detailed output')
   .option('--ephemeral', 'Run without writing config to disk')
   .option('--mission', 'Run through the Phase 12 mission/control-plane runtime')
+  .option('--new-mission', 'Start a new mission revision even if this workspace and objective are already recorded')
+  .option('--allow-concurrent', 'Run alongside an existing mission on the same objective, as a distinct attempt')
+  .option('--plan', 'Require planning before execution (needs an intelligence provider); without it the objective runs as a single task')
+  .option('--accept <criterion>', 'Verifiable acceptance criterion, repeatable (e.g. file_exists:out.txt)', collect, [])
   .action(async (goal: string, options) => {
     try {
       const runOptions = {
         ...options,
         strategy: options.swarm ? 'swarm' : options.strategy || 'single-fallback',
+        // §B.4 — commander exposes these as newMission/allowConcurrent; name them explicitly so the
+        // identity decision is visible at the call site rather than relying on spread.
+        newMission: options.newMission === true,
+        allowConcurrent: options.allowConcurrent === true,
       };
       if (options.mission) {
         await run(undefined, goal, runOptions);
@@ -421,6 +441,8 @@ program.addCommand(createMultiAgentCommands());
 
   registerAgentsCommand(program);
   registerCostCommand(program);
+  registerResourcesCommand(program);
+  registerContinuityCommand(program);
   registerDecisionsCommand(program);
   registerHistoryCommand(program);
   registerMissionCommand(program);
@@ -435,9 +457,166 @@ program.addCommand(createMultiAgentCommands());
   graphCommand.command('verify <missionId>').option('--json', 'Output JSON').action(async (missionId: string, options: { json?: boolean }) => {
     try { await graphVerify(missionId, options); } catch (error) { handleFatalError(error); }
   });
+  const workflowCommand = program
+    .command('workflow')
+    .description('Plan, run and inspect AUTHORED workflows (Phase 08). Not the same as `graph`, which projects mission state.');
+  workflowCommand
+    .command('import <file>')
+    .description('Store a graph document from a JSON file')
+    .option('--json', 'Output JSON')
+    .action(async (file: string, options: { json?: boolean }) => {
+      try { await workflowImport(file, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('export <revisionId> <file>')
+    .description('Export a content-addressed portable workflow bundle without execution state')
+    .option('--json', 'Output JSON')
+    .action(async (revisionId: string, file: string, options: { json?: boolean }) => {
+      try { await workflowExport(revisionId, file, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('validate <graphId>')
+    .description('Validate a stored graph')
+    .option('--json', 'Output JSON')
+    .action(async (graphId: string, options: { json?: boolean }) => {
+      try { await workflowValidate(graphId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('publish <graphId>')
+    .description('Publish an immutable, content-addressed revision')
+    .option('--json', 'Output JSON')
+    .action(async (graphId: string, options: { json?: boolean }) => {
+      try { await workflowPublish(graphId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('import-skill <locator>')
+    .description('Import a skill folder (digest-verified)')
+    .option('--json', 'Output JSON')
+    .action(async (locator: string, options: { json?: boolean }) => {
+      try { await workflowImportSkill(locator, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-adopt <skillId> <revisionId>')
+    .description('Set the default attached revision without mutating pinned graphs')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, revisionId: string, options: { json?: boolean }) => {
+      try { await workflowSkillAdopt(skillId, revisionId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-delete <skillId>')
+    .description('Delete an unreferenced skill (requires --yes)')
+    .option('--yes', 'Confirm deletion after checking all pinned graph revisions')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, options: { yes?: boolean; json?: boolean }) => {
+      try { await workflowSkillDelete(skillId, { confirmed: options.yes, json: options.json }); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-import <file>')
+    .description('Import a digest-verified portable skill revision bundle')
+    .option('--json', 'Output JSON')
+    .action(async (file: string, options: { json?: boolean }) => {
+      try { await workflowImportSkillBundle(file, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill-export <skillId> <revisionId> <file>')
+    .description('Export one immutable skill revision without local source paths')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, revisionId: string, file: string, options: { json?: boolean }) => {
+      try { await workflowExportSkill(skillId, revisionId, file, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('plan <revisionId>')
+    .option('--json', 'Output JSON')
+    .action(async (revisionId: string, options: { json?: boolean }) => {
+      try { await workflowPlan(revisionId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('run')
+    .description('Start a pinned revision and drive it through the mission runtime')
+    .option('--revision <id>', 'Pinned graph revision (grev_…)')
+    .option('--key <key>', 'Idempotency key; the same key never starts a second mission')
+    .option('--workspace <dir>', 'Workspace root', process.cwd())
+    .option('--allow-command <executable>', 'Explicitly authorize a command.run executable (repeatable)', (value: string, previous: string[]) => [...previous, value], [])
+    .option('--allow-interpreter <executable>', 'Separately authorize broad shell/interpreter execution (repeatable)', (value: string, previous: string[]) => [...previous, value], [])
+    .option('--json', 'Output JSON')
+    .action(async (options: { revision?: string; key?: string; workspace?: string; allowCommand?: string[]; allowInterpreter?: string[]; json?: boolean }) => { try { await workflowRun({ ...options, permissions: options.allowCommand, elevatedPermissions: options.allowInterpreter }); } catch (error) { handleFatalError(error); } });
+  workflowCommand
+    .command('approvals <graphExecutionId>')
+    .description('List the authoritative approval requests for a graph execution')
+    .option('--json', 'Output JSON')
+    .action(async (graphExecutionId: string, options: { json?: boolean }) => {
+      try { await workflowApprovals(graphExecutionId, options); } catch (error) { handleFatalError(error); }
+    });
+  for (const [verb, decision] of [['approve', 'approved'], ['reject', 'rejected']] as const) {
+    workflowCommand
+      .command(`${verb} <approvalId>`)
+      .description(`${verb === 'approve' ? 'Approve' : 'Reject'} one exact pending graph approval`)
+      .requiredOption('--reason <text>', 'Decision rationale')
+      .requiredOption('--approval-revision <number>', 'Current approval revision (optimistic concurrency)', (value: string) => Number(value))
+      .option('--actor <name>', 'Decision actor', 'local-user')
+      .option('--json', 'Output JSON')
+      .action(async (approvalId: string, options: { reason: string; approvalRevision: number; actor?: string; json?: boolean }) => {
+        try { await workflowApprovalDecision(approvalId, decision, options); } catch (error) { handleFatalError(error); }
+      });
+  }
+  workflowCommand
+    .command('resume <graphExecutionId> <nodeId>')
+    .description('Record an explicit continuation decision for a pinned wait node')
+    .option('--workspace <dir>', 'Bound workspace directory')
+    .option('--json', 'Output JSON')
+    .action(async (graphExecutionId: string, nodeId: string, options: { workspace?: string; json?: boolean }) => {
+      try { await workflowResume(graphExecutionId, nodeId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('inspect <graphExecutionId>')
+    .description('Show a durable graph-execution record')
+    .option('--json', 'Output JSON')
+    .action(async (graphExecutionId: string, options: { json?: boolean }) => {
+      try { await workflowInspect(graphExecutionId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('templates')
+    .description('List validated built-in workflow templates')
+    .option('--json', 'Output JSON')
+    .action(async (options: { json?: boolean }) => {
+      try { await workflowTemplates(options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('template <templateId>')
+    .description('Create a new editable graph draft from a validated template')
+    .option('--name <name>', 'Draft display name')
+    .option('--json', 'Output JSON')
+    .action(async (templateId: string, options: { name?: string; json?: boolean }) => {
+      try { await workflowCreateFromTemplate(templateId, options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skills')
+    .description('Search the local skill library')
+    .option('--search <query>', 'Search names, descriptions and tags')
+    .option('--json', 'Output JSON')
+    .action(async (options: { search?: string; json?: boolean }) => {
+      try { await workflowSkills(options); } catch (error) { handleFatalError(error); }
+    });
+  workflowCommand
+    .command('skill <skillId>')
+    .description('Inspect a skill and its immutable revisions')
+    .option('--json', 'Output JSON')
+    .action(async (skillId: string, options: { json?: boolean }) => {
+      try { await workflowSkills({ skillId, ...options }); } catch (error) { handleFatalError(error); }
+    });
+
   graphCommand.command('why <missionId> <taskId>').option('--json', 'Output JSON').action(async (missionId: string, taskId: string, options: { json?: boolean }) => {
     try { await graphWhy(missionId, taskId, options); } catch (error) { handleFatalError(error); }
   });
+
+  program
+    .command('studio')
+    .description('Open the local EamilOS Studio graph and skill authoring surface')
+    .option('--port <port>', 'Port to bind on loopback', '4317')
+    .option('--json', 'Print the bound URL as JSON')
+    .action(async (options: { port?: string; json?: boolean }) => {
+      try { await studioServe(options); } catch (error) { handleFatalError(error); }
+    });
 
   program
     .command('connect [address]')

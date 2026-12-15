@@ -49,7 +49,7 @@ export const EventSchema = z.object({
   taskId: z.string().optional(),
   agentId: z.string().optional(),
   correlationId: z.string().optional(),
-  data: z.record(z.unknown()),
+  data: z.record(z.string(), z.unknown()),
   humanReadable: z.string().optional(),
 });
 
