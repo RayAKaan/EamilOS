@@ -866,6 +866,18 @@ describe('bounded retry through production graph dispatch', () => {
     expect(missions.snapshot(requiredStart.missionId!).tasks.find((task) => task.id === `gt_${requiredGraph.graphId}_${requiredJoin.id}`)?.outputs).toMatchObject({
       joined: { mode: 'required_subset', completedNodeIds: [input.id], settledStatuses: { [transform.id]: 'BLOCKED', [input.id]: 'COMPLETED' } },
     });
+
+    const strictJoin = { ...requiredJoin, id: newNodeId(), name: 'strict-required-subset-join', configuration: { mode: 'required_subset', required: [transform.id] } };
+    const strictGraph = graphs.publish({ ...graph, id: newGraphId(), name: 'required subset failure', nodes: [input, transform, strictJoin], edges: [
+      { id: 'strict-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
+      { id: 'strict-input-join', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: strictJoin.id, port: 'in' }, kind: 'data' },
+      { id: 'strict-transform-join', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: strictJoin.id, port: 'in' }, kind: 'data' },
+    ] }, NOW);
+    const strictStart = await runtime.start({ revisionId: strictGraph.id, idempotencyKey: 'required-subset-fails-required', workspaceRoot: workspace });
+    const strictSummary = await runtime.run(strictStart.graphExecutionId, { workingDir: workspace, maxPasses: 6 });
+    expect(strictSummary.state).toBe('BLOCKED');
+    expect(strictSummary.tasks.find((task) => task.nodeId === strictJoin.id)?.state).toBe('BLOCKED');
+    expect(strictSummary.blockedReason).toContain(`required join predecessor(s) did not succeed: ${transform.id}`);
   });
 });
 

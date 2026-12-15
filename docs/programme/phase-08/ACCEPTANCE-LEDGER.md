@@ -379,3 +379,7 @@ requiring every configured node id to be COMPLETED. Regression covers a complete
 optional predecessor: the join completes with explicit settled-status evidence, while the overall graph remains BLOCKED.
 Complete relevant suite: **24 files / 281 passed / 5 skipped / 0 failed**; CLI+UI typecheck, production build, and diff
 check passed.
+
+Required-subset negative check: an otherwise identical graph requiring the blocked transform now confirms the join itself
+blocks with a named failed required node; the optional-failure success case and required-failure refusal both pass.
+Latest 24-suite result remains **281 passed / 5 skipped / 0 failed**. No skipped case is counted as pass.
