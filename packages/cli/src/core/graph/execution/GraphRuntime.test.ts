@@ -431,6 +431,33 @@ describe('protected Git integration gate', () => {
 });
 
 describe('pinned subworkflow invocation', () => {
+  it('refuses an explicit child input mapping whose value violates the declared child type', async () => {
+    const childInput = node('input.objective', 'typed child input', { objective: 'typed child input' }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const child = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'numeric input child', revision: 1,
+      nodes: [childInput], edges: [], inputs: [{ name: 'count', type: 'number', required: true }], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const parentInput = node('input.objective', 'typed parent input', { objective: 'bad type', variables: { payload: 'not-a-number' } }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const invoke = node('subworkflow.invoke', 'explicit typed invoke', { revisionId: child.id, inputMapping: { count: 'payload' } }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }], outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const parent = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'child type mismatch refusal', revision: 1,
+      nodes: [parentInput, invoke], edges: [{ id: 'typed-parent-child', from: { nodeId: parentInput.id, port: 'variables' }, to: { nodeId: invoke.id, port: 'inputs' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const started = await runtime.start({ revisionId: parent.id, idempotencyKey: 'child-type-mismatch', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    expect(result.blockedReason).toContain("subworkflow input 'count' does not match declared type number");
+    expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
+  });
+
   it('refuses an implicit pass-through that omits a required declared child input', async () => {
     const childInput = node('input.objective', 'child declared input', { objective: 'must receive required input' }, {
       outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],

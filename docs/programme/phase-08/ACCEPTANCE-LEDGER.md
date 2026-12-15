@@ -403,3 +403,7 @@ skipped / 0 failed**; CLI+UI typecheck, production build and diff check passed.
 Subworkflow bound negative coverage: a published 65-node child revision is refused at the 64-node invocation ceiling
 before any child execution is created. Complete relevant suites: **24 files / 283 passed / 5 skipped / 0 failed**;
 CLI+UI typecheck, production build and diff check passed.
+
+Typed subworkflow negative matrix additionally verifies that an explicit mapping of string data into a declared numeric
+child input is refused before child execution creation. Complete relevant suites now **24 files / 284 passed / 5 skipped /
+0 failed**; CLI+UI typecheck, production build and diff check passed.
