@@ -10,7 +10,7 @@
  * an ordering decide the outcome.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,6 +29,11 @@ import {
   authoriseCompetition,
   type CompetitionPolicy,
 } from './CompetitiveExecution.js';
+
+// Each case builds a real repository and runs real candidates in separate worktrees. Git process
+// creation on Windows is not a 5s operation under load; the default timeout was a bound on the
+// machine, not on the behaviour, and it truncated the test instead of failing the assertion.
+vi.setConfig({ testTimeout: 30_000 });
 
 const short = Math.random().toString(36).slice(2, 8);
 let root = '';
@@ -51,7 +56,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** Which candidate a working directory belongs to, read from the branch the isolator created. */

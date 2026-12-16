@@ -17,6 +17,15 @@ import type { AutonomousLoopEngine } from '../core/loop/AutonomousLoopEngine.js'
  * The loop is replaced by a counting stub: if the blocked path ever calls it,
  * the count moves and the test fails. That is the point of the test.
  */
+const withoutHarnesses = (control: MissionControl) => {
+  const dispatcher = (control as unknown as { dispatcherFor: () => unknown }).dispatcherFor() as {
+    scheduler: { registry: { list: () => Array<{ id: string }>; unregister: (id: string) => boolean } };
+  };
+  for (const descriptor of dispatcher.scheduler.registry.list()) {
+    dispatcher.scheduler.registry.unregister(descriptor.id);
+  }
+};
+
 describe('EAM-P02-DEF-202: blocked missions do not burn loop iterations', () => {
   const setup = () => {
     const root = mkdtempSync(join(tmpdir(), 'eamilos-blocked-'));
@@ -41,6 +50,7 @@ describe('EAM-P02-DEF-202: blocked missions do not burn loop iterations', () => 
       })) as unknown as (missions: MissionEngine) => AutonomousLoopEngine,
       { executeThroughHarnesses: true },
     );
+    withoutHarnesses(control);
     return { root, missions, missionId: mission.id, calls, control };
   };
 
@@ -87,6 +97,7 @@ describe('EAM-P02-DEF-202: blocked missions do not burn loop iterations', () => 
         })) as unknown as (missions: MissionEngine) => AutonomousLoopEngine,
         { executeThroughHarnesses: true },
       );
+      withoutHarnesses(control);
 
       const outcome = await control.start(mission.id);
 

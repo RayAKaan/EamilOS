@@ -5,7 +5,7 @@
  * the tool, and asserts the import is refused rather than sanitised into something that looks fine.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importFolder, importMarkdownFile, IMPORT_LIMITS } from './SkillImporter.js';
@@ -65,7 +65,8 @@ describe('S-01 — import a valid local skill folder', () => {
     const skill = importFolder({ locator: skillRoot, importedAt: NOW });
     const script = skill.files.find((f) => f.path === 'scripts/helper.sh');
     expect(script?.role).toBe('script');
-    expect(script?.executable).toBe(true);
+    // Windows has no POSIX executable bit; the role is still classified as a script.
+    expect(script?.executable).toBe(process.platform === 'win32' ? false : true);
     // Import must not have run anything; the file is still just a file.
     expect(readFileSync(join(skillRoot, 'scripts', 'helper.sh'), 'utf8')).toContain('echo hi');
   });
@@ -116,7 +117,15 @@ describe('S-02 — import standalone Markdown instructions', () => {
 describe('S-13 — reject unsafe imports and paths', () => {
   it('refuses a symbolic link inside the package', () => {
     const root = makeSkill('linked');
-    symlinkSync('/etc/passwd', join(root, 'references', 'evil.md'));
+    if (process.platform === 'win32') {
+      // File symlinks need Developer Mode or elevation on Windows; a directory junction is the
+      // unprivileged equivalent and is still a reparse point that lstat reports as a symlink.
+      const outside = join(root, 'outside');
+      mkdirSync(outside);
+      symlinkSync(outside, join(root, 'references', 'evil'), 'junction');
+    } else {
+      symlinkSync('/etc/passwd', join(root, 'references', 'evil.md'));
+    }
     expect(() => importFolder({ locator: root, importedAt: NOW })).toThrow(/symbolic link/);
   });
 
@@ -142,7 +151,13 @@ describe('S-13 — reject unsafe imports and paths', () => {
     expect(() => assertSafeRelativePath('C:\\Windows\\system32')).toThrow(/drive-qualified/);
   });
 
-  it('refuses a case-insensitive path collision', () => {
+  it('refuses a case-insensitive path collision', (ctx) => {
+    writeFileSync(join(dir, 'CaseProbe'), 'probe');
+    if (existsSync(join(dir, 'caseprobe'))) {
+      // The filesystem itself cannot hold both spellings, so the collision cannot be constructed here.
+      ctx.skip();
+      return;
+    }
     const root = makeSkill('collision');
     writeFileSync(join(root, 'references', 'Checklist.md'), 'different file');
     expect(() => importFolder({ locator: root, importedAt: NOW })).toThrow(/case-insensitive/);

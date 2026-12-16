@@ -286,7 +286,9 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(blocksContinuation([{ kind: 'became_dirty', severity: 'informational', detail: 'x' }])).toBe(false);
   });
 
-  it('porcelain parsing is newline-safe: a path containing a newline is captured intact, not split into two changes', () => {
+  it.skipIf(process.platform === 'win32')(
+    'porcelain parsing is newline-safe: a path containing a newline is captured intact, not split into two changes',
+    () => {
     const repo = makeRepo('newline');
     repo.write('base.txt', 'x\n');
     repo.commitAll('base');

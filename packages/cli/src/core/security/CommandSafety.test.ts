@@ -154,8 +154,12 @@ describe('P07-AC-293 — TerminalSessionManager refuses shell re-interpretation 
     const spawnAt = source.indexOf('const proc = spawn');
     expect(checkAt).toBeGreaterThan(0);
     expect(checkAt).toBeLessThan(spawnAt);
-    // And it must gate the shell flag from the same decision.
-    expect(source).toContain('shell: shellInvolved');
+    // And it must gate the launcher, the argument shaping and the verbatim flag from the same
+    // decision. `shell: false` is deliberate: cmd.exe is launched explicitly for .cmd/.bat shims
+    // instead of handing Node a shell, so the decision controls the launcher rather than a flag.
+    expect(source).toContain('shell: false');
+    expect(source).toContain("shellInvolved ? (process.env.ComSpec ?? 'cmd.exe') : launchedCommand");
+    expect(source).toContain('windowsVerbatimArguments: shellInvolved');
   });
 
   it('win32 behaviour is decided by the SHARED authority, not by a local regex', () => {

@@ -1383,14 +1383,17 @@ export class GraphRuntime {
               stopThisPass = true;
               break;
             }
-            const normalizedRelative = resolve('/', relativePath).slice(1);
-            if (normalizedRelative === '' || normalizedRelative === '..' || normalizedRelative.startsWith(`..${sep}`) || isAbsolute(normalizedRelative)) {
+            const posixRelative = relativePath.replace(/\\/g, '/');
+            const segments = posixRelative.split('/');
+            if (posixRelative === '' || isAbsolute(relativePath) || /^[A-Za-z]:/.test(posixRelative)
+              || segments.some((segment) => segment === '' || segment === '..' || segment === '.')) {
               blockedReason = `${compiled.name}: artifact path is not a safe relative path`;
               this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
               this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
               stopThisPass = true;
               break;
             }
+            const normalizedRelative = posixRelative;
             artifactStage = mkdtempSync(join(tmpdir(), 'eamilos-artifact-verify-'));
             artifactRelativePath = normalizedRelative;
             const stagedPath = resolve(artifactStage, normalizedRelative);

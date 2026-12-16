@@ -133,13 +133,13 @@ class ControlledProcessHarness {
         // sequentially. A synchronous spawn cannot produce concurrency evidence, which is why the peak
         // overlap assertion is the thing that caught it.
         const { spawn } = require('node:child_process') as typeof import('node:child_process');
-        const delaySeconds = (self.delayMs / 1000).toFixed(2);
         const content = self.script(req.taskId, req.taskId);
+        // Write the artifact from Node itself. The previous Windows form used `cmd /c echo`, which
+        // appends CRLF; the artifact contract (and every POSIX form) is the exact content, so the
+        // process performing the work must produce exactly that content on every platform.
         const child = spawn(
-          process.platform === 'win32' ? 'cmd' : 'sh',
-          process.platform === 'win32'
-            ? ['/c', `timeout /t 1 >nul & echo ${content}> output.txt`]
-            : ['-c', `sleep ${delaySeconds}; printf '%s' ${JSON.stringify(content)} > output.txt`],
+          process.execPath,
+          ['-e', `setTimeout(() => require('node:fs').writeFileSync('output.txt', ${JSON.stringify(content)}), ${self.delayMs});`],
           { cwd: req.workingDir, stdio: 'ignore' },
         );
         self.children.set(req.executionId, child);

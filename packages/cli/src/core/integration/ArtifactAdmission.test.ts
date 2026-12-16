@@ -20,7 +20,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   admitArtifact,
@@ -32,6 +32,10 @@ import {
   sha256OfFile,
 } from './ArtifactAdmission.js';
 import type { Changeset } from './ChangesetIntegration.js';
+
+// Real repositories, branches and merges per case. The 5s default was bounding Git startup under
+// load rather than the admission decision under test.
+vi.setConfig({ testTimeout: 30_000 });
 
 const short = Math.random().toString(36).slice(2, 8);
 let root = '';

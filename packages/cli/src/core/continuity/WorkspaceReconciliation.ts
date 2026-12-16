@@ -188,7 +188,7 @@ export function captureWorkspaceState(options: CaptureOptions): WorkspaceState {
     });
   }
 
-  const repositoryRoot = rootCall.stdout.trim();
+  const repositoryRoot = normalize(resolve(rootCall.stdout.trim()));
   const worktree = repositoryRoot;
 
   const commitCall = git(['rev-parse', 'HEAD'], workspaceId);
@@ -202,7 +202,9 @@ export function captureWorkspaceState(options: CaptureOptions): WorkspaceState {
   if (detached && commit !== null) gaps.push('HEAD is detached; no branch recorded');
 
   const worktreeCall = git(['rev-parse', '--show-toplevel'], workspaceId);
-  const resolvedWorktree = worktreeCall.ok ? worktreeCall.stdout.trim() : worktree;
+  const resolvedWorktree = worktreeCall.ok
+    ? normalize(resolve(worktreeCall.stdout.trim()))
+    : worktree;
 
   const statusCall = git(['status', '--porcelain=v1', '-z'], workspaceId);
   if (!statusCall.ok) {

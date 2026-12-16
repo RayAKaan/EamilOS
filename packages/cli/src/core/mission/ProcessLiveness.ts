@@ -25,6 +25,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 
 /** How an execution was identified when it was launched. Persisted with the attempt. */
@@ -62,8 +63,13 @@ export type LivenessObservation =
 export type IdentityStrength = 'pid_start_time_boot' | 'pid_start_time' | 'pid_only';
 
 /** Identity captured at launch, so liveness can be compared against the RIGHT process. */
+let ownStartTime: string | undefined;
+
 export function readProcessIdentity(pid: number): ProcessIdentity | undefined {
   if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  if (process.platform === 'win32' && pid === process.pid && ownStartTime !== undefined) {
+    return { pid, startTime: ownStartTime, host: process.env.COMPUTERNAME };
+  }
   const identity: { pid: number; startTime?: string; bootId?: string } = { pid };
   try {
     // Field 22 of /proc/<pid>/stat is starttime. Fields 1 and 2 may contain spaces and parentheses,
@@ -73,7 +79,26 @@ export function readProcessIdentity(pid: number): ProcessIdentity | undefined {
     const startTime = after[19];
     if (startTime !== undefined) identity.startTime = startTime;
   } catch {
-    // No /proc (e.g. macOS, win32). Reported by identityStrength rather than pretended.
+    // Windows has no /proc. Windows PowerShell exposes the same kernel creation time through
+    // Get-Process.StartTime, so identity is not silently downgraded to pid-only there.
+    if (process.platform === 'win32') {
+      try {
+        const probe = spawnSync('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-Command',
+          `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
+        // PowerShell startup is ~3–4s even when idle, so a 5s bound turns process-creation
+        // contention (a loaded test machine) into a missing identity and a false 'pid_only'.
+        // The timeout is only a bound on a hung probe; it does not change what is observed.
+        ], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+        const ticks = probe.stdout?.trim();
+        if (ticks !== undefined && /^\d+$/.test(ticks)) {
+          identity.startTime = ticks;
+          if (pid === process.pid) ownStartTime = ticks;
+        }
+      } catch {
+        // Access denied or a vanished process: identity strength stays pid-only and says so.
+      }
+    }
   }
   try {
     identity.bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
