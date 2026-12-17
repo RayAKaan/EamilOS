@@ -129,7 +129,11 @@ describe('S-13 — reject unsafe imports and paths', () => {
     expect(() => importFolder({ locator: root, importedAt: NOW })).toThrow(/symbolic link/);
   });
 
-  it('refuses a fifo or other special file', () => {
+  // Windows has no native FIFO: the `mkfifo` a Git-Bash/MSYS shell provides is an emulation that
+  // Node's own lstat reports as an ordinary file, so the special-file guard is not observable
+  // there. The POSIX jobs (Linux/macOS CI) exercise the guard with a real FIFO, and the symlink
+  // test covers the "not a regular file" refusal on every platform.
+  it.skipIf(process.platform === 'win32')('refuses a fifo or other special file', () => {
     const root = makeSkill('special');
     // A directory named like a file would be caught by traversal; a fifo is the realistic special file we can make.
     const { execSync } = require('node:child_process');

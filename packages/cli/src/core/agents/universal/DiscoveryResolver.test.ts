@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync, symlinkSync, chmodSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, symlinkSync, chmodSync, rmSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import {
@@ -140,7 +140,8 @@ describe('EAM-P03 CP-04: executable discovery', () => {
     const result = resolveExecutable(definition());
     expect(result.found).toBe(true);
     expect(result.identity).toBe('symlink');
-    expect(result.realPath).toBe(target);
+    // realPath is canonical: macOS resolves the /var temp alias to /private/var.
+    expect(result.realPath).toBe(realpathSync.native(target));
   });
 
   it('8. multiple matching executables are all reported, not just the first', () => {

@@ -131,7 +131,12 @@ describe('CP-07 — local parallel execution', () => {
     // The worktree setup on Windows (git worktree add + shell launch) is materially slower than
     // POSIX, but the decisive property is peak concurrency asserted below; the wall-clock bound
     // still separates a parallel run from the 1200ms-per-attempt sequential floor.
-    expect(elapsed).toBeLessThan(process.platform === 'win32' ? 6000 : 1600);
+    // macOS CI runners are slower than Linux for the same workload (2271ms observed vs ~1300ms on
+    // Ubuntu). The sequential floor for three 1200ms attempts is ~3600ms, so 3200 still separates a
+    // parallel run from a sequential one while tolerating runner variance. Peak concurrency below
+    // remains the decisive assertion.
+    const wallClockBound = process.platform === 'win32' ? 6000 : process.platform === 'darwin' ? 3200 : 1600;
+    expect(elapsed).toBeLessThan(wallClockBound);
 
     // Every attempt ran in its OWN workspace: parallelism without isolation would be a data race.
     const dirs = new Set(harness.executions.map((record) => record.workingDir));

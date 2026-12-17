@@ -63,13 +63,13 @@ export type LivenessObservation =
 export type IdentityStrength = 'pid_start_time_boot' | 'pid_start_time' | 'pid_only';
 
 /** Identity captured at launch, so liveness can be compared against the RIGHT process. */
-let ownStartTime: string | undefined;
+let ownIdentity: ProcessIdentity | undefined;
 
 export function readProcessIdentity(pid: number): ProcessIdentity | undefined {
   if (!Number.isInteger(pid) || pid <= 0) return undefined;
-  if (process.platform === 'win32' && pid === process.pid && ownStartTime !== undefined) {
-    return { pid, startTime: ownStartTime, host: process.env.COMPUTERNAME };
-  }
+  // The start time of our own process cannot change, and probing it is expensive on Windows and
+  // macOS. Cache the COMPLETE identity (including boot id) so a repeat call cannot lose strength.
+  if (pid === process.pid && ownIdentity !== undefined) return ownIdentity;
   const identity: { pid: number; startTime?: string; bootId?: string } = { pid };
   try {
     // Field 22 of /proc/<pid>/stat is starttime. Fields 1 and 2 may contain spaces and parentheses,
@@ -79,24 +79,34 @@ export function readProcessIdentity(pid: number): ProcessIdentity | undefined {
     const startTime = after[19];
     if (startTime !== undefined) identity.startTime = startTime;
   } catch {
-    // Windows has no /proc. Windows PowerShell exposes the same kernel creation time through
-    // Get-Process.StartTime, so identity is not silently downgraded to pid-only there.
     if (process.platform === 'win32') {
+      // Windows has no /proc. PowerShell exposes the kernel creation time through
+      // Get-Process.StartTime, so identity is not silently downgraded to pid-only there.
       try {
         const probe = spawnSync('powershell.exe', [
           '-NoProfile', '-NonInteractive', '-Command',
           `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
-        // PowerShell startup is ~3–4s even when idle, so a 5s bound turns process-creation
-        // contention (a loaded test machine) into a missing identity and a false 'pid_only'.
-        // The timeout is only a bound on a hung probe; it does not change what is observed.
+          // PowerShell startup is ~3–4s even when idle, so a 5s bound turns process-creation
+          // contention (a loaded test machine) into a missing identity and a false 'pid_only'.
+          // The timeout is only a bound on a hung probe; it does not change what is observed.
         ], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
         const ticks = probe.stdout?.trim();
-        if (ticks !== undefined && /^\d+$/.test(ticks)) {
-          identity.startTime = ticks;
-          if (pid === process.pid) ownStartTime = ticks;
-        }
+        if (ticks !== undefined && /^\d+$/.test(ticks)) identity.startTime = ticks;
       } catch {
         // Access denied or a vanished process: identity strength stays pid-only and says so.
+      }
+    } else {
+      // POSIX without /proc (macOS, and other BSDs): ps exposes the same absolute start time.
+      // `lstart` is a fixed-format absolute timestamp, so it is stable for one process and usable
+      // as identity; `etime` would not be.
+      try {
+        const probe = spawnSync('ps', ['-p', String(pid), '-o', 'lstart='], {
+          encoding: 'utf8', windowsHide: true, timeout: 10_000,
+        });
+        const started = probe.stdout?.trim();
+        if (started) identity.startTime = started;
+      } catch {
+        /* access denied or vanished: pid-only, reported as such */
       }
     }
   }
@@ -105,7 +115,15 @@ export function readProcessIdentity(pid: number): ProcessIdentity | undefined {
   } catch {
     /* optional */
   }
-  return Number.isInteger(pid) ? identity : undefined;
+  if (pid === process.pid && identity.startTime !== undefined) {
+    ownIdentity = {
+      pid,
+      startTime: identity.startTime,
+      ...(identity.bootId === undefined ? {} : { bootId: identity.bootId }),
+      ...(process.platform === 'win32' ? { host: process.env.COMPUTERNAME } : {}),
+    };
+  }
+  return identity;
 }
 
 function identityStrengthOf(identity: ProcessIdentity): IdentityStrength {

@@ -9,7 +9,7 @@
  * must say why.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -255,7 +255,8 @@ describe('CP-06 — run: real execution through the mission runtime', () => {
     expect(summary.passes).toBeGreaterThan(0);
     const record = runtime.get(started.graphExecutionId)!;
     expect(['WAITING', 'VERIFIED_COMPLETE', 'BLOCKED', 'FAILED']).toContain(record.state);
-  });
+    // Real harness detection and process launch on a 2-vCPU CI runner exceeds the 5s default.
+  }, 30_000);
 });
 
 describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
@@ -294,7 +295,8 @@ describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
     // The review skill was never attached to this graph, so it must not appear anywhere.
     const allDeliveries = JSON.stringify(summary.skillDeliveries);
     expect(allDeliveries).not.toContain('review-skill');
-  });
+    // Real skill materialisation plus harness detection exceeds the 5s default on CI.
+  }, 30_000);
 });
 
 describe('CP-06 — a real process runs, and it is the ONLY kind of evidence accepted', () => {
@@ -693,7 +695,10 @@ describe('bounded finite fan-out', () => {
       expect(missionTasks.find((task) => task.id === `gt_${document.id}_${fanout.id}`)?.outputs.results).toHaveLength(3);
       expect(missionTasks.find((task) => task.id === `gt_${document.id}_${aggregate.id}`)?.outputs.result).toMatchObject({ items: missionTasks.find((task) => task.id === `gt_${document.id}_${fanout.id}`)?.outputs.results });
       const worktreeList = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: workspace, encoding: 'utf8' });
-      const isolatedPaths = worktreeList.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)).filter((path) => resolve(path) !== resolve(workspace));
+      // Canonical comparison: macOS reports /private/var for a /var workspace, so a raw string
+      // comparison would count the main worktree as an isolated one.
+      const canonicalPath = (path: string) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
+      const isolatedPaths = worktreeList.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)).filter((path) => canonicalPath(path) !== canonicalPath(workspace));
       expect(isolatedPaths).toHaveLength(3);
       expect(new Set(isolatedPaths).size).toBe(3);
       expect(isolatedPaths.every((path) => existsSync(join(path, 'seed.txt')))).toBe(true);
@@ -809,9 +814,9 @@ describe('bounded finite fan-out', () => {
     } finally { fanRuntime.close(); }
     // This case performs several complete graph runs (fan-out, restricted fan-out, scoped
     // cancellation, interrupted recovery and restart recovery), each with real Git worktrees and
-    // processes. It is ~45s even without contention; 60s truncated the scenario instead of
-    // asserting it, so the bound now covers the work it actually does.
-  }, 120_000);
+    // processes. It is ~45s locally; on a 2-vCPU Ubuntu CI runner the same work exceeded 120s.
+    // The bound covers the scenario's actual work; it does not relax any assertion.
+  }, 240_000);
 });
 
 describe('parallel graph wave execution', () => {

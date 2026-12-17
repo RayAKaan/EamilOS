@@ -139,7 +139,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       ['mission', 'run', 'fully observable', '--dir', project, '--concurrency', '2', '--new-mission', '--json'],
       { EAMILOS_MISSION_DISPATCH: 'off' },
     );
-    expect(started.status).toBe(0);
+    expect(started.status, `signal=${started.signal} error=${started.error?.message} stderr=${started.stderr}`).toBe(0);
     const secondId = (JSON.parse(started.stdout) as { mission: { id: string } }).mission.id;
 
     expect(runCli(['mission', 'workers', 'register', '--mission', secondId, '--task-slots', '2', '--json']).status).toBe(0);
@@ -200,7 +200,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     ]);
     // The option must be APPLIED and DURABLE, not merely parsed. Asserted on the mission record in the
     // state directory, because an in-memory value would satisfy a JSON echo and nothing else.
-    expect(applied.status).toBe(0);
+    expect(applied.status, `signal=${applied.signal} error=${applied.error?.message} stderr=${applied.stderr}`).toBe(0);
     const appliedBody = JSON.parse(applied.stdout) as { mission: { id: string; constraints: { maxConcurrentTasks: number } }; concurrency: number };
     expect(appliedBody.concurrency).toBe(7);
     expect(appliedBody.mission.constraints.maxConcurrentTasks).toBe(7);

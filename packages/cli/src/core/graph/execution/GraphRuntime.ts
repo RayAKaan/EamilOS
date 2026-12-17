@@ -1367,7 +1367,12 @@ export class GraphRuntime {
               stopThisPass = true;
               break;
             }
-            if (resolve(workspace) !== artifact.workspace) {
+            // Compare canonical paths: the admitted workspace and the verification workspace can be
+            // the same directory named differently (macOS /var vs /private/var), and a raw string
+            // comparison would refuse valid verification as if it were a different workspace.
+            const canonicalWorkspace = (() => { try { return realpathSync.native(resolve(workspace)); } catch { return resolve(workspace); } })();
+            const canonicalArtifactWorkspace = (() => { try { return realpathSync.native(resolve(artifact.workspace)); } catch { return resolve(artifact.workspace); } })();
+            if (canonicalWorkspace !== canonicalArtifactWorkspace) {
               blockedReason = `${compiled.name}: verification workspace differs from the admitted artifact workspace`;
               this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
               this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
