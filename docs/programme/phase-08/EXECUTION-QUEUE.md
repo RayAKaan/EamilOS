@@ -18,3 +18,11 @@ Founder supplied the explicit B01–B20 requirements on 2026-12-10; absence of a
 2. 08C — typed artifacts, authorized commands, scoped approvals, protected Git integration and independent combined verification; complete C01–C20 and commit before 08D.
 3. 08D — genuine parallel execution, execution groups, hierarchical concurrency, resource admission/shared-pool accounting, Free Only and reservation reconciliation; complete D01–D24 and commit before 08E.
 4. 08E — competitive/collaborative composition, six demonstrations and all E01–E26; commit and hand off without starting 08F.
+
+## MD-017 continuation (2026-12-17)
+
+- **Branch:** `engineering/phase-08b-control-semantics` (from MD-016 repair branch `deeeeab`).
+- **Current checkpoint:** 08B B17/B18 implemented in `GraphRuntime.test.ts`; focused suite **53/53 passed**; `npm run typecheck` passes.
+- **B19:** Windows full suite on the repair branch is green (248 files / 2030 passed / 50 skipped / 0 failed). Ubuntu CI is pending on PR #91 (`engineering/regression-repair-and-ci-stabilization`).
+- **B20:** evidence recorded in `08B-ACCEPTANCE.md`, `ACCEPTANCE-LEDGER.md`, this queue; publish after CI.
+- **Next executable operation:** wait for PR #91 CI, correct any Ubuntu/macOS failures, then commit and push this 08B branch; do not begin 08C until 08B gates are verified.
