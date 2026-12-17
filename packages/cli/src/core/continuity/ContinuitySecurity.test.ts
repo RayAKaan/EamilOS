@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EngineeringMemoryStore, MemoryAuthorityViolation } from './EngineeringMemory.js';
 import { CheckpointStore } from './ContinuityCheckpoint.js';
@@ -18,6 +18,7 @@ import {
 } from './ContinuationPackage.js';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 /**
  * CP-15 — security and integrity (§Y.15). Every test here is adversarial: it attempts the attack the
@@ -267,15 +268,30 @@ describe('CP-15 — security and integrity', () => {
   });
 
   it('P05-AC-217: the production dependency security gate is preserved and still reports zero high-severity findings', () => {
-    const output = execFileSync('npm', ['audit', '--omit=dev', '--audit-level=high', '--json'], {
-      cwd: new URL('../../..', import.meta.url).pathname,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const args = ['audit', '--omit=dev', '--audit-level=high', '--json'];
+    const packageRoot = fileURLToPath(new URL('../../..', import.meta.url));
+    const npmCli = process.env.npm_execpath;
+    const output = npmCli
+      ? execFileSync(process.execPath, [npmCli, ...args], {
+          cwd: packageRoot,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : process.platform === 'win32'
+        ? execFileSync(process.execPath, [join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), ...args], {
+            cwd: packageRoot,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        : execFileSync('npm', args, {
+            cwd: packageRoot,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
     const report = JSON.parse(output) as { metadata: { vulnerabilities: Record<string, number> } };
     const high = (report.metadata.vulnerabilities['high'] ?? 0) + (report.metadata.vulnerabilities['critical'] ?? 0);
     expect(high).toBe(0);
-  });
+  }, 30_000);
 
   it('a checkpoint file with world-readable permissions is reported by statSync, so 0600 is verified not assumed', () => {
     const stateDir = mkdtempSync(join(scratch, 'perm-'));
@@ -283,11 +299,14 @@ describe('CP-15 — security and integrity', () => {
     const state = buildEngineeringState({ missionId: 'm', objective: { text: 'o', provenance: user }, now: NOW });
     const record = store.create({ state, kind: 'initial', context: { missionId: 'm', reason: 'r' }, now: NOW });
 
-    const files = execFileSync('ls', ['-1', join(stateDir, 'checkpoints')], { encoding: 'utf8' }).trim().split('\n');
+    const files = readdirSync(join(stateDir, 'checkpoints'));
     expect(files.some((f) => f.includes(record.checkpointId))).toBe(true);
-    // The directory itself must not be world-readable or world-writable.
-    const mode = statSync(join(stateDir, 'checkpoints')).mode & 0o777;
-    expect(mode & 0o007).toBe(0);
+    // The directory itself must not be world-readable or world-writable. Windows has no POSIX
+    // mode bits (statSync reports 0o777 for directories), so this assertion is POSIX-only.
+    if (process.platform !== 'win32') {
+      const mode = statSync(join(stateDir, 'checkpoints')).mode & 0o777;
+      expect(mode & 0o007).toBe(0);
+    }
   });
 });
 

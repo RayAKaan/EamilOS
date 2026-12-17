@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 /**
  * EAM-P02 CP-03 / CP-09 — deterministic acceptance verification.
@@ -286,33 +286,72 @@ export class AcceptanceVerifier {
     const timeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
 
     return new Promise<CriterionResult>((done) => {
-      execFile(
-        '/bin/sh',
-        ['-c', command],
-        {
-          cwd: workspaceRoot,
-          timeout: timeoutMs,
-          env: options.env ?? process.env,
-          // Bounded so a chatty command cannot exhaust memory during verification.
-          maxBuffer: 1024 * 1024,
-        },
-        (error, stdout, stderr) => {
-          if (!error) {
-            done(finish('passed', `Command exited 0.${stdout ? ` Output: ${stdout.trim().slice(0, 200)}` : ''}`));
-            return;
-          }
-          // A timeout means the check did not run to a verdict. It is not a failure
-          // of the work, and it is certainly not a pass.
-          const killed = (error as NodeJS.ErrnoException & { killed?: boolean }).killed;
-          if (killed) {
-            done(finish('inconclusive', `Command exceeded the ${timeoutMs}ms verification budget.`));
-            return;
-          }
-          const exitCode = (error as NodeJS.ErrnoException & { code?: number | string }).code;
-          const detail = `Command failed (exit ${String(exitCode)}).${stderr ? ` stderr: ${stderr.trim().slice(0, 200)}` : ''}`;
-          done(finish('failed', detail));
-        },
-      );
+      const shell = process.platform === 'win32'
+        ? (process.env.ComSpec ?? 'cmd.exe')
+        : '/bin/sh';
+      const shellArgs = process.platform === 'win32'
+        ? ['/d', '/s', '/c', command]
+        : ['-c', command];
+      const child = spawn(shell, shellArgs, {
+        cwd: workspaceRoot,
+        env: options.env ?? process.env,
+        windowsHide: true,
+        // Node's default argv quoting mangles a cmd.exe command containing quotes;
+        // with /s /c that made a failing command look like a no-op that exited 0.
+        windowsVerbatimArguments: process.platform === 'win32',
+        // POSIX: lead a new group so a timed-out check can be stopped with its children.
+        detached: process.platform !== 'win32',
+      });
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      let timedOut = false;
+      const append = (current: string, chunk: Buffer): string =>
+        (current + chunk.toString('utf8')).slice(0, 1024 * 1024);
+      const settle = (result: CriterionResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        done(result);
+      };
+      const killTree = (): Promise<void> => new Promise<void>((resolve) => {
+        if (process.platform === 'win32' && child.pid) {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          killer.once('exit', () => resolve());
+          killer.once('error', () => resolve());
+          return;
+        }
+        try {
+          if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+          else child.kill('SIGKILL');
+        } catch { /* already gone */ }
+        resolve();
+      });
+      const timer = setTimeout(() => {
+        // A timeout is not a verdict about the work, and it must not leave a
+        // grandchild holding the workspace directory open.
+        timedOut = true;
+        void killTree().then(() =>
+          settle(finish('inconclusive', `Command exceeded the ${timeoutMs}ms verification budget.`)),
+        );
+      }, timeoutMs);
+      child.stdout?.on('data', (chunk: Buffer) => { stdout = append(stdout, chunk); });
+      child.stderr?.on('data', (chunk: Buffer) => { stderr = append(stderr, chunk); });
+      child.on('error', (error) => {
+        settle(finish('failed', `Command could not be started: ${error.message}`));
+      });
+      child.on('close', (code) => {
+        if (timedOut) return;
+        if (code === 0) {
+          settle(finish('passed', `Command exited 0.${stdout ? ` Output: ${stdout.trim().slice(0, 200)}` : ''}`));
+          return;
+        }
+        const detail = `Command failed (exit ${String(code)}).${stderr ? ` stderr: ${stderr.trim().slice(0, 200)}` : ''}`;
+        settle(finish('failed', detail));
+      });
     });
   }
 }

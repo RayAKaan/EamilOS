@@ -1,7 +1,8 @@
 import { EventEmitter } from 'events';
 import { spawn, ChildProcess } from 'child_process';
-import { inspectArguments } from '../security/CommandSafety.js';
+import { inspectArguments, quoteForCmdExe } from '../security/CommandSafety.js';
 import { buildAgentEnv } from '../security/AgentEnv.js';
+import { resolveExecutable } from '../agents/universal/DiscoveryResolver.js';
 import type { AgentMode } from '../agents/types.js';
 
 export interface TerminalSession {
@@ -78,16 +79,17 @@ export class TerminalSessionManager extends EventEmitter {
       /**
        * EAM-P07 MD-012 Workstream H (P07-AC-293) — the Windows re-interpretation detector, WIRED.
        *
-       * `shell: process.platform === 'win32'` below means that on Windows every argument is re-parsed by
-       * cmd.exe. A task description containing `& del /s /q *` is then a command, not a string. The
-       * detector existed and was tested, but was never called from this launch path — so the protection
-       * was real code that no production execution could reach.
-       *
-       * This is not a character blacklist used as a veto: it asks the same authority the tests exercise,
-       * and REFUSES the launch rather than silently quoting, because a caller that believes it launched
-       * `foo "a&b"` and actually launched two commands has a different problem than a rejection.
+       * Windows needs cmd.exe for `.cmd`/`.bat` shims (many harness CLIs are batch wrappers), but
+       * it does not need a shell for a real `.exe`. Using one for every command made ordinary
+       * arguments such as `node -e "..."` pass through cmd.exe and be refused as if they were
+       * hostile. Resolve the launcher first and only involve the shell when the resolved file is a
+       * batch shim. The refusal still applies to that shell-involved case.
        */
-      const shellInvolved = process.platform === 'win32';
+      const resolved = process.platform === 'win32'
+        ? resolveExecutable({ executableCandidates: [command] } as never)
+        : undefined;
+      const launchedCommand = resolved?.found && resolved.path ? resolved.path : command;
+      const shellInvolved = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(launchedCommand);
       const safety = inspectArguments(args, { shellInvolved, platform: process.platform });
       const refusal = TerminalSessionManager.launchRefusal(safety);
       if (refusal !== null) {
@@ -104,13 +106,26 @@ export class TerminalSessionManager extends EventEmitter {
       // POSIX: lead a new process group so stopSession can signal the whole
       // tree. Without this, terminating a session leaves its grandchildren
       // running (EAM-P01-DEF-013).
-      const proc = spawn(command, args, {
-        cwd,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env,
-        shell: shellInvolved,
-        detached: process.platform !== 'win32',
-      });
+      // A batch shim must go through cmd.exe, which re-parses the command line.
+      // Build that line with quoted vectors instead of `shell: true`: on Windows a
+      // bare absolute path containing spaces is split at the first space and the
+      // session silently never starts. Arguments are refused above when they contain
+      // metacharacters, so quoting here only needs to preserve spaces.
+      const commandLine = shellInvolved
+        ? `"${[launchedCommand, ...args].map((value) => quoteForCmdExe(value).quoted).join(' ')}"`
+        : '';
+      const proc = spawn(
+        shellInvolved ? (process.env.ComSpec ?? 'cmd.exe') : launchedCommand,
+        shellInvolved ? ['/d', '/s', '/c', commandLine] : args,
+        {
+          cwd,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env,
+          shell: false,
+          windowsVerbatimArguments: shellInvolved,
+          detached: process.platform !== 'win32',
+        },
+      );
       session.status = 'running';
       session.pid = proc.pid;
       this.processes.set(id, proc);
@@ -254,6 +269,19 @@ export class TerminalSessionManager extends EventEmitter {
     const pid = proc.pid;
     const exited = this.waitForProcessExit(proc);
 
+    // Windows has no POSIX signals or process groups. `taskkill /T /F` is the only reliable way to
+    // terminate a console process and its descendants, and it is forced, so report SIGKILL rather
+    // than pretending a polite signal was delivered.
+    if (process.platform === 'win32') {
+      // `taskkill` is asynchronous. Awaiting the tree kill is what makes the
+      // reported outcome describe the whole tree: returning when cmd.exe exits
+      // leaves the actual Node/harness child alive and the caller's directory
+      // locked (the 0ms check in the test exposed exactly that race).
+      await this.terminateWindowsTree(proc);
+      await this.raceWithTimeout(exited, 3000);
+      return this.finaliseStop(id, session, proc, 'SIGKILL', pid);
+    }
+
     // 1. Ask politely — Ctrl-C on stdin, then SIGINT to the group.
     // EPIPE is emitted asynchronously as an 'error' event on the socket, so a
     // synchronous try/catch cannot catch it — an unguarded write to a client that has
@@ -318,11 +346,53 @@ export class TerminalSessionManager extends EventEmitter {
   }
 
   /**
+   * Terminate a Windows console process tree and wait for taskkill to finish.
+   *
+   * The wait is the point: taskkill runs out-of-process, so a caller that only
+   * waits for the direct child's `exit` event can observe it before the
+   * descendants are gone and report a termination that has not happened yet.
+   */
+  private terminateWindowsTree(proc: ChildProcess): Promise<void> {
+    const pid = proc.pid;
+    if (!pid) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let killer: ChildProcess;
+      try {
+        killer = spawn('taskkill', ['/pid', String(pid), '/t', '/f'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+        resolve();
+        return;
+      }
+      killer.once('exit', () => resolve());
+      killer.once('error', () => {
+        try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+        resolve();
+      });
+    });
+  }
+
+  /**
    * Signal the child's whole process group on POSIX so grandchildren die with
    * it; fall back to the direct child where that is not available.
    */
   private signalTree(proc: ChildProcess, signal: NodeJS.Signals): void {
-    if (process.platform !== 'win32' && proc.pid) {
+    if (process.platform === 'win32') {
+      if (proc.pid) {
+        try {
+          spawn('taskkill', ['/pid', String(proc.pid), '/t', '/f'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+        } catch { /* taskkill unavailable; fall back to the direct kill below */ }
+      }
+      try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+      return;
+    }
+    if (proc.pid) {
       try {
         process.kill(-proc.pid, signal);
         return;

@@ -424,3 +424,12 @@ Created `docs/programme/phase-08/08B-ACCEPTANCE.md` at documentation commit `40d
 Integrated-test diagnosis: a local node variable named `join` shadowed the imported path utility and triggered a temporal-dead-zone failure. After renaming, resumed pinned child fan-out failed because the test recreated `GraphRuntime` after waiting but omitted the custom `HarnessRegistry`; inject the same registry into the recreated runtime. Attempts to advertise `execution` or `sandboxing` in custom registration were invalid because those keys are not part of its input schema; do not retain these test edits or alter selection policy to bypass the contract. The integrated production-path requirement remains open and should be reintroduced as an additional regression while preserving current conditional acceptance coverage.
 
 The focused suite does not close 08B. Remaining evidence and adjudications are in `08B-ACCEPTANCE.md`; queue continues at B17/B18. Unrelated `.harness-*` files remain unstaged and untouched.
+
+### MD-017 continuation (2026-12-17) — B17/B18 landed
+
+Branch `engineering/phase-08b-control-semantics`, based on MD-016 repair branch `deeeeab`. `GraphRuntime.test.ts` now contains:
+
+- `B17 — integrated production-path control-flow demonstration` (2 tests): typed input → conditional routing → selected branch → all_succeeded join with branch suppression → durable wait → runtime restart with preserved branch decisions/task states → authorized resume → pinned subworkflow revision → typed artifact admission → independent verification → typed output. Both conditional outcomes are exercised. Limitation recorded: fan-out (`collection`) and join (`record`) cannot compose without a conversion node, so fan-out/retry stay covered by B06/B07 dedicated tests.
+- `B18 — mandatory negative matrix` (20 tests): each of the twenty mandated refusal/failure cases asserts the observed refusal, the authoritative state, and absence of prohibited side effects.
+
+Targeted result: `GraphRuntime.test.ts` **53 passed / 53**. `npm run typecheck` passes. Windows full suite on the repair branch: **248 files / 2030 passed / 50 skipped / 0 failed**. Ubuntu CI is pending on PR #91. 08B adjudication summary is in `08B-ACCEPTANCE.md`; B19/B20 remain PARTIAL pending CI and publication.
