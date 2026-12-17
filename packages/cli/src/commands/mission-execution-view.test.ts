@@ -61,7 +61,9 @@ function runCli(args: readonly string[], env: Record<string, string> = {}) {
   return spawnSync(process.execPath, [cliPath, ...args], {
     encoding: 'utf8',
     env: { ...process.env, EAMILOS_STATE_DIR: join(root, 'state'), ...env },
-    timeout: 60_000,
+    // `mission run` performs harness discovery and startup recovery; on 2-vCPU CI runners it
+    // exceeded 60s (spawnSync ETIMEDOUT). The bound only stops a genuine hang.
+    timeout: 180_000,
   });
 }
 

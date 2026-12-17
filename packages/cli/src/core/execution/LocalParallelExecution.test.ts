@@ -53,9 +53,9 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
-function setup(options: { delayMs: number; tasks: string[] }) {
+function setup(options: { delayMs: number; tasks: string[]; suffix?: string }) {
   const missions = new MissionEngine(new MissionStore(join(root, '.eamilos', 'missions')));
-  const mission = missions.createMission({ id: `m-par-${short}`, goal: 'parallel', workingDir: root });
+  const mission = missions.createMission({ id: `m-par-${short}-${options.suffix ?? 'main'}`, goal: 'parallel', workingDir: root });
   for (const id of options.tasks) {
     missions.addTask(mission.id, { id, title: id, description: id, acceptanceCriteria: ['x'] });
   }
@@ -121,22 +121,21 @@ describe('CP-07 — local parallel execution', () => {
     const peak = peakOverlap(intervals);
     expect(peak).toBeGreaterThan(1);
 
-    // The decisive evidence is `peak > 1` above — real timestamp overlap, which a sequential
-    // dispatcher cannot produce. The wall-clock bound is a corroboration, and it is set from the
-    // measured composition rather than guessed: a three-way wave still pays ONE harness-detection
-    // prologue (probing 35 adapters, ~400ms here) before the attempts overlap. So the floor is
-    // prologue + one attempt, not one attempt alone, and the sequential floor is prologue + 3
-    // attempts. Comparing against the sequential run of the same workload keeps this honest
-    // without being brittle on a loaded machine.
-    // The worktree setup on Windows (git worktree add + shell launch) is materially slower than
-    // POSIX, but the decisive property is peak concurrency asserted below; the wall-clock bound
-    // still separates a parallel run from the 1200ms-per-attempt sequential floor.
-    // macOS CI runners are slower than Linux for the same workload (2271ms observed vs ~1300ms on
-    // Ubuntu). The sequential floor for three 1200ms attempts is ~3600ms, so 3200 still separates a
-    // parallel run from a sequential one while tolerating runner variance. Peak concurrency below
-    // remains the decisive assertion.
-    const wallClockBound = process.platform === 'win32' ? 6000 : process.platform === 'darwin' ? 3200 : 1600;
-    expect(elapsed).toBeLessThan(wallClockBound);
+    // The decisive evidence is `peak > 1` above - real timestamp overlap, which a sequential
+    // dispatcher cannot produce. A fixed wall-clock bound is not corroboration: per-attempt
+    // overhead (worktree creation, shell launch) dominates the 400ms harness window and varies by
+    // runner, which is why macOS exceeded every hard-coded POSIX bound. Measure the SAME workload
+    // sequentially in the same process instead: the comparison is load-relative and still fails
+    // for a dispatcher that does not overlap.
+    const sequential = setup({ delayMs: 400, tasks: ['t1', 't2', 't3'], suffix: 'sequential' });
+    const sequentialStarted = Date.now();
+    await sequential.dispatcher.dispatchReadyTasks(sequential.mission.id, {
+      maxTasks: 3,
+      maxConcurrency: 1,
+      workspaceIsolator: sequential.isolator,
+    });
+    const sequentialElapsed = Date.now() - sequentialStarted;
+    expect(elapsed).toBeLessThan(sequentialElapsed);
 
     // Every attempt ran in its OWN workspace: parallelism without isolation would be a data race.
     const dirs = new Set(harness.executions.map((record) => record.workingDir));
