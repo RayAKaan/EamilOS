@@ -59,8 +59,19 @@ describe('EAM-P02-DEF-201: cancellation targets only the requested execution', {
    * creating a process at all.
    */
   const makeExecutable = (name: string): { executable: string; pidFile: string } => {
-    const executable = join(workDir, name);
     const pidFile = join(workDir, `${name}.pid`);
+    if (process.platform === 'win32') {
+      const jsPath = join(workDir, `${name}.js`);
+      writeFileSync(jsPath, [
+        "const fs = require('node:fs');",
+        `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+        'setInterval(() => {}, 1000);',
+      ].join('\n'), 'utf8');
+      const executable = join(workDir, `${name}.cmd`);
+      writeFileSync(executable, `@echo off\r\n"${process.execPath}" "${jsPath}"\r\n`, 'utf8');
+      return { executable, pidFile };
+    }
+    const executable = join(workDir, name);
     writeFileSync(executable, ['#!/bin/sh', `echo $$ > "${pidFile}"`, 'sleep 300', ''].join('\n'), 'utf8');
     chmodSync(executable, 0o755);
     return { executable, pidFile };
@@ -74,7 +85,9 @@ describe('EAM-P02-DEF-201: cancellation targets only the requested execution', {
     for (const pid of spawned.splice(0)) {
       try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
     }
-    if (workDir && existsSync(workDir)) rmSync(workDir, { recursive: true, force: true });
+    if (workDir && existsSync(workDir)) {
+      rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   });
 
   const buildAdapter = (id: string) => {
@@ -106,6 +119,7 @@ describe('EAM-P02-DEF-201: cancellation targets only the requested execution', {
     await sleep(150);
     expect(isAlive(pid)).toBe(true);
     expect(runtime.getSessions().find((s) => s.id === session.id)?.status).toBe('running');
+    await runtime.stop(session.id);
   });
 
   it('does stop the session that actually belongs to the cancelled execution', async () => {

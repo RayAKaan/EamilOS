@@ -8,7 +8,10 @@ on:
 
 jobs:
   build-and-test:
+    # fail-fast: false keeps every matrix job reporting so a failure on one
+    # platform does not hide results from the others (MD-017 §14).
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node-version: [20, 22]
