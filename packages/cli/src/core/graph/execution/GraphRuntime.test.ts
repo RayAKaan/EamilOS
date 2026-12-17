@@ -255,8 +255,8 @@ describe('CP-06 — run: real execution through the mission runtime', () => {
     expect(summary.passes).toBeGreaterThan(0);
     const record = runtime.get(started.graphExecutionId)!;
     expect(['WAITING', 'VERIFIED_COMPLETE', 'BLOCKED', 'FAILED']).toContain(record.state);
-    // Real harness detection and process launch on a 2-vCPU CI runner exceeds the 5s default.
-  }, 30_000);
+    // Real harness detection and process launch on a 2-vCPU CI runner exceeded 30s.
+  }, 120_000);
 });
 
 describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
@@ -295,8 +295,8 @@ describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
     // The review skill was never attached to this graph, so it must not appear anywhere.
     const allDeliveries = JSON.stringify(summary.skillDeliveries);
     expect(allDeliveries).not.toContain('review-skill');
-    // Real skill materialisation plus harness detection exceeds the 5s default on CI.
-  }, 30_000);
+    // Real skill materialisation plus harness detection exceeded 30s on CI.
+  }, 120_000);
 });
 
 describe('CP-06 — a real process runs, and it is the ONLY kind of evidence accepted', () => {
@@ -816,7 +816,7 @@ describe('bounded finite fan-out', () => {
     // cancellation, interrupted recovery and restart recovery), each with real Git worktrees and
     // processes. It is ~45s locally; on a 2-vCPU Ubuntu CI runner the same work exceeded 120s.
     // The bound covers the scenario's actual work; it does not relax any assertion.
-  }, 240_000);
+  }, 480_000);
 });
 
 describe('parallel graph wave execution', () => {
