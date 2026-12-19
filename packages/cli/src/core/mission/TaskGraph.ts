@@ -205,6 +205,9 @@ export class TaskGraph {
     if (!['READY', 'CLAIMED', 'RECOVERABLE'].includes(task.state)) {
       throw new Error(`Task ${id} cannot be claimed from state ${task.state}`);
     }
+    if (task.attempt >= task.maxAttempts) {
+      throw new Error(`Task ${id} has exhausted its attempt budget (${task.attempt}/${task.maxAttempts})`);
+    }
     task.owner = owner;
     task.attempt += 1;
     task.updatedAt = new Date().toISOString();
