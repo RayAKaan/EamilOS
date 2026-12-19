@@ -122,8 +122,15 @@ export class HarnessScheduler {
     let preferredHarness = options.preferredHarnessId;
 
     const maxAttempts = Math.max(1, initialTask.maxAttempts);
+    // Respect attempts already consumed by a previous interrupted run. Without this, a fresh
+    // scheduler call after recovery can re-dispatch beyond the durable budget (attempt > maxAttempts).
+    const alreadyAttempted = Math.max(0, initialTask.attempt ?? 0);
+    const remainingAttempts = Math.max(0, maxAttempts - alreadyAttempted);
+    if (remainingAttempts === 0) {
+      throw new Error(`Task ${taskId} has exhausted its attempt budget (${alreadyAttempted}/${maxAttempts})`);
+    }
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    for (let attempt = alreadyAttempted + 1; attempt <= maxAttempts; attempt += 1) {
       const task = this.missions.snapshot(missionId).tasks.find((candidate) => candidate.id === taskId)!;
 
       const discovered = this.registry.available();
