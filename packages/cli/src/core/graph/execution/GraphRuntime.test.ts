@@ -24,6 +24,7 @@ import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
 import { registerCustomHarness } from '../../agents/universal/CustomHarnessRegistration.js';
 import { UniversalAgentRegistry } from '../../agents/universal/UniversalAgentRegistry.js';
 import { GitWorkspaceIsolator } from '../../workspace/GitWorkspaceIsolator.js';
+import { HarnessRegistry } from '../../execution/HarnessRegistry.js';
 import { InMemoryApprovalStore, SqliteApprovalStore } from '../../approvals/ApprovalStore.js';
 
 const NOW = '2026-12-10T00:00:00.000Z';
@@ -70,7 +71,7 @@ function node(type: string, name: string, configuration: Record<string, unknown>
   } as GraphDocument['nodes'][number];
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'gruntime-'));
   workspace = join(dir, 'ws');
   mkdirSync(workspace, { recursive: true });
@@ -86,6 +87,9 @@ beforeEach(() => {
     skillRoot: join(dir, 'skills'),
     missions,
     approvalStore: approvals,
+    // Fixture tests own their harnesses; an empty registry stops this file from probing 35
+    // external CLIs per test (the genuine discovery path is covered by dedicated tests).
+    harnessRegistry: new HarnessRegistry(false),
   });
 });
 
@@ -757,6 +761,10 @@ describe('bounded finite fan-out', () => {
       const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);
       try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
       await interruptedRun;
+      // Budget guard: no runtime may dispatch beyond the durable maxAttempts.
+      const midMission = missions.snapshot(interruptStart.missionId!);
+      const midChild = midMission.tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`);
+      expect(midChild?.attempt ?? 0, `attempt exceeded durable budget: ${JSON.stringify(midChild)}`).toBeLessThanOrEqual(midChild?.maxAttempts ?? 2);
       const expansionAfterCrash = fanRuntime.get(interruptStart.graphExecutionId)?.expansions?.[0];
       expect(expansionAfterCrash?.instances).toHaveLength(1);
       expect(missions.snapshot(interruptStart.missionId!).tasks.filter((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`)).toHaveLength(1);
