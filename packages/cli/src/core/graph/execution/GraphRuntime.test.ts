@@ -822,10 +822,11 @@ describe('bounded finite fan-out', () => {
       // The owner names the execution and the pid must be that live process: both, or the barrier is guessing.
       expect(pidLivenessAtBarrier.kind).toBe('active');
       // A real crash takes the scheduler down with the child. This in-process fixture cannot kill the
-      // test runner, so it removes the harness from the original scheduler instead: the retry loop
+      // test runner, so it removes every harness from the original scheduler instead: the retry loop
       // then finds no candidate and cannot consume attempt two. The budget and production retry
-      // semantics are untouched; the adapter is restored before recovery.
-      registry.unregister('custom:bounded-fanout');
+      // semantics are untouched; the adapters are restored before recovery. (Removing only the
+      // custom adapter was not enough: on CI the retry fell through to the npm-installed opencode.)
+      for (const adapter of fanoutAdapters) expect(registry.unregister(adapter.descriptor.id)).toBe(true);
       try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
       // Termination is confirmed from process identity before any replacement is permitted.
       let termination = observeProcess({ identity: interruptedIdentity });
