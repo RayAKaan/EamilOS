@@ -9,7 +9,7 @@
  * must say why.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, realpathSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -20,6 +20,7 @@ import { GraphRuntime } from './GraphRuntime.js';
 import { GraphExecutionStore } from './GraphExecutionStore.js';
 import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionStore } from '../../mission/MissionStore.js';
+import { observeProcess, readProcessIdentity } from '../../mission/ProcessLiveness.js';
 import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
 import { registerCustomHarness } from '../../agents/universal/CustomHarnessRegistration.js';
 import { UniversalAgentRegistry } from '../../agents/universal/UniversalAgentRegistry.js';
@@ -642,8 +643,15 @@ describe('bounded finite fan-out', () => {
       "const timing = " + JSON.stringify(timingFile) + ";",
       "fs.appendFileSync(timing + '.start', `${process.pid},${Date.now()}\n`);",
       "const finish = () => { fs.writeFileSync('fanout.done', 'done'); fs.appendFileSync(timing + '.end', `${process.pid},${Date.now()}\n`); };",
-      "if (prompt.includes('interrupt recovery') && !fs.existsSync(timing + '.interrupt-ok')) { fs.appendFileSync(timing + '.interrupt-pids', `${process.pid}\n`); setTimeout(() => {}, 30000); }",
-      "else if (prompt.includes('cancel')) { fs.appendFileSync(timing + '.cancel-pids', `cancel:${process.pid}\n`); setTimeout(() => {}, 30000); }",
+      "if (prompt.includes('interrupt recovery')) {",
+      "  const interruptOk = fs.existsSync(timing + '.interrupt-ok');",
+      "  fs.appendFileSync(timing + '.journal', JSON.stringify({ event: 'child-entry', pid: process.pid, ts: Date.now(), hasInterruptOk: interruptOk }) + '\\n');",
+      "  const priorWithoutMarker = fs.readFileSync(timing + '.journal', 'utf8').split('\\n').filter((line) => line.includes('\"child-entry\"') && line.includes('\"hasInterruptOk\":false')).length;",
+      "  if (!interruptOk && priorWithoutMarker > 1) { fs.appendFileSync(timing + '.journal', JSON.stringify({ event: 'relaunch-without-interrupt-ok', pid: process.pid, ts: Date.now() }) + '\\n'); process.exit(42); }",
+      "  fs.appendFileSync(timing + '.interrupt-pids', `${process.pid}\\n`);",
+      "  if (interruptOk) setTimeout(() => { finish(); process.exit(0); }, 250); else setTimeout(() => {}, 30000);",
+      "}",
+      "else if (prompt.includes('cancel')) { fs.appendFileSync(timing + '.cancel-pids', `cancel:${process.pid}\\n`); setTimeout(() => {}, 30000); }",
       "else { setTimeout(() => { finish(); process.exit(0); }, 250); }",
     ].join('\n'));
     const agentRegistry = new UniversalAgentRegistry();
@@ -753,14 +761,54 @@ describe('bounded finite fan-out', () => {
       const interruptGraph: GraphDocument = { ...document, id: newGraphId(), name: 'interrupted fanout recovery', nodes: [interruptInput, interruptFanout], edges: [{ id: 'interrupt-edge', from: { nodeId: interruptInput.id, port: 'items' }, to: { nodeId: interruptFanout.id, port: 'collection' }, kind: 'data' }] };
       const interruptRevision = graphs.publish(interruptGraph, NOW);
       const interruptStart = await fanRuntime.start({ revisionId: interruptRevision.id, idempotencyKey: 'fanout-interrupted-once', workspaceRoot: workspace });
+      const journalPath = `${timingFile}.journal`;
+      const readJournal = () => existsSync(journalPath)
+        ? readFileSync(journalPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
+        : [];
+      const journal = (row: Record<string, unknown>) => appendFileSync(journalPath, JSON.stringify(row) + '\n');
+      const interruptChild = () => missions.snapshot(interruptStart.missionId!).tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`);
       const interruptedRun = fanRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 4 });
       const interruptDeadline = Date.now() + 60_000;
-      while (Date.now() < interruptDeadline) { const child = missions.snapshot(interruptStart.missionId!).tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`); if (child?.owner !== undefined && existsSync(`${timingFile}.interrupt-pids`)) break; await new Promise((resolve) => setTimeout(resolve, 25)); }
+      while (Date.now() < interruptDeadline) {
+        const child = interruptChild();
+        // Both the durable owner and the live pid must be present before interrupting: an owner
+        // alone can be a stale record, and a pid alone can be an unrelated process.
+        if (child?.owner !== undefined && existsSync(`${timingFile}.interrupt-pids`)) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const childAtBarrier = interruptChild();
+      expect(childAtBarrier?.owner, JSON.stringify({ child: childAtBarrier, journal: readJournal() })).toBeTruthy();
       const earlyInterruptedResult = await Promise.race([interruptedRun.then((summary) => ({ summary })), new Promise<null>((resolve) => setTimeout(() => resolve(null), 250))]);
       expect(existsSync(`${timingFile}.interrupt-pids`), JSON.stringify({ earlyInterruptedResult, execution: fanRuntime.get(interruptStart.graphExecutionId), tasks: missions.snapshot(interruptStart.missionId!).tasks })).toBe(true);
       const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);
+      const interruptedIdentity = readProcessIdentity(interruptedPid);
+      const pidLivenessAtBarrier = observeProcess({ identity: interruptedIdentity });
+      journal({
+        event: 'barrier', generation: 'original', task: childAtBarrier!.id,
+        owner: childAtBarrier!.owner ?? null, lease: childAtBarrier!.leaseId ?? null,
+        attempt: childAtBarrier!.attempt, maxAttempts: childAtBarrier!.maxAttempts,
+        executionId: childAtBarrier!.owner?.startsWith('execution:') ? childAtBarrier!.owner.slice('execution:'.length) : null,
+        pid: interruptedPid, gateState: childAtBarrier!.state,
+        liveness: pidLivenessAtBarrier.kind, earlyReturned: earlyInterruptedResult !== null, ts: Date.now(),
+      });
+      // The owner names the execution and the pid must be that live process: both, or the barrier is guessing.
+      expect(pidLivenessAtBarrier.kind).toBe('active');
       try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
-      await interruptedRun;
+      // Termination is confirmed from process identity before any replacement is permitted.
+      let termination = observeProcess({ identity: interruptedIdentity });
+      const terminationDeadline = Date.now() + 20_000;
+      while (['active', 'unknown', 'backend_unavailable'].includes(termination.kind) && Date.now() < terminationDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        termination = observeProcess({ identity: interruptedIdentity });
+      }
+      const terminatedAt = Date.now();
+      journal({ event: 'termination', generation: 'original', pid: interruptedPid, kind: termination.kind, evidence: 'evidence' in termination ? termination.evidence : null, detail: termination.detail, ts: terminatedAt });
+      expect(['terminated', 'mismatch'], `termination not established: ${JSON.stringify(termination)}`).toContain(termination.kind);
+      const interruptedSummary = await interruptedRun;
+      journal({ event: 'run-return', generation: 'original', state: interruptedSummary.state, waitingReason: interruptedSummary.waitingReason ?? null, blockedReason: interruptedSummary.blockedReason ?? null, passes: interruptedSummary.passes, ts: Date.now() });
+      // The original generation must not consume attempt two in the gap before the marker is written.
+      const launchesBeforeRecovery = readJournal().filter((row) => row.event === 'child-entry');
+      expect(launchesBeforeRecovery.filter((row) => row.hasInterruptOk === false), JSON.stringify(launchesBeforeRecovery)).toHaveLength(1);
       // Budget guard: no runtime may dispatch beyond the durable maxAttempts.
       const midMission = missions.snapshot(interruptStart.missionId!);
       const midChild = midMission.tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`);
@@ -772,8 +820,10 @@ describe('bounded finite fan-out', () => {
       fanRuntime.close();
       const interruptionRecoveryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
       try {
+        journal({ event: 'run-start', generation: 'recovery-1', attemptBefore: midChild?.attempt ?? null, ownerBefore: midChild?.owner ?? null, leaseBefore: midChild?.leaseId ?? null, ts: Date.now() });
         const recoveredInterrupted = await interruptionRecoveryRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 5 });
-        expect(recoveredInterrupted.state, recoveredInterrupted.blockedReason).toBe('VERIFIED_COMPLETE');
+        journal({ event: 'run-return', generation: 'recovery-1', state: recoveredInterrupted.state, waitingReason: recoveredInterrupted.waitingReason ?? null, blockedReason: recoveredInterrupted.blockedReason ?? null, passes: recoveredInterrupted.passes, ts: Date.now() });
+        expect(recoveredInterrupted.state, recoveredInterrupted.blockedReason ?? recoveredInterrupted.waitingReason).toBe('VERIFIED_COMPLETE');
         const recoveredExecution = interruptionRecoveryRuntime.get(interruptStart.graphExecutionId)!;
         expect(recoveredExecution.expansions?.[0]?.instances).toHaveLength(1);
         const recoveredMission = missions.snapshot(interruptStart.missionId!);
@@ -788,8 +838,28 @@ describe('bounded finite fan-out', () => {
         expect(recoveredMission.events.filter((event) => event.taskId === interruptedChild.id && event.type === 'TASK_COMPLETED')).toHaveLength(1);
         expect(recoveredMission.events.filter((event) => event.taskId === interruptedChild.id && event.type === 'TASK_RECOVERABLE').length).toBeGreaterThanOrEqual(1);
         expect(interruptedChild.id).toBe(recoveredExecution.expansions?.[0]?.instances[0]?.taskId);
-        expect(readFileSync(`${timingFile}.start`, 'utf8').split('\n').filter(Boolean).length).toBeGreaterThanOrEqual(2);
+        // Exactly two launches, one per generation, no overlap, and the marker was what let the retry succeed.
+        const launches = readJournal().filter((row) => row.event === 'child-entry');
+        expect(launches.map((row) => row.hasInterruptOk), JSON.stringify(launches)).toEqual([false, true]);
+        expect(new Set(launches.map((row) => row.pid)).size).toBe(2);
+        expect(Number(launches[1]!.ts)).toBeGreaterThanOrEqual(terminatedAt);
+        expect(readJournal().filter((row) => row.event === 'relaunch-without-interrupt-ok')).toEqual([]);
+        expect(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').split('\n').filter(Boolean)).toHaveLength(2);
       } finally { interruptionRecoveryRuntime.close(); }
+
+      // A second recovery of an already-completed fan-out must not launch a third child.
+      const secondRecoveryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
+      try {
+        const secondRecovery = await secondRecoveryRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 5 });
+        journal({ event: 'run-return', generation: 'recovery-2', state: secondRecovery.state, waitingReason: secondRecovery.waitingReason ?? null, blockedReason: secondRecovery.blockedReason ?? null, passes: secondRecovery.passes, ts: Date.now() });
+        expect(secondRecovery.state, secondRecovery.blockedReason ?? secondRecovery.waitingReason).toBe('VERIFIED_COMPLETE');
+        expect(readJournal().filter((row) => row.event === 'child-entry')).toHaveLength(2);
+        expect(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').split('\n').filter(Boolean)).toHaveLength(2);
+        const finalChild = interruptChild();
+        expect(finalChild?.attempt).toBe(2);
+        expect(finalChild?.owner).toBeUndefined();
+        expect(finalChild?.leaseId).toBeUndefined();
+      } finally { secondRecoveryRuntime.close(); }
 
       const taskCountBeforeRecovery = missionTasks.length;
       fanRuntime.close();
