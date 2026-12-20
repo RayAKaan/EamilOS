@@ -58,6 +58,32 @@ function writeNodeHarness(name: string, source: string): { executable: string; f
   return { executable: process.execPath, flags: [script] };
 }
 
+/**
+ * Bounded reason for a graph that did not reach VERIFIED_COMPLETE.
+ *
+ * Without it a failing fan-out reports only 'WAITING' and the actual task/owner/lease/reason is lost.
+ * Generated ids and states only: never prompts, paths or environment.
+ */
+function describeIncompleteMission(missions: MissionEngine, execution: ReturnType<GraphRuntime['get']>): string {
+  if (execution === undefined) return 'graph execution record is missing';
+  const snapshot = missions.snapshot(execution.missionId);
+  return JSON.stringify({
+    executionState: execution.state,
+    executionReason: execution.reason,
+    expansions: execution.expansions?.map((expansion) => ({
+      fanoutNodeId: expansion.fanoutNodeId,
+      instances: expansion.instances.map((instance) => ({ taskId: instance.taskId, itemKey: instance.itemKey })),
+    })),
+    tasks: snapshot.tasks.map((task) => ({
+      id: task.id, parentTaskId: task.parentTaskId, state: task.state, attempt: task.attempt,
+      maxAttempts: task.maxAttempts, owner: task.owner, leaseId: task.leaseId, error: task.error,
+    })),
+    events: snapshot.events
+      .filter((event) => ['TASK_RECOVERABLE', 'TASK_FAILED', 'TASK_COMPLETED', 'TASK_BLOCKED', 'TASK_CLAIMED', 'LEASE_ACQUIRED', 'LEASE_RELEASED'].includes(event.type))
+      .map((event) => ({ type: event.type, taskId: event.taskId, data: event.data })),
+  }).slice(0, 8000);
+}
+
 function node(type: string, name: string, configuration: Record<string, unknown>, extra: Partial<GraphDocument['nodes'][number]> = {}) {
   return {
     id: newNodeId(),
@@ -695,25 +721,7 @@ describe('bounded finite fan-out', () => {
       const started = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-valid', workspaceRoot: workspace });
       expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
       const summary = await fanRuntime.run(started.graphExecutionId, { workingDir: workspace });
-      if (summary.state !== 'VERIFIED_COMPLETE') {
-        // Bounded structured evidence: generated ids and states only, never prompts or paths.
-        const snapshot = missions.snapshot(started.missionId!);
-        const execution = fanRuntime.get(started.graphExecutionId);
-        throw new Error(`fan-out did not complete: ${JSON.stringify({
-          summary,
-          executionState: execution?.state,
-          executionReason: execution?.reason,
-          expansions: execution?.expansions?.map((expansion) => ({ fanoutNodeId: expansion.fanoutNodeId, instances: expansion.instances.map((instance) => ({ taskId: instance.taskId, itemKey: instance.itemKey })) })),
-          tasks: snapshot.tasks.map((task) => ({
-            id: task.id, parentTaskId: task.parentTaskId, state: task.state, attempt: task.attempt,
-            maxAttempts: task.maxAttempts, owner: task.owner, leaseId: task.leaseId, error: task.error,
-          })),
-          events: snapshot.events
-            .filter((event) => ['TASK_RECOVERABLE', 'TASK_FAILED', 'TASK_COMPLETED', 'TASK_BLOCKED', 'TASK_CLAIMED', 'LEASE_ACQUIRED', 'LEASE_RELEASED'].includes(event.type))
-            .map((event) => ({ type: event.type, taskId: event.taskId, data: event.data })),
-        }).slice(0, 8000)}`);
-      }
-      expect(summary.state).toBe('VERIFIED_COMPLETE');
+      expect(summary.state, describeIncompleteMission(missions, fanRuntime.get(started.graphExecutionId))).toBe('VERIFIED_COMPLETE');
       const execution = fanRuntime.get(started.graphExecutionId)!;
       const expansion = execution.expansions?.find((entry) => entry.fanoutNodeId === fanout.id);
       expect(expansion?.instances).toHaveLength(3);
@@ -741,7 +749,8 @@ describe('bounded finite fan-out', () => {
       rmSync(`${timingFile}.start`, { force: true });
       rmSync(`${timingFile}.end`, { force: true });
       const restrictedStart = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-restricted', workspaceRoot: workspace });
-      expect((await fanRuntime.run(restrictedStart.graphExecutionId, { workingDir: workspace, maxConcurrency: 1 })).state).toBe('VERIFIED_COMPLETE');
+      const restrictedSummary = await fanRuntime.run(restrictedStart.graphExecutionId, { workingDir: workspace, maxConcurrency: 1 });
+      expect(restrictedSummary.state, describeIncompleteMission(missions, fanRuntime.get(restrictedStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
       const restrictedStarts = readFileSync(`${timingFile}.start`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
       const restrictedEnds = readFileSync(`${timingFile}.end`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
       const restrictedOverlap = restrictedStarts.some((start, index) => restrictedStarts.some((other, otherIndex) => index !== otherIndex && start < (restrictedEnds[otherIndex] ?? 0) && (restrictedEnds[index] ?? 0) > other));
@@ -841,7 +850,7 @@ describe('bounded finite fan-out', () => {
         journal({ event: 'run-start', generation: 'recovery-1', attemptBefore: midChild?.attempt ?? null, ownerBefore: midChild?.owner ?? null, leaseBefore: midChild?.leaseId ?? null, ts: Date.now() });
         const recoveredInterrupted = await interruptionRecoveryRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 5 });
         journal({ event: 'run-return', generation: 'recovery-1', state: recoveredInterrupted.state, waitingReason: recoveredInterrupted.waitingReason ?? null, blockedReason: recoveredInterrupted.blockedReason ?? null, passes: recoveredInterrupted.passes, ts: Date.now() });
-        expect(recoveredInterrupted.state, recoveredInterrupted.blockedReason ?? recoveredInterrupted.waitingReason).toBe('VERIFIED_COMPLETE');
+        expect(recoveredInterrupted.state, recoveredInterrupted.blockedReason ?? recoveredInterrupted.waitingReason ?? describeIncompleteMission(missions, interruptionRecoveryRuntime.get(interruptStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
         const recoveredExecution = interruptionRecoveryRuntime.get(interruptStart.graphExecutionId)!;
         expect(recoveredExecution.expansions?.[0]?.instances).toHaveLength(1);
         const recoveredMission = missions.snapshot(interruptStart.missionId!);
@@ -870,7 +879,7 @@ describe('bounded finite fan-out', () => {
       try {
         const secondRecovery = await secondRecoveryRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 5 });
         journal({ event: 'run-return', generation: 'recovery-2', state: secondRecovery.state, waitingReason: secondRecovery.waitingReason ?? null, blockedReason: secondRecovery.blockedReason ?? null, passes: secondRecovery.passes, ts: Date.now() });
-        expect(secondRecovery.state, secondRecovery.blockedReason ?? secondRecovery.waitingReason).toBe('VERIFIED_COMPLETE');
+        expect(secondRecovery.state, secondRecovery.blockedReason ?? secondRecovery.waitingReason ?? describeIncompleteMission(missions, secondRecoveryRuntime.get(interruptStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
         expect(readJournal().filter((row) => row.event === 'child-entry')).toHaveLength(2);
         expect(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').split('\n').filter(Boolean)).toHaveLength(2);
         const finalChild = interruptChild();
@@ -884,7 +893,7 @@ describe('bounded finite fan-out', () => {
       const recoveredRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
       try {
         const recovered = await recoveredRuntime.run(started.graphExecutionId, { workingDir: workspace, maxConcurrency: 4 });
-        expect(recovered.state).toBe('VERIFIED_COMPLETE');
+        expect(recovered.state, describeIncompleteMission(missions, recoveredRuntime.get(started.graphExecutionId))).toBe('VERIFIED_COMPLETE');
         expect(missions.snapshot(started.missionId!).tasks).toHaveLength(taskCountBeforeRecovery);
         expect(recoveredRuntime.get(started.graphExecutionId)?.expansions?.[0]?.instances).toHaveLength(3);
       } finally { recoveredRuntime.close(); }
@@ -895,7 +904,7 @@ describe('bounded finite fan-out', () => {
       const emptyRevision = graphs.publish(emptyGraph, NOW);
       const emptyStart = await fanRuntime.start({ revisionId: emptyRevision.id, idempotencyKey: 'fanout-empty', workspaceRoot: workspace });
       const emptySummary = await fanRuntime.run(emptyStart.graphExecutionId, { workingDir: workspace });
-      expect(emptySummary.state).toBe('VERIFIED_COMPLETE');
+      expect(emptySummary.state, describeIncompleteMission(missions, fanRuntime.get(emptyStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
       expect(missions.snapshot(emptyStart.missionId!).tasks.find((candidate) => candidate.id === `gt_${emptyGraph.id}_${emptyFanout.id}`)?.outputs.results).toEqual([]);
 
       const oversized = { ...document, id: newGraphId(), name: 'fanout oversized', nodes: [input, { ...fanout, id: newNodeId(), configuration: { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:seed.txt'] } }], edges: [{ ...document.edges[0]!, id: 'oversized-edge', from: { nodeId: input.id, port: 'items' }, to: { nodeId: newNodeId(), port: 'collection' }, kind: 'data' as const }] };
