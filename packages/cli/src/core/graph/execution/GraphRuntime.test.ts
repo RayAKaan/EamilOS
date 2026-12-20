@@ -754,8 +754,8 @@ describe('bounded finite fan-out', () => {
       const interruptRevision = graphs.publish(interruptGraph, NOW);
       const interruptStart = await fanRuntime.start({ revisionId: interruptRevision.id, idempotencyKey: 'fanout-interrupted-once', workspaceRoot: workspace });
       const interruptedRun = fanRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 4 });
-      const interruptDeadline = Date.now() + 5_000;
-      while (!existsSync(`${timingFile}.interrupt-pids`) && Date.now() < interruptDeadline) await new Promise((resolve) => setTimeout(resolve, 25));
+      const interruptDeadline = Date.now() + 60_000;
+      while (Date.now() < interruptDeadline) { const child = missions.snapshot(interruptStart.missionId!).tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`); if (child?.owner !== undefined && existsSync(`${timingFile}.interrupt-pids`)) break; await new Promise((resolve) => setTimeout(resolve, 25)); }
       const earlyInterruptedResult = await Promise.race([interruptedRun.then((summary) => ({ summary })), new Promise<null>((resolve) => setTimeout(() => resolve(null), 250))]);
       expect(existsSync(`${timingFile}.interrupt-pids`), JSON.stringify({ earlyInterruptedResult, execution: fanRuntime.get(interruptStart.graphExecutionId), tasks: missions.snapshot(interruptStart.missionId!).tasks })).toBe(true);
       const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);

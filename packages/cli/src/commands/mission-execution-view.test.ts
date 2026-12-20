@@ -199,7 +199,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       // read or ignored. The first version of this test made exactly that mistake and a counterfactual
       // caught it.
       '--concurrency', '7', '--new-mission', '--json',
-    ]);
+    ], { EAMILOS_MISSION_DISPATCH: 'off' });
     // The option must be APPLIED and DURABLE, not merely parsed. Asserted on the mission record in the
     // state directory, because an in-memory value would satisfy a JSON echo and nothing else.
     expect(applied.status, `signal=${applied.signal} error=${applied.error?.message} stderr=${applied.stderr}`).toBe(0);
