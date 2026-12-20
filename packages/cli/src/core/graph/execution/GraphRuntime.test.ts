@@ -695,7 +695,25 @@ describe('bounded finite fan-out', () => {
       const started = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-valid', workspaceRoot: workspace });
       expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
       const summary = await fanRuntime.run(started.graphExecutionId, { workingDir: workspace });
-      expect(summary.state, JSON.stringify({ summary, tasks: missions.snapshot(started.missionId!).tasks })).toBe('VERIFIED_COMPLETE');
+      if (summary.state !== 'VERIFIED_COMPLETE') {
+        // Bounded structured evidence: generated ids and states only, never prompts or paths.
+        const snapshot = missions.snapshot(started.missionId!);
+        const execution = fanRuntime.get(started.graphExecutionId);
+        throw new Error(`fan-out did not complete: ${JSON.stringify({
+          summary,
+          executionState: execution?.state,
+          executionReason: execution?.reason,
+          expansions: execution?.expansions?.map((expansion) => ({ fanoutNodeId: expansion.fanoutNodeId, instances: expansion.instances.map((instance) => ({ taskId: instance.taskId, itemKey: instance.itemKey })) })),
+          tasks: snapshot.tasks.map((task) => ({
+            id: task.id, parentTaskId: task.parentTaskId, state: task.state, attempt: task.attempt,
+            maxAttempts: task.maxAttempts, owner: task.owner, leaseId: task.leaseId, error: task.error,
+          })),
+          events: snapshot.events
+            .filter((event) => ['TASK_RECOVERABLE', 'TASK_FAILED', 'TASK_COMPLETED', 'TASK_BLOCKED', 'TASK_CLAIMED', 'LEASE_ACQUIRED', 'LEASE_RELEASED'].includes(event.type))
+            .map((event) => ({ type: event.type, taskId: event.taskId, data: event.data })),
+        }).slice(0, 8000)}`);
+      }
+      expect(summary.state).toBe('VERIFIED_COMPLETE');
       const execution = fanRuntime.get(started.graphExecutionId)!;
       const expansion = execution.expansions?.find((entry) => entry.fanoutNodeId === fanout.id);
       expect(expansion?.instances).toHaveLength(3);
