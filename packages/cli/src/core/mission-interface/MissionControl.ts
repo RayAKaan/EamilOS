@@ -615,7 +615,17 @@ export class MissionControl {
       };
     }
 
+    // Opt-in lifecycle trace (default off). stderr only, so machine-readable stdout is preserved.
+    // Enable with EAMILOS_DIAG=1 to diagnose the dispatch-off legacy loop path.
+    const diagTrace = (phase: string, extra: Record<string, unknown> = {}): void => {
+      if (process.env.EAMILOS_DIAG !== '1') return;
+      try {
+        console.error('[EAMILOS_DIAG] ' + JSON.stringify({ ts: Date.now(), pid: process.pid, phase, resources: process.getActiveResourcesInfo(), ...extra }));
+      } catch { /* diagnostics must never break execution */ }
+    };
+    diagTrace('loop.start', { missionId, executeThroughHarnesses: this.executeThroughHarnesses });
     const loopResult = await this.runtimeFor(policy).run(missionId, 'USER_REQUESTED');
+    diagTrace('loop.end', { missionId });
     return {
       started: true,
       missionId,
