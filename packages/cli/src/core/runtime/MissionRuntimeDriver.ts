@@ -381,7 +381,17 @@ export class MissionRuntimeDriver implements RuntimeDriver {
       // asserted an outcome no code had verified.
       const requeued: string[] = [];
       const stuck: string[] = [];
+      const exhausted: string[] = [];
       for (const task of recoverable) {
+        // A task whose durable attempt budget is already exhausted must not be re-dispatched.
+        // Re-queueing it would allow acquireLease() to increment attempt past maxAttempts
+        // (observed as attempt=3 when maxAttempts=2 in fan-out interruption recovery).
+        if (task.attempt >= task.maxAttempts) {
+          try { this.missions.transitionTask(missionId, task.id, 'BLOCKED'); } catch { /* best effort */ }
+          this.missions.updateTask(missionId, task.id, { error: `Recovery refused: attempt budget exhausted (${task.attempt}/${task.maxAttempts})` });
+          exhausted.push(`${task.id} (attempt ${task.attempt}/${task.maxAttempts})`);
+          continue;
+        }
         if (this.requeueToReady(missionId, task.id, task.state)) {
           requeued.push(task.id);
         } else {

@@ -53,16 +53,41 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const script = (name: string, body: string[]): { path: string; pidFile: string } => {
-    const path = join(dir, name);
+  const script = (name: string, kind: 'longrun' | 'stubborn' | 'tree' | 'quick'): { path: string; pidFile: string } => {
     const pidFile = join(dir, `${name}.pid`);
+    if (process.platform === 'win32') {
+      const jsPath = join(dir, `${name}.js`);
+      const tree = kind === 'tree';
+      const source = [
+        "const { spawn } = require('node:child_process');",
+        "const fs = require('node:fs');",
+        `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+        ...(tree
+          ? [`const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });`,
+             `fs.writeFileSync(${JSON.stringify(join(dir, 'grandchild.pid'))}, String(child.pid));`]
+          : []),
+        ...(kind === 'quick' ? ['process.exit(0);'] : ['setInterval(() => {}, 1000);']),
+      ].join('\n');
+      writeFileSync(jsPath, source, 'utf8');
+      const path = join(dir, `${name}.cmd`);
+      writeFileSync(path, `@echo off\r\n"${process.execPath}" "${jsPath}"\r\n`, 'utf8');
+      return { path, pidFile };
+    }
+    const body = kind === 'stubborn'
+      ? ["trap '' INT TERM", 'sleep 300']
+      : kind === 'tree'
+        ? ['sh -c "sleep 300" &', `echo $! > "${join(dir, 'grandchild.pid')}"`, 'sleep 300']
+        : kind === 'quick'
+          ? ['true']
+          : ['sleep 300'];
+    const path = join(dir, name);
     writeFileSync(path, ['#!/bin/sh', `echo $$ > "${pidFile}"`, ...body, ''].join('\n'), 'utf8');
     chmodSync(path, 0o755);
     return { path, pidFile };
   };
 
   it('reports terminated: true and the process is actually gone', async () => {
-    const { path, pidFile } = script('longrun', ['sleep 300']);
+    const { path, pidFile } = script('longrun', 'longrun');
     const session = await manager.createSession('fixture', path, [], dir, 'execution');
     const pid = await waitForPid(pidFile);
     expect(isAlive(pid)).toBe(true);
@@ -76,10 +101,7 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
 
   it('kills a child that ignores SIGINT and SIGTERM by escalating', async () => {
     // trap and ignore the polite signals so escalation is exercised for real.
-    const { path, pidFile } = script('stubborn', [
-      "trap '' INT TERM",
-      'sleep 300',
-    ]);
+    const { path, pidFile } = script('stubborn', 'stubborn');
     const session = await manager.createSession('fixture', path, [], dir, 'execution');
     const pid = await waitForPid(pidFile);
 
@@ -92,11 +114,7 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
 
   it('terminates descendants, not just the session leader', async () => {
     // The leader starts a grandchild; both must be gone.
-    const { path, pidFile } = script('tree', [
-      'sh -c "sleep 300" &',
-      'echo $! > "' + join(dir, 'grandchild.pid') + '"',
-      'sleep 300',
-    ]);
+    const { path, pidFile } = script('tree', 'tree');
     const session = await manager.createSession('fixture', path, [], dir, 'execution');
     const pid = await waitForPid(pidFile);
     const grandchild = await waitForPid(join(dir, 'grandchild.pid'));
@@ -111,7 +129,7 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
   });
 
   it('reports alreadyExited when the process finished on its own', async () => {
-    const { path, pidFile } = script('quick', ['true']);
+    const { path, pidFile } = script('quick', 'quick');
     const session = await manager.createSession('fixture', path, [], dir, 'execution');
     await waitForPid(pidFile);
     // Let it exit naturally.
@@ -124,7 +142,7 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
   });
 
   it('repeated cancellation is safe and idempotent', async () => {
-    const { path, pidFile } = script('repeat', ['sleep 300']);
+    const { path, pidFile } = script('repeat', 'longrun');
     const session = await manager.createSession('fixture', path, [], dir, 'execution');
     const pid = await waitForPid(pidFile);
 
@@ -139,7 +157,7 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
   });
 
   it('does not signal anything when the session id is unknown', async () => {
-    const { path, pidFile } = script('bystander', ['sleep 300']);
+    const { path, pidFile } = script('bystander', 'longrun');
     const session = await manager.createSession('fixture', path, [], dir, 'execution');
     const pid = await waitForPid(pidFile);
 
@@ -158,8 +176,8 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
   });
 
   it('stopAll terminates every session and returns one observed result each', async () => {
-    const a = script('a', ['sleep 300']);
-    const b = script('b', ['sleep 300']);
+    const a = script('a', 'longrun');
+    const b = script('b', 'longrun');
     const sa = await manager.createSession('fixture', a.path, [], dir, 'execution');
     const sb = await manager.createSession('fixture', b.path, [], dir, 'execution');
     const pidA = await waitForPid(a.pidFile);

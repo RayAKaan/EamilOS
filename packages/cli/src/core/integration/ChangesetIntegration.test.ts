@@ -9,7 +9,7 @@
  * decides mergeability by comparing path lists.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,10 @@ import {
   planIntegration,
   type Changeset,
 } from './ChangesetIntegration.js';
+
+// Real repositories, branches, renames and merges per case. The 5s default was bounding Git
+// startup under load rather than the integration decision under test.
+vi.setConfig({ testTimeout: 30_000 });
 
 const short = Math.random().toString(36).slice(2, 8);
 let root = '';

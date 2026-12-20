@@ -298,12 +298,20 @@ export function registerMissionCommand(program: Command): void {
       // The terminal backend is what makes a handoff able to launch. Discovery is the production
       // path (not a fixture): with no herdr-core the backend is null and every handoff reports
       // `no_terminal_backend` — BLOCKED, never passed (§10).
-      try {
-        const discovery = await discoverHerdr();
-        control.attachTerminalBackend(
-          discovery.available ? new HerdrTerminalBackend({ discovery }) : null,
-        );
-      } catch {
+      // Discovery probes terminal and hardware capabilities by launching real commands. With
+      // dispatch explicitly off nothing can be launched, so probing is skipped: it was the
+      // dominant cost (and CI timeout) of a policy-only mission run.
+      const dispatchEnabled = process.env.EAMILOS_MISSION_DISPATCH !== 'off';
+      if (dispatchEnabled) {
+        try {
+          const discovery = await discoverHerdr();
+          control.attachTerminalBackend(
+            discovery.available ? new HerdrTerminalBackend({ discovery }) : null,
+          );
+        } catch {
+          control.attachTerminalBackend(null);
+        }
+      } else {
         control.attachTerminalBackend(null);
       }
 
@@ -314,9 +322,13 @@ export function registerMissionCommand(program: Command): void {
       // Resource facts from real discovery — the same source `eamilos run` uses (P05-D-01).
       // A failure here is not fatal: the authority reports itself unavailable, the handoff
       // refuses with that reason, and the task is re-queued cold. Recovery still happens.
-      try {
-        control.attachDiscoverySignals(await collectDiscoverySignals());
-      } catch {
+      if (dispatchEnabled) {
+        try {
+          control.attachDiscoverySignals(await collectDiscoverySignals());
+        } catch {
+          control.attachDiscoverySignals([]);
+        }
+      } else {
         control.attachDiscoverySignals([]);
       }
 

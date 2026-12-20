@@ -6,6 +6,7 @@
  * that the feature silently does nothing (§G-35). No `hc` binary is required for most of this file.
  */
 
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { discoverHerdr, parseHcVersion, resolveBinary, resolveSocketPath } from './HerdrDiscovery.js';
@@ -19,7 +20,7 @@ describe('socket resolution — follows the documented layout, never guesses', (
 
   it('uses XDG_STATE_HOME when set', () => {
     expect(resolveSocketPath({ XDG_STATE_HOME: '/state', HOME: '/home/x' })).toBe(
-      '/state/herdr-core/default/default.sock',
+      resolve('/state/herdr-core/default/default.sock'),
     );
   });
 
@@ -31,22 +32,22 @@ describe('socket resolution — follows the documented layout, never guesses', (
     //   <state>/herdr-core/cp16-manual/cp16-manual.sock
     //   <state>/herdr-core/default/default.sock
     expect(resolveSocketPath({ XDG_STATE_HOME: '/state', HC_SESSION: 'test-123' })).toBe(
-      '/state/herdr-core/test-123/test-123.sock',
+      resolve('/state/herdr-core/test-123/test-123.sock'),
     );
   });
 
   it('falls back to ~/.local/state', () => {
-    expect(resolveSocketPath({ HOME: '/home/x' })).toBe('/home/x/.local/state/herdr-core/default/default.sock');
+    expect(resolveSocketPath({ HOME: '/home/x' })).toBe(resolve('/home/x/.local/state/herdr-core/default/default.sock'));
   });
 
   it('returns a path that cannot accidentally be the operator’s real socket when HOME is absent', () => {
     const path = resolveSocketPath({});
-    expect(path.startsWith('/nonexistent-no-home')).toBe(true);
+    expect(path.startsWith(join('/', 'nonexistent-no-home'))).toBe(true);
   });
 
   it('ignores a blank HC_SOCKET rather than connecting to the empty string', () => {
     expect(resolveSocketPath({ HC_SOCKET: '   ', XDG_STATE_HOME: '/state' })).toBe(
-      '/state/herdr-core/default/default.sock',
+      resolve('/state/herdr-core/default/default.sock'),
     );
   });
 });

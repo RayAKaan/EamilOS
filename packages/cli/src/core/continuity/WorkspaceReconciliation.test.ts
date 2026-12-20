@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -72,10 +72,12 @@ describe('CP-06 — workspace and Git reconciliation', () => {
 
     const state = captureWorkspaceState({ now: NOW, root: repo.root });
 
-    expect(state.identity.workspaceId).toBe(resolve(repo.root));
+    // Canonical form: macOS exposes /var as /private/var and Git reports the canonical path.
+    const canonicalRoot = realpathSync.native(resolve(repo.root));
+    expect(state.identity.workspaceId).toBe(canonicalRoot);
     expect(state.identity.isRepository).toBe(true);
-    expect(state.identity.repositoryRoot).toBe(resolve(repo.root));
-    expect(state.identity.worktree).toBe(resolve(repo.root));
+    expect(state.identity.repositoryRoot).toBe(canonicalRoot);
+    expect(state.identity.worktree).toBe(canonicalRoot);
     expect(state.git.branch).toBe('main');
     expect(state.git.detached).toBe(false);
     expect(state.git.commit).toBe(head);
@@ -286,7 +288,9 @@ describe('CP-06 — workspace and Git reconciliation', () => {
     expect(blocksContinuation([{ kind: 'became_dirty', severity: 'informational', detail: 'x' }])).toBe(false);
   });
 
-  it('porcelain parsing is newline-safe: a path containing a newline is captured intact, not split into two changes', () => {
+  it.skipIf(process.platform === 'win32')(
+    'porcelain parsing is newline-safe: a path containing a newline is captured intact, not split into two changes',
+    () => {
     const repo = makeRepo('newline');
     repo.write('base.txt', 'x\n');
     repo.commitAll('base');

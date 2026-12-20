@@ -46,6 +46,15 @@ export interface ProbeOptions {
 }
 
 /**
+ * Quote one argument for a `cmd.exe /c` command line. Batch shims are the one place
+ * where an argument must traverse the shell, so it has to be escaped rather than passed
+ * verbatim. Everything else is spawned directly.
+ */
+function cmdQuote(value: string): string {
+  return /\s|"/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/**
  * Run a command with a hard time bound, terminate its whole process tree on
  * timeout, and guarantee the result settles exactly once.
  */
@@ -59,13 +68,21 @@ export function probeProcess(
     const isWindows = process.platform === 'win32';
     const useShell = options.shell ?? false;
 
-    const child = isWindows && !useShell
-      ? spawn('cmd.exe', ['/d', '/c', command, ...args], {
+    const child = isWindows && !useShell && !/\.(?:cmd|bat)$/i.test(command)
+      ? spawn(command, args, {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
           cwd: options.cwd,
           env: options.env ? { ...process.env, ...options.env } : process.env,
         })
+      : isWindows && !useShell
+        ? spawn('cmd.exe', ['/d', '/s', '/c', `""${command}"${args.length ? ` ${args.map(cmdQuote).join(' ')}` : ''}"`], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+            cwd: options.cwd,
+            env: options.env ? { ...process.env, ...options.env } : process.env,
+          })
       : spawn(command, args, {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,

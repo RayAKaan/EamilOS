@@ -199,7 +199,9 @@ export function findCandidates(
 ): Array<{ path: string; identity: ExecutableIdentity }> {
   const found: Array<{ path: string; identity: ExecutableIdentity }> = [];
   const pathVar = process.env.PATH ?? '';
-  const separator = (options.platform ?? process.platform) === 'win32' ? ';' : ':';
+  const platform = options.platform ?? process.platform;
+  const separator = platform === 'win32' ? ';' : ':';
+  const extensions = platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';') : [''];
   for (const candidate of definition.executableCandidates) {
     if (isAbsolute(candidate)) {
       if (isExecutableFile(candidate)) {
@@ -209,9 +211,11 @@ export function findCandidates(
     }
     for (const dir of pathVar.split(separator)) {
       if (!dir) continue;
-      const full = join(dir, candidate);
-      if (isExecutableFile(full)) {
-        found.push({ path: full, identity: classifyIdentity(full).identity });
+      for (const ext of extensions) {
+        const full = join(dir, candidate + ext);
+        if (isExecutableFile(full)) {
+          found.push({ path: full, identity: classifyIdentity(full).identity });
+        }
       }
     }
   }

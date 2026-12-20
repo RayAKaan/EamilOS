@@ -27,6 +27,7 @@ beforeEach(() => {
   git(['init', '-q', '-b', 'main']);
   git(['config', 'user.email', 'eamilos@example.invalid']);
   git(['config', 'user.name', 'EAMILOS']);
+  git(['config', 'core.autocrlf', 'false']);
   writeFileSync(join(root, 'shared.txt'), 'shared content\n', 'utf8');
   // EAMILOS's own state directory is created lazily and is not part of the user's work. Left
   // untracked it makes every later `git merge` refuse with "would be overwritten", which hides the
@@ -38,7 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 const id = (attempt: string, generation = 1) => ({
@@ -94,7 +95,7 @@ describe('CP-08 — real worktree isolation', () => {
     expect(git(['rev-parse', 'HEAD'], workspace.path)).toBe(baseRevision);
 
     // Git itself knows about the worktree, not just our record.
-    expect(git(['worktree', 'list'])).toContain(workspace.path);
+    expect(git(['worktree', 'list']).replace(/\\/g, '/')).toContain(workspace.path.replace(/\\/g, '/'));
 
     // Ownership is recorded durably.
     const records = isolator.list();
@@ -229,7 +230,7 @@ describe('CP-08 — path safety', () => {
     const outsideDir = mkdtempSync(join(tmpdir(), `eam-p07-outside-${short}-`));
     try {
       // A symlink inside the repo pointing out of it. Containment must be decided on the real path.
-      symlinkSync(outsideDir, join(root, 'escape-link'));
+      symlinkSync(outsideDir, join(root, 'escape-link'), process.platform === 'win32' ? 'junction' : 'dir');
       expect(isContainedIn(root, join(root, 'escape-link'))).toBe(false);
 
       const symlinked = new GitWorkspaceIsolator({

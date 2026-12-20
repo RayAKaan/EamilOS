@@ -9,9 +9,9 @@
  * must say why.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, chmodSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { GraphStore } from '../GraphStore.js';
 import { SkillStore } from '../skills/SkillStore.js';
@@ -24,10 +24,10 @@ import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
 import { registerCustomHarness } from '../../agents/universal/CustomHarnessRegistration.js';
 import { UniversalAgentRegistry } from '../../agents/universal/UniversalAgentRegistry.js';
 import { GitWorkspaceIsolator } from '../../workspace/GitWorkspaceIsolator.js';
+import { HarnessRegistry } from '../../execution/HarnessRegistry.js';
 import { InMemoryApprovalStore, SqliteApprovalStore } from '../../approvals/ApprovalStore.js';
 
 const NOW = '2026-12-10T00:00:00.000Z';
-const HARNESS = '/home/user/.md08/harness/controlled-harness.sh';
 
 let dir: string;
 let graphs: GraphStore;
@@ -51,6 +51,12 @@ function makeSkill(name: string, body: string, files: Record<string, string> = {
   return root;
 }
 
+function writeNodeHarness(name: string, source: string): { executable: string; flags: string[] } {
+  const script = join(dir, `${name}.js`);
+  writeFileSync(script, source, 'utf8');
+  return { executable: process.execPath, flags: [script] };
+}
+
 function node(type: string, name: string, configuration: Record<string, unknown>, extra: Partial<GraphDocument['nodes'][number]> = {}) {
   return {
     id: newNodeId(),
@@ -65,7 +71,7 @@ function node(type: string, name: string, configuration: Record<string, unknown>
   } as GraphDocument['nodes'][number];
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'gruntime-'));
   workspace = join(dir, 'ws');
   mkdirSync(workspace, { recursive: true });
@@ -81,10 +87,13 @@ beforeEach(() => {
     skillRoot: join(dir, 'skills'),
     missions,
     approvalStore: approvals,
+    // Fixture tests own their harnesses; an empty registry stops this file from probing 35
+    // external CLIs per test (the genuine discovery path is covered by dedicated tests).
+    harnessRegistry: new HarnessRegistry(false),
   });
 });
 
-afterEach(() => { runtime.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { runtime.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 function simpleGraph(name = 'slice'): GraphDocument {
   const input = node('input.objective', 'start', { objective: 'do the thing' }, {
@@ -250,7 +259,8 @@ describe('CP-06 — run: real execution through the mission runtime', () => {
     expect(summary.passes).toBeGreaterThan(0);
     const record = runtime.get(started.graphExecutionId)!;
     expect(['WAITING', 'VERIFIED_COMPLETE', 'BLOCKED', 'FAILED']).toContain(record.state);
-  });
+    // Real harness detection and process launch on a 2-vCPU CI runner exceeded 30s.
+  }, 120_000);
 });
 
 describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
@@ -289,19 +299,41 @@ describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
     // The review skill was never attached to this graph, so it must not appear anywhere.
     const allDeliveries = JSON.stringify(summary.skillDeliveries);
     expect(allDeliveries).not.toContain('review-skill');
-  });
+    // Real skill materialisation plus harness detection exceeded 30s on CI.
+  }, 120_000);
 });
 
 describe('CP-06 — a real process runs, and it is the ONLY kind of evidence accepted', () => {
   it('the harness receives the composed prompt as a real process and leaves a real pid', async () => {
     // Register the controlled harness as an actual executable harness.
     const agentRegistry = new UniversalAgentRegistry();
+    const harness = writeNodeHarness('controlled-harness', [
+      "const fs = require('node:fs');",
+      "const args = process.argv.slice(2);",
+      "if (args[0] === '--version' || args[0] === '-v') { console.log('controlled-harness 1.0.0'); process.exit(0); }",
+      "const prompt = args.join(' ');",
+      "fs.writeFileSync('.harness.pid', String(process.pid));",
+      "fs.appendFileSync('.harness-log', `${Date.now()}\\t${process.pid}\\n`);",
+      "fs.writeFileSync(`.harness-prompt-${process.pid}`, prompt);",
+      "if (prompt.includes('ASSIGNED SKILLS')) {",
+      "  fs.writeFileSync('IMPL.txt', `implemented by ${process.pid}`);",
+      "  const stage = prompt.split('\\n').find((line) => line.trimStart().startsWith('- ') && line.includes('@') && line.includes(': '));",
+      "  if (stage) {",
+      "    const root = stage.slice(stage.indexOf(': ') + 2).trim();",
+      "    const resource = `${root}/references/unique-value.md`.split('/').join(require('node:path').sep);",
+      "    if (fs.existsSync(resource)) fs.writeFileSync('RESOURCE_READ.txt', fs.readFileSync(resource));",
+      "    const script = `${root}/scripts/unauthorized.sh`.split('/').join(require('node:path').sep);",
+      "    fs.writeFileSync('SCRIPT_NOT_MATERIALIZED.txt', fs.existsSync(script) ? 'present\\n' : 'absent\\n');",
+      "    if (fs.existsSync(script)) fs.writeFileSync('SCRIPT_VISIBLE.txt', 'visible\\n');",
+      "  }",
+      "}",
+    ].join('\n'));
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:phase08-controlled',
       name: 'Phase 08 controlled harness',
       invocation: {
-        executable: HARNESS,
-        flags: [],
+        executable: harness.executable,
+        flags: harness.flags,
         promptPlacement: 'append',
       },
       capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
@@ -602,27 +634,30 @@ describe('pinned subworkflow invocation', () => {
 describe('bounded finite fan-out', () => {
   it('persists stable item instances before dispatch, preserves duplicate slots and enforces the stricter fan-out cap', async () => {
     const timingFile = join(dir, 'fanout-times.csv');
-    const harnessScript = join(dir, 'fanout-harness.sh');
-    writeFileSync(harnessScript, [
-      '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
-      `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.start'`,
-      `case "$*" in *"interrupt recovery"*) if [ ! -f '${timingFile}.interrupt-ok' ]; then printf "%s\\n" "$BASHPID" >> '${timingFile}.interrupt-pids'; sleep 30; fi;; *cancel*) printf "cancel:%s\\n" "$BASHPID" >> '${timingFile}.cancel-pids'; sleep 30;; *) sleep 0.25;; esac`,
-      'touch "$PWD/fanout.done"',
-      `printf "%s,%s\\n" "$BASHPID" "$(date +%s%N)" >> '${timingFile}.end'`,
-      'exit 0',
+    const harness = writeNodeHarness('fanout-harness', [
+      "const fs = require('node:fs');",
+      "const [first] = process.argv.slice(2);",
+      "if (first && first.startsWith('-')) process.exit(0);",
+      "const prompt = process.argv.slice(2).join(' ');",
+      "const timing = " + JSON.stringify(timingFile) + ";",
+      "fs.appendFileSync(timing + '.start', `${process.pid},${Date.now()}\n`);",
+      "const finish = () => { fs.writeFileSync('fanout.done', 'done'); fs.appendFileSync(timing + '.end', `${process.pid},${Date.now()}\n`); };",
+      "if (prompt.includes('interrupt recovery') && !fs.existsSync(timing + '.interrupt-ok')) { fs.appendFileSync(timing + '.interrupt-pids', `${process.pid}\n`); setTimeout(() => {}, 30000); }",
+      "else if (prompt.includes('cancel')) { fs.appendFileSync(timing + '.cancel-pids', `cancel:${process.pid}\n`); setTimeout(() => {}, 30000); }",
+      "else { setTimeout(() => { finish(); process.exit(0); }, 250); }",
     ].join('\n'));
-    chmodSync(harnessScript, 0o755);
     const agentRegistry = new UniversalAgentRegistry();
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:bounded-fanout', name: 'Controlled fan-out harness',
-      invocation: { executable: harnessScript, flags: [], promptPlacement: 'append' },
+      invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
       capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
     });
     expect(registration.registered, registration.refusals.join('; ')).toBe(true);
     const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
     const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
     const registry = new HarnessRegistry(false, agentRegistry);
-    for (const adapter of createUniversalHarnessAdapters(agentRegistry)) registry.register(adapter);
+    const fanoutAdapters = createUniversalHarnessAdapters(agentRegistry);
+    for (const adapter of fanoutAdapters) registry.register(adapter);
     execFileSync('git', ['init', '-q'], { cwd: workspace });
     execFileSync('git', ['config', 'user.name', 'Phase 08 Test'], { cwd: workspace });
     execFileSync('git', ['config', 'user.email', 'phase08-test@example.invalid'], { cwd: workspace });
@@ -665,7 +700,10 @@ describe('bounded finite fan-out', () => {
       expect(missionTasks.find((task) => task.id === `gt_${document.id}_${fanout.id}`)?.outputs.results).toHaveLength(3);
       expect(missionTasks.find((task) => task.id === `gt_${document.id}_${aggregate.id}`)?.outputs.result).toMatchObject({ items: missionTasks.find((task) => task.id === `gt_${document.id}_${fanout.id}`)?.outputs.results });
       const worktreeList = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: workspace, encoding: 'utf8' });
-      const isolatedPaths = worktreeList.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)).filter((path) => path !== workspace);
+      // Canonical comparison: macOS reports /private/var for a /var workspace, so a raw string
+      // comparison would count the main worktree as an isolated one.
+      const canonicalPath = (path: string) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
+      const isolatedPaths = worktreeList.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)).filter((path) => canonicalPath(path) !== canonicalPath(workspace));
       expect(isolatedPaths).toHaveLength(3);
       expect(new Set(isolatedPaths).size).toBe(3);
       expect(isolatedPaths.every((path) => existsSync(join(path, 'seed.txt')))).toBe(true);
@@ -722,11 +760,21 @@ describe('bounded finite fan-out', () => {
       const earlyInterruptedResult = await Promise.race([interruptedRun.then((summary) => ({ summary })), new Promise<null>((resolve) => setTimeout(() => resolve(null), 250))]);
       expect(existsSync(`${timingFile}.interrupt-pids`), JSON.stringify({ earlyInterruptedResult, execution: fanRuntime.get(interruptStart.graphExecutionId), tasks: missions.snapshot(interruptStart.missionId!).tasks })).toBe(true);
       const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);
+      // A real crash takes the scheduler down with the child. This in-process fixture cannot kill
+      // the test runner, so it removes every harness from the original scheduler: the retry loop
+      // then cannot consume attempt two. Production retry semantics and the durable budget are
+      // unchanged; the adapters are restored before the recovery run.
+      for (const adapter of fanoutAdapters) expect(registry.unregister(adapter.descriptor.id)).toBe(true);
       try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
       await interruptedRun;
+      // Budget guard: no runtime may dispatch beyond the durable maxAttempts.
+      const midMission = missions.snapshot(interruptStart.missionId!);
+      const midChild = midMission.tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`);
+      expect(midChild?.attempt ?? 0, `attempt exceeded durable budget: ${JSON.stringify(midChild)}`).toBeLessThanOrEqual(midChild?.maxAttempts ?? 2);
       const expansionAfterCrash = fanRuntime.get(interruptStart.graphExecutionId)?.expansions?.[0];
       expect(expansionAfterCrash?.instances).toHaveLength(1);
       expect(missions.snapshot(interruptStart.missionId!).tasks.filter((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`)).toHaveLength(1);
+      for (const adapter of fanoutAdapters) registry.register(adapter);
       writeFileSync(`${timingFile}.interrupt-ok`, 'continue on retry');
       fanRuntime.close();
       const interruptionRecoveryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
@@ -779,23 +827,28 @@ describe('bounded finite fan-out', () => {
       expect(refusedSummary.state).toBe('BLOCKED');
       expect(refusedSummary.blockedReason).toContain('exceeds its declared item');
     } finally { fanRuntime.close(); }
-  }, 60_000);
+    // This case performs several complete graph runs (fan-out, restricted fan-out, scoped
+    // cancellation, interrupted recovery and restart recovery), each with real Git worktrees and
+    // processes. It is ~45s locally; on a 2-vCPU Ubuntu CI runner the same work exceeded 120s.
+    // The bound covers the scenario's actual work; it does not relax any assertion.
+  }, 480_000);
 });
 
 describe('parallel graph wave execution', () => {
   it('overlaps independent agent nodes through the shared production scheduler when explicitly bounded', async () => {
-    const harnessScript = join(dir, 'parallel-harness.sh');
     const timingFile = join(dir, 'parallel-times.csv');
-    writeFileSync(harnessScript, [
-      '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
-      'started=$(date +%s%N)', 'sleep 0.35', 'finished=$(date +%s%N)',
-      `printf "%s,%s\\n" "$started" "$finished" >> '${timingFile}'`, 'exit 0',
+    const harness = writeNodeHarness('parallel-harness', [
+      "const fs = require('node:fs');",
+      "const [first] = process.argv.slice(2);",
+      "if (first && first.startsWith('-')) process.exit(0);",
+      "const timing = " + JSON.stringify(timingFile) + ";",
+      "const started = Date.now();",
+      "setTimeout(() => { fs.appendFileSync(timing, `${started},${Date.now()}\n`); process.exit(0); }, 350);",
     ].join('\n'));
-    chmodSync(harnessScript, 0o755);
     const agentRegistry = new UniversalAgentRegistry();
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:parallel-wave', name: 'Controlled parallel-wave harness',
-      invocation: { executable: harnessScript, flags: [], promptPlacement: 'append' },
+      invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
       capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
     });
     expect(registration.registered, registration.refusals.join('; ')).toBe(true);
@@ -838,21 +891,25 @@ describe('parallel graph wave execution', () => {
 
 describe('bounded retry through production graph dispatch', () => {
   it('runs a real controlled process twice, preserving task identity and completing after remediation', async () => {
-    const harnessScript = join(dir, 'retry-harness.sh');
     const counterFile = join(dir, 'retry-counter');
     const processLog = join(dir, 'retry-processes');
-    writeFileSync(harnessScript, [
-      '#!/bin/bash', 'set -eu', 'case "${1:-}" in -*) exit 0;; esac',
-      'count=0', `[ ! -f '${counterFile}' ] || count=$(cat '${counterFile}')`,
-      'count=$((count + 1))', `printf "%s\\n" "$count" > '${counterFile}'`,
-      `printf "%s\\n" "$count" >> '${processLog}'`,
-      'if [ "$count" -ge 2 ]; then printf repaired > REMEDIATED.txt; fi', 'exit 0',
+    const harness = writeNodeHarness('retry-harness', [
+      "const fs = require('node:fs');",
+      "const [first] = process.argv.slice(2);",
+      "if (first && first.startsWith('-')) process.exit(0);",
+      "const counter = " + JSON.stringify(counterFile) + ";",
+      "const log = " + JSON.stringify(processLog) + ";",
+      "let count = 0;",
+      "try { count = Number(fs.readFileSync(counter, 'utf8').trim()) || 0; } catch {}",
+      "count += 1;",
+      "fs.writeFileSync(counter, `${count}\n`);",
+      "fs.appendFileSync(log, `${count}\n`);",
+      "if (count >= 2) fs.writeFileSync('REMEDIATED.txt', 'repaired');",
     ].join('\n'));
-    chmodSync(harnessScript, 0o755);
     const agentRegistry = new UniversalAgentRegistry();
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:retry-demonstration', name: 'Controlled retry demonstration',
-      invocation: { executable: harnessScript, flags: [], promptPlacement: 'append' },
+      invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
       capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
     });
     expect(registration.registered, registration.refusals.join('; ')).toBe(true);
@@ -861,9 +918,11 @@ describe('bounded retry through production graph dispatch', () => {
     const onlyRetryHarness = new HarnessRegistry(false, agentRegistry);
     for (const adapter of createUniversalHarnessAdapters(agentRegistry)) onlyRetryHarness.register(adapter);
     const retryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'retry-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: onlyRetryHarness });
+    writeFileSync(join(workspace, 'verify-remediated.js'), "const fs = require('node:fs'); process.exit(fs.existsSync('REMEDIATED.txt') ? 0 : 1);\n");
+    writeFileSync(join(workspace, 'verify-never.js'), "const fs = require('node:fs'); process.exit(fs.existsSync('NEVER_CREATED.txt') ? 0 : 1);\n");
     const baseGraph = simpleGraph('bounded-retry');
     const graph = { ...baseGraph, nodes: baseGraph.nodes.map((entry) => entry.name === 'work'
-      ? { ...entry, retry: { maxAttempts: 2 }, verification: { required: true, checks: ['test -f REMEDIATED.txt'] } }
+      ? { ...entry, retry: { maxAttempts: 2 }, verification: { required: true, checks: ['node verify-remediated.js'] } }
       : entry) };
     const revision = graphs.publish(graph, NOW);
     const started = await retryRuntime.start({ revisionId: revision.id, idempotencyKey: 'real-retry', workspaceRoot: workspace });
@@ -876,7 +935,7 @@ describe('bounded retry through production graph dispatch', () => {
     expect(workTask).toMatchObject({ state: 'COMPLETED', attempt: 2, maxAttempts: 2 });
 
     const exhaustingGraph = { ...graph, id: newGraphId(), name: 'bounded-retry-exhaustion', nodes: graph.nodes.map((entry) => entry.name === 'work'
-      ? { ...entry, verification: { required: true, checks: ['test -f NEVER_CREATED.txt'] } }
+      ? { ...entry, verification: { required: true, checks: ['node verify-never.js'] } }
       : entry) };
     const exhaustingRevision = graphs.publish(exhaustingGraph, NOW);
     const exhaustingStart = await retryRuntime.start({ revisionId: exhaustingRevision.id, idempotencyKey: 'real-retry-exhaustion', workspaceRoot: workspace });

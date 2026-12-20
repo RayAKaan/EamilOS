@@ -94,7 +94,7 @@ export class ControlledHarness implements HarnessAdapter {
       name: `Controlled harness ${behaviour.id}`,
       kind: 'local',
       provider: 'eamilos-controlled',
-      command: 'sh',
+      command: process.execPath,
       args: [],
       capabilities: {
         codeGeneration: true,
@@ -159,9 +159,11 @@ export class ControlledHarness implements HarnessAdapter {
     let stdout = '';
     let exitCode = this.behaviour.exitCode ?? 0;
     try {
-      const result = await run('sh', ['-c', 'pwd && echo controlled-harness-ran'], {
-        cwd: request.workingDir,
-      });
+      const result = await run(
+        process.execPath,
+        ['-e', "console.log(process.cwd()); console.log('controlled-harness-ran')"],
+        { cwd: request.workingDir },
+      );
       stdout = result.stdout.trim();
       onOutput?.(result.stdout);
     } catch (error) {

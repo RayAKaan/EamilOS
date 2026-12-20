@@ -12,8 +12,8 @@
  * `dist/` passes locally after a build and fails on a clean clone.
  */
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -41,12 +41,13 @@ beforeAll(async () => {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    // node-pty is a native addon: bundling it breaks the `.node` lookup, and the CLI must be runnable
-    // without it because the tested subcommands never open a PTY.
-    external: ['node:*', 'node-pty'],
+    // node-pty and better-sqlite3 are native addons: bundling them breaks the `.node` lookup, and
+    // the CLI must be runnable without a PTY because the tested subcommands never open one.
+    external: ['node:*', 'node-pty', 'better-sqlite3'],
     logLevel: 'silent',
     banner: {
-      js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
+      // CJS dependencies bundled into the ESM test bundle expect the CommonJS module globals.
+      js: "import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fup } from 'node:url'; const require = __cr(import.meta.url); const __filename = __fup(import.meta.url);",
     },
   });
 }, 120_000);
@@ -56,13 +57,160 @@ afterAll(() => {
   if (bundleDir !== '') rmSync(bundleDir, { recursive: true, force: true });
 });
 
+/**
+ * Opt-in diagnostic capture (MD-018 L1).
+ *
+ * The CLI child emits `[EAMILOS_DIAG] {...}` lines on stderr and, when `EAMILOS_DIAG_FILE` is set,
+ * appends the same JSON synchronously to that file. The file is preferred because a marker written
+ * just before a blocked operation is flushed even if the child is later killed by the spawn timeout.
+ * Only allowlisted scalar fields are copied: never raw stderr, environment, prompts or ids.
+ */
+const DIAG_PHASES = new Set([
+  'cli.entry',
+  'recovery.start', 'recovery.end',
+  'create.start', 'create.end',
+  'control.start', 'control.entry', 'control.return',
+  'runtime.start', 'runtime.end',
+  'runtime.registry.start', 'runtime.registry.end',
+  'runtime.scheduler.start', 'runtime.scheduler.end',
+  'runtime.intelligence.start', 'runtime.intelligence.end',
+  'loop.start', 'loop.end',
+  'loop.observe.start', 'loop.observe.context', 'loop.observe.end',
+  'loop.execute.start', 'loop.execute.end',
+  'registry.probe.start', 'registry.probe.detected', 'registry.probe.end',
+  'sample.resources',
+]);
+
+const DIAG_EXTRA_KEYS = [
+  'dispatch', 'iteration', 'ready', 'running', 'blocked', 'failed', 'graphVersion',
+  'consistent', 'preferredHarness', 'status', 'executions', 'index', 'harness',
+  'installed', 'executable', 'sampleAtMs', 'adapters', 'injected', 'hasRuntimeFactory',
+  'directExecution', 'concurrency', 'started', 'continued', 'requeued', 'interruptedMissions',
+] as const;
+
+/** Stable per-test labels: never the goal text, a path or a mission id. */
+function diagCaseId(args: readonly string[]): string {
+  const at = args.indexOf('--concurrency');
+  if (at < 0) return 'other-run';
+  switch (args[at + 1]) {
+    case '7': return 'concurrency-7';
+    case '2': return 'concurrency-2';
+    case '0': return 'concurrency-0';
+    case 'not-a-number': return 'concurrency-invalid';
+    default: return 'concurrency-other';
+  }
+}
+
+function resourceCounts(resources: unknown): Record<string, number> {
+  const counts: Record<string, number> = Object.create(null);
+  if (!Array.isArray(resources)) return counts;
+  for (const item of resources) {
+    const name = typeof item === 'string' && ['Timeout', 'PipeWrap', 'TCPWrap', 'ProcessWrap',
+      'ChildProcess', 'TTYWrap', 'FSReqCallback', 'Immediate'].includes(item) ? item : 'other';
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function parseDiagRows(text: string): Array<Record<string, unknown>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (const line of text.split(/\r?\n/)) {
+    const raw = line.startsWith('[EAMILOS_DIAG] ') ? line.slice('[EAMILOS_DIAG] '.length) : line.trim();
+    if (!raw.startsWith('{')) continue;
+    try {
+      const row = JSON.parse(raw) as Record<string, unknown>;
+      if (row !== null && typeof row === 'object' && typeof row.phase === 'string' && DIAG_PHASES.has(row.phase)) rows.push(row);
+    } catch {
+      continue;
+    }
+  }
+  return rows;
+}
+
+function normalizeDiagRow(caseId: string, row: Record<string, unknown>): Record<string, unknown> {
+  const normalized: Record<string, unknown> = {
+    caseId,
+    phase: row.phase,
+    pid: Number(row.pid),
+    ts: Number(row.ts),
+    elapsedMs: Number(row.elapsedMs),
+    counts: resourceCounts(row.resources),
+  };
+  if (typeof row.executeThroughHarnesses === 'boolean') normalized.dispatch = row.executeThroughHarnesses;
+  for (const key of DIAG_EXTRA_KEYS) {
+    const value = row[key];
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') normalized[key] = value;
+  }
+  return normalized;
+}
+
+/** Keep the two assertion messages intact while redacting non-diagnostic stderr during diagnostics. */
+function stderrForAssertion(result: ReturnType<typeof runCli>): string {
+  const raw = String(result.stderr ?? '');
+  if (process.env.EAMILOS_DIAG !== '1') return raw;
+  const diagnostic = raw.split(/\r?\n/).filter((line) => line.startsWith('[EAMILOS_DIAG] ')).join('\n');
+  return `${diagnostic}\n[${raw.length} stderr bytes total; non-diagnostic text redacted while diagnostics are enabled]`;
+}
+
+/**
+ * PATH fixture.
+ *
+ * `npm ci` installs `opencode-ai` as an optional dependency, so on CI `opencode` resolves from
+ * `node_modules/.bin`. The dispatch-off legacy loop then executes it for real and it never exits
+ * (MD-018 diagnostic: probe 0 AVAILABLE, no `loop.execute.end`, one live ChildProcess at 30/90/150s).
+ * Removing package-manager directories keeps the policy tests policy-only; the dispatch-enabled
+ * case below supplies its harness through the OpenDots HTTP adapter instead of PATH.
+ */
+function controlledPath(): string {
+  const separator = process.platform === 'win32' ? ';' : ':';
+  return (process.env.PATH ?? process.env.Path ?? '')
+    .split(separator)
+    .filter((entry) => entry !== '' && !/[\\/]node_modules[\\/]/.test(entry))
+    .join(separator);
+}
+
 /** Run the CLI with an isolated state root, so tests never touch the developer's real state. */
-function runCli(args: readonly string[], env: Record<string, string> = {}) {
-  return spawnSync(process.execPath, [cliPath, ...args], {
+function runCli(args: readonly string[], env: Record<string, string> = {}, options: { cwd?: string } = {}) {
+  const diagOn = process.env.EAMILOS_DIAG === '1';
+  const caseId = diagCaseId(args);
+  const childTrace = diagOn
+    ? join(root, `child-trace-${caseId}-${Math.random().toString(36).slice(2, 8)}.jsonl`)
+    : '';
+  // Windows exposes the variable as `Path`; keep exactly one spelling so the override wins.
+  const baseEnv: NodeJS.ProcessEnv = { ...process.env };
+  delete baseEnv.PATH;
+  delete baseEnv.Path;
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, EAMILOS_STATE_DIR: join(root, 'state'), ...env },
-    timeout: 60_000,
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    env: {
+      ...baseEnv,
+      PATH: controlledPath(),
+      EAMILOS_STATE_DIR: join(root, 'state'),
+      ...env,
+      ...(diagOn ? { EAMILOS_DIAG_FILE: childTrace } : {}),
+    },
+    // `mission run` performs harness discovery and startup recovery; on 2-vCPU CI runners it
+    // exceeded 60s (spawnSync ETIMEDOUT). The bound only stops a genuine hang.
+    timeout: 180_000,
   });
+
+  if (diagOn && process.env.RUNNER_TEMP && ((args[0] === 'mission' && args[1] === 'run') || args[0] === 'run')) {
+    const aggregate = join(process.env.RUNNER_TEMP, 'eamilos-diag.jsonl');
+    const fromFile = childTrace !== '' && existsSync(childTrace) ? readFileSync(childTrace, 'utf8') : '';
+    const fileRows = parseDiagRows(fromFile);
+    const rows = fileRows.length > 0 ? fileRows : parseDiagRows(String(result.stderr ?? ''));
+    for (const row of rows) appendFileSync(aggregate, JSON.stringify(normalizeDiagRow(caseId, row)) + '\n');
+    appendFileSync(aggregate, JSON.stringify({
+      caseId,
+      phase: 'parent.return',
+      pid: result.pid,
+      status: result.status,
+      timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
+      stdoutBytes: Buffer.byteLength(result.stdout ?? ''),
+    }) + '\n');
+  }
+  return result;
 }
 
 function gitInit(dir: string): void {
@@ -139,7 +287,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       ['mission', 'run', 'fully observable', '--dir', project, '--concurrency', '2', '--new-mission', '--json'],
       { EAMILOS_MISSION_DISPATCH: 'off' },
     );
-    expect(started.status).toBe(0);
+    expect(started.status, `signal=${started.signal} error=${started.error?.message} stderr=${stderrForAssertion(started)}`).toBe(0);
     const secondId = (JSON.parse(started.stdout) as { mission: { id: string } }).mission.id;
 
     expect(runCli(['mission', 'workers', 'register', '--mission', secondId, '--task-slots', '2', '--json']).status).toBe(0);
@@ -200,7 +348,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     ]);
     // The option must be APPLIED and DURABLE, not merely parsed. Asserted on the mission record in the
     // state directory, because an in-memory value would satisfy a JSON echo and nothing else.
-    expect(applied.status).toBe(0);
+    expect(applied.status, `signal=${applied.signal} error=${applied.error?.message} stderr=${stderrForAssertion(applied)}`).toBe(0);
     const appliedBody = JSON.parse(applied.stdout) as { mission: { id: string; constraints: { maxConcurrentTasks: number } }; concurrency: number };
     expect(appliedBody.concurrency).toBe(7);
     expect(appliedBody.mission.constraints.maxConcurrentTasks).toBe(7);
@@ -211,6 +359,104 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     const persisted = record.mission ?? record;
     expect(persisted.constraints?.maxConcurrentTasks).toBe(7);
   }, 120_000);
+
+  it('P07-AC-271: a dispatch-enabled CLI invocation runs exactly one controlled Node harness and exits promptly', async () => {
+    const project = join(root, 'project-controlled');
+    gitInit(project);
+    // A valid local config stops auto-detection from probing real providers or exiting.
+    writeFileSync(join(project, 'eamilos.yaml'), [
+      'version: 1',
+      'providers:',
+      '  - id: fixture',
+      '    type: custom',
+      '    models:',
+      '      - id: fixture-model',
+      '        tier: cheap',
+      '        context_window: 8192',
+      'routing:',
+      '  mode: auto',
+      '  default_tier: cheap',
+      '  fallback_order: [fixture]',
+      '  default_model: fixture-model',
+      '  default_provider: fixture',
+      '',
+    ].join('\n'));
+    const journal = join(root, 'controlled-harness.jsonl');
+    const artifact = join(project, 'controlled-harness.txt');
+    const serverScript = join(root, 'controlled-opendots.cjs');
+    // The controlled harness is a real second Node process speaking the production OpenDots
+    // (AG-UI over HTTP) contract. No provider is contacted and no PATH shim is involved.
+    writeFileSync(serverScript, [
+      "const http = require('node:http');",
+      "const fs = require('node:fs');",
+      "const journal = process.env.CONTROLLED_HARNESS_JOURNAL;",
+      "const artifact = process.env.CONTROLLED_HARNESS_ARTIFACT;",
+      "const server = http.createServer((req, res) => {",
+      "  if (req.method === 'GET' && req.url === '/api/copilotkit/info') {",
+      "    res.writeHead(200, { 'content-type': 'application/json' });",
+      "    res.end(JSON.stringify({ mode: 'controlled', agents: { fixture: { description: 'controlled fixture harness' } } }));",
+      "    return;",
+      "  }",
+      "  if (req.method === 'POST' && req.url === '/api/copilotkit/agent/fixture/run') {",
+      "    let body = '';",
+      "    req.on('data', (chunk) => { body += chunk; });",
+      "    req.on('end', () => {",
+      "      if (journal) fs.appendFileSync(journal, JSON.stringify({ event: 'run', pid: process.pid, ts: Date.now(), requestBytes: body.length }) + '\\n');",
+      "      fs.writeFileSync(artifact, 'controlled harness ran\\n');",
+      "      res.writeHead(200, { 'content-type': 'text/event-stream' });",
+      "      res.write('data: {\"type\":\"RUN_STARTED\"}\\n\\n');",
+      "      res.write('data: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"controlled\"}\\n\\n');",
+      "      res.write('data: {\"type\":\"RUN_FINISHED\"}\\n\\n');",
+      "      res.end();",
+      "    });",
+      "    return;",
+      "  }",
+      "  res.writeHead(404);",
+      "  res.end();",
+      "});",
+      "server.listen(0, '127.0.0.1', () => { process.stdout.write(String(server.address().port) + '\\n'); });",
+    ].join('\n'));
+    const server = spawn(process.execPath, [serverScript], {
+      env: { ...process.env, CONTROLLED_HARNESS_JOURNAL: journal, CONTROLLED_HARNESS_ARTIFACT: artifact },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      const port = await new Promise<number>((resolvePort, rejectPort) => {
+        let out = '';
+        const timer = setTimeout(() => rejectPort(new Error(`controlled harness did not start: ${out}`)), 30_000);
+        server.stdout!.on('data', (chunk: Buffer) => {
+          out += chunk.toString();
+          const line = out.split(/\r?\n/)[0];
+          if (line !== undefined && /^\d+$/.test(line)) { clearTimeout(timer); resolvePort(Number(line)); }
+        });
+        server.once('exit', (code) => { clearTimeout(timer); rejectPort(new Error(`controlled harness exited ${code}: ${out}`)); });
+      });
+      const startedAt = Date.now();
+      const result = runCli(
+        ['run', 'controlled dispatch', '--mission', '--accept', 'file_exists:controlled-harness.txt'],
+        { EAMILOS_OPENDOTS_URL: `http://127.0.0.1:${port}`, EAMILOS_OPENDOTS_AGENT_ID: 'fixture' },
+        { cwd: project },
+      );
+      const elapsedMs = Date.now() - startedAt;
+      const runs = existsSync(journal) ? readFileSync(journal, 'utf8').split('\n').filter(Boolean) : [];
+      expect(result.status, `signal=${result.signal} error=${result.error?.message} stderr=${stderrForAssertion(result)} runs=${runs.length}`).toBe(0);
+      // Exactly one dispatch reached the harness: probes are GET /info and are not journaled.
+      expect(runs, runs.join('\n')).toHaveLength(1);
+      expect(existsSync(artifact)).toBe(true);
+      const stdout = String(result.stdout);
+      const body = JSON.parse(stdout.slice(stdout.indexOf('{'), stdout.lastIndexOf('}') + 1)) as { result?: { completed?: boolean; lifecycle?: { outcome: string }[] } };
+      expect(body.result?.completed).toBe(true);
+      expect(body.result?.lifecycle?.map((entry) => entry.outcome)).toContain('VERIFIED_COMPLETE');
+      // Prompt exit: the controlled child is instant, so anything near the child deadline is a hang.
+      expect(elapsedMs).toBeLessThan(120_000);
+    } finally {
+      server.kill();
+      await new Promise<void>((resolveExit) => {
+        if (server.exitCode !== null || server.signalCode !== null) { resolveExit(); return; }
+        server.once('exit', () => resolveExit());
+      });
+    }
+  }, 180_000);
 
   it('P07-AC-279/P07-AC-280: recording a terminal association launches nothing and is reported by `terminals`', () => {
     const project = join(root, 'project4');
