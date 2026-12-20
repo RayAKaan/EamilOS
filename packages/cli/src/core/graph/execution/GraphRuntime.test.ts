@@ -656,7 +656,8 @@ describe('bounded finite fan-out', () => {
     const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
     const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
     const registry = new HarnessRegistry(false, agentRegistry);
-    for (const adapter of createUniversalHarnessAdapters(agentRegistry)) registry.register(adapter);
+    const fanoutAdapters = createUniversalHarnessAdapters(agentRegistry);
+    for (const adapter of fanoutAdapters) registry.register(adapter);
     execFileSync('git', ['init', '-q'], { cwd: workspace });
     execFileSync('git', ['config', 'user.name', 'Phase 08 Test'], { cwd: workspace });
     execFileSync('git', ['config', 'user.email', 'phase08-test@example.invalid'], { cwd: workspace });
@@ -759,6 +760,11 @@ describe('bounded finite fan-out', () => {
       const earlyInterruptedResult = await Promise.race([interruptedRun.then((summary) => ({ summary })), new Promise<null>((resolve) => setTimeout(() => resolve(null), 250))]);
       expect(existsSync(`${timingFile}.interrupt-pids`), JSON.stringify({ earlyInterruptedResult, execution: fanRuntime.get(interruptStart.graphExecutionId), tasks: missions.snapshot(interruptStart.missionId!).tasks })).toBe(true);
       const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);
+      // A real crash takes the scheduler down with the child. This in-process fixture cannot kill
+      // the test runner, so it removes every harness from the original scheduler: the retry loop
+      // then cannot consume attempt two. Production retry semantics and the durable budget are
+      // unchanged; the adapters are restored before the recovery run.
+      for (const adapter of fanoutAdapters) expect(registry.unregister(adapter.descriptor.id)).toBe(true);
       try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
       await interruptedRun;
       // Budget guard: no runtime may dispatch beyond the durable maxAttempts.
@@ -768,6 +774,7 @@ describe('bounded finite fan-out', () => {
       const expansionAfterCrash = fanRuntime.get(interruptStart.graphExecutionId)?.expansions?.[0];
       expect(expansionAfterCrash?.instances).toHaveLength(1);
       expect(missions.snapshot(interruptStart.missionId!).tasks.filter((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`)).toHaveLength(1);
+      for (const adapter of fanoutAdapters) registry.register(adapter);
       writeFileSync(`${timingFile}.interrupt-ok`, 'continue on retry');
       fanRuntime.close();
       const interruptionRecoveryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
