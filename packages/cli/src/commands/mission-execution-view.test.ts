@@ -13,7 +13,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -56,15 +56,137 @@ afterAll(() => {
   if (bundleDir !== '') rmSync(bundleDir, { recursive: true, force: true });
 });
 
+/**
+ * Opt-in diagnostic capture (MD-018 L1).
+ *
+ * The CLI child emits `[EAMILOS_DIAG] {...}` lines on stderr and, when `EAMILOS_DIAG_FILE` is set,
+ * appends the same JSON synchronously to that file. The file is preferred because a marker written
+ * just before a blocked operation is flushed even if the child is later killed by the spawn timeout.
+ * Only allowlisted scalar fields are copied: never raw stderr, environment, prompts or ids.
+ */
+const DIAG_PHASES = new Set([
+  'cli.entry',
+  'recovery.start', 'recovery.end',
+  'create.start', 'create.end',
+  'control.start', 'control.entry', 'control.return',
+  'runtime.start', 'runtime.end',
+  'runtime.registry.start', 'runtime.registry.end',
+  'runtime.scheduler.start', 'runtime.scheduler.end',
+  'runtime.intelligence.start', 'runtime.intelligence.end',
+  'loop.start', 'loop.end',
+  'loop.observe.start', 'loop.observe.context', 'loop.observe.end',
+  'loop.execute.start', 'loop.execute.end',
+  'registry.probe.start', 'registry.probe.detected', 'registry.probe.end',
+  'sample.resources',
+]);
+
+const DIAG_EXTRA_KEYS = [
+  'dispatch', 'iteration', 'ready', 'running', 'blocked', 'failed', 'graphVersion',
+  'consistent', 'preferredHarness', 'status', 'executions', 'index', 'harness',
+  'installed', 'executable', 'sampleAtMs', 'adapters', 'injected', 'hasRuntimeFactory',
+  'directExecution', 'concurrency', 'started', 'continued', 'requeued', 'interruptedMissions',
+] as const;
+
+/** Stable per-test labels: never the goal text, a path or a mission id. */
+function diagCaseId(args: readonly string[]): string {
+  const at = args.indexOf('--concurrency');
+  if (at < 0) return 'other-run';
+  switch (args[at + 1]) {
+    case '7': return 'concurrency-7';
+    case '2': return 'concurrency-2';
+    case '0': return 'concurrency-0';
+    case 'not-a-number': return 'concurrency-invalid';
+    default: return 'concurrency-other';
+  }
+}
+
+function resourceCounts(resources: unknown): Record<string, number> {
+  const counts: Record<string, number> = Object.create(null);
+  if (!Array.isArray(resources)) return counts;
+  for (const item of resources) {
+    const name = typeof item === 'string' && ['Timeout', 'PipeWrap', 'TCPWrap', 'ProcessWrap',
+      'ChildProcess', 'TTYWrap', 'FSReqCallback', 'Immediate'].includes(item) ? item : 'other';
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function parseDiagRows(text: string): Array<Record<string, unknown>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (const line of text.split(/\r?\n/)) {
+    const raw = line.startsWith('[EAMILOS_DIAG] ') ? line.slice('[EAMILOS_DIAG] '.length) : line.trim();
+    if (!raw.startsWith('{')) continue;
+    try {
+      const row = JSON.parse(raw) as Record<string, unknown>;
+      if (row !== null && typeof row === 'object' && typeof row.phase === 'string' && DIAG_PHASES.has(row.phase)) rows.push(row);
+    } catch {
+      continue;
+    }
+  }
+  return rows;
+}
+
+function normalizeDiagRow(caseId: string, row: Record<string, unknown>): Record<string, unknown> {
+  const normalized: Record<string, unknown> = {
+    caseId,
+    phase: row.phase,
+    pid: Number(row.pid),
+    ts: Number(row.ts),
+    elapsedMs: Number(row.elapsedMs),
+    counts: resourceCounts(row.resources),
+  };
+  if (typeof row.executeThroughHarnesses === 'boolean') normalized.dispatch = row.executeThroughHarnesses;
+  for (const key of DIAG_EXTRA_KEYS) {
+    const value = row[key];
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') normalized[key] = value;
+  }
+  return normalized;
+}
+
+/** Keep the two assertion messages intact while redacting non-diagnostic stderr during diagnostics. */
+function stderrForAssertion(result: ReturnType<typeof runCli>): string {
+  const raw = String(result.stderr ?? '');
+  if (process.env.EAMILOS_DIAG !== '1') return raw;
+  const diagnostic = raw.split(/\r?\n/).filter((line) => line.startsWith('[EAMILOS_DIAG] ')).join('\n');
+  return `${diagnostic}\n[${raw.length} stderr bytes total; non-diagnostic text redacted while diagnostics are enabled]`;
+}
+
 /** Run the CLI with an isolated state root, so tests never touch the developer's real state. */
 function runCli(args: readonly string[], env: Record<string, string> = {}) {
-  return spawnSync(process.execPath, [cliPath, ...args], {
+  const diagOn = process.env.EAMILOS_DIAG === '1';
+  const caseId = diagCaseId(args);
+  const childTrace = diagOn
+    ? join(root, `child-trace-${caseId}-${Math.random().toString(36).slice(2, 8)}.jsonl`)
+    : '';
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, EAMILOS_STATE_DIR: join(root, 'state'), ...env },
+    env: {
+      ...process.env,
+      EAMILOS_STATE_DIR: join(root, 'state'),
+      ...env,
+      ...(diagOn ? { EAMILOS_DIAG_FILE: childTrace } : {}),
+    },
     // `mission run` performs harness discovery and startup recovery; on 2-vCPU CI runners it
     // exceeded 60s (spawnSync ETIMEDOUT). The bound only stops a genuine hang.
     timeout: 180_000,
   });
+
+  if (diagOn && process.env.RUNNER_TEMP && args[0] === 'mission' && args[1] === 'run') {
+    const aggregate = join(process.env.RUNNER_TEMP, 'eamilos-diag.jsonl');
+    const fromFile = childTrace !== '' && existsSync(childTrace) ? readFileSync(childTrace, 'utf8') : '';
+    const fileRows = parseDiagRows(fromFile);
+    const rows = fileRows.length > 0 ? fileRows : parseDiagRows(String(result.stderr ?? ''));
+    for (const row of rows) appendFileSync(aggregate, JSON.stringify(normalizeDiagRow(caseId, row)) + '\n');
+    appendFileSync(aggregate, JSON.stringify({
+      caseId,
+      phase: 'parent.return',
+      pid: result.pid,
+      status: result.status,
+      timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
+      stdoutBytes: Buffer.byteLength(result.stdout ?? ''),
+    }) + '\n');
+  }
+  return result;
 }
 
 function gitInit(dir: string): void {
@@ -141,7 +263,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       ['mission', 'run', 'fully observable', '--dir', project, '--concurrency', '2', '--new-mission', '--json'],
       { EAMILOS_MISSION_DISPATCH: 'off' },
     );
-    expect(started.status, `signal=${started.signal} error=${started.error?.message} stderr=${started.stderr}`).toBe(0);
+    expect(started.status, `signal=${started.signal} error=${started.error?.message} stderr=${stderrForAssertion(started)}`).toBe(0);
     const secondId = (JSON.parse(started.stdout) as { mission: { id: string } }).mission.id;
 
     expect(runCli(['mission', 'workers', 'register', '--mission', secondId, '--task-slots', '2', '--json']).status).toBe(0);
@@ -202,7 +324,7 @@ describe('CP-19 — the production CLI exposes execution state', () => {
     ], { EAMILOS_MISSION_DISPATCH: 'off' });
     // The option must be APPLIED and DURABLE, not merely parsed. Asserted on the mission record in the
     // state directory, because an in-memory value would satisfy a JSON echo and nothing else.
-    expect(applied.status, `signal=${applied.signal} error=${applied.error?.message} stderr=${applied.stderr}`).toBe(0);
+    expect(applied.status, `signal=${applied.signal} error=${applied.error?.message} stderr=${stderrForAssertion(applied)}`).toBe(0);
     const appliedBody = JSON.parse(applied.stdout) as { mission: { id: string; constraints: { maxConcurrentTasks: number } }; concurrency: number };
     expect(appliedBody.concurrency).toBe(7);
     expect(appliedBody.mission.constraints.maxConcurrentTasks).toBe(7);

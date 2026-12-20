@@ -1,4 +1,5 @@
 import { GraphBuilder, GraphQueryEngine, GraphValidator } from '../cognitive-graph/index.js';
+import { diagTrace } from '../diagnostics/DiagTrace.js';
 import { MissionEngine } from '../mission/MissionEngine.js';
 import { createAutonomousLoopRuntime } from '../loop/AutonomousLoopFactory.js';
 import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
@@ -437,6 +438,7 @@ export class MissionControl {
   }
 
   async start(missionId: string): Promise<MissionStartResult> {
+    diagTrace('control.entry', { executeThroughHarnesses: this.executeThroughHarnesses });
     const policy = await this.getPolicy(missionId);
     const approval = await this.ensureControlApproval(missionId, policy, 'START', undefined, 'Start autonomous execution of this mission.');
     if (approval) return { started: false, missionId, approval };
@@ -615,17 +617,15 @@ export class MissionControl {
       };
     }
 
-    // Opt-in lifecycle trace (default off). stderr only, so machine-readable stdout is preserved.
+    // Opt-in lifecycle trace (default off). stderr/file only, so machine-readable stdout is preserved.
     // Enable with EAMILOS_DIAG=1 to diagnose the dispatch-off legacy loop path.
-    const diagTrace = (phase: string, extra: Record<string, unknown> = {}): void => {
-      if (process.env.EAMILOS_DIAG !== '1') return;
-      try {
-        console.error('[EAMILOS_DIAG] ' + JSON.stringify({ ts: Date.now(), pid: process.pid, phase, resources: process.getActiveResourcesInfo(), ...extra }));
-      } catch { /* diagnostics must never break execution */ }
-    };
-    diagTrace('loop.start', { missionId, executeThroughHarnesses: this.executeThroughHarnesses });
-    const loopResult = await this.runtimeFor(policy).run(missionId, 'USER_REQUESTED');
-    diagTrace('loop.end', { missionId });
+    diagTrace('runtime.start', { hasRuntimeFactory: Boolean(this.runtimeFactory) });
+    const runtime = this.runtimeFor(policy);
+    diagTrace('runtime.end', {});
+    diagTrace('loop.start', { executeThroughHarnesses: this.executeThroughHarnesses });
+    const loopResult = await runtime.run(missionId, 'USER_REQUESTED');
+    diagTrace('loop.end', { status: loopResult.status, iterations: loopResult.iterations });
+    diagTrace('control.return', { started: true, status: loopResult.status });
     return {
       started: true,
       missionId,

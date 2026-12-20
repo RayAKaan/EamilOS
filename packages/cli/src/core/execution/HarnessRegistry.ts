@@ -1,4 +1,5 @@
 import { UniversalAgentRegistry } from '../agents/universal/UniversalAgentRegistry.js';
+import { diagTrace } from '../diagnostics/DiagTrace.js';
 import { ExecutionStore as UniversalExecutionStore } from '../agents/universal/ExecutionStore.js';
 import { createUniversalHarnessAdapters } from './UniversalHarnessAdapter.js';
 import type { HarnessAdapter } from './HarnessAdapter.js';
@@ -116,9 +117,13 @@ export class HarnessRegistry {
       : Array.from(this.adapters.values());
 
     const refreshes = await Promise.all(
-      adapters.map(async (adapter) => {
+      adapters.map(async (adapter, index) => {
+        const harness = adapter.descriptor.id;
+        diagTrace('registry.probe.start', { index, harness });
         const availability = await adapter.detect();
+        diagTrace('registry.probe.detected', { index, harness, installed: availability.installed, executable: availability.executable });
         const health = await adapter.health();
+        diagTrace('registry.probe.end', { index, harness, status: health.status });
         const descriptor = this.descriptors.get(adapter.descriptor.id);
         if (!descriptor) return undefined;
 

@@ -1,0 +1,62 @@
+name: MD018 focused CLI diagnostic
+
+# Temporary, opt-in diagnostic for PR #92 (MD-018 L1). It observes the two production
+# `mission run` cases that exceed the 180s child deadline on POSIX runners. It does not
+# replace or modify any required job in ci.yml.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    if: github.event.pull_request.number == 92 && github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: 22
+          - os: macos-latest
+            node: 20
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Run both production CLI cases
+        working-directory: packages/cli
+        env:
+          EAMILOS_DIAG: "1"
+        shell: bash
+        run: |
+          set -eu
+          git rev-parse HEAD
+          node --version
+          npx --no-install vitest run --reporter=verbose src/commands/mission-execution-view.test.ts -t 'P07-AC-273|P07-AC-271'
+      - name: Check capture
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          file="$RUNNER_TEMP/eamilos-diag.jsonl"
+          test -s "$file"
+          grep -q '"phase":"parent.return"' "$file"
+          grep -Eq '"phase":"(loop.start|cli.entry|control.start)"' "$file"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: md018-${{ matrix.os }}-node${{ matrix.node }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eamilos-diag.jsonl
+          retention-days: 1
+          if-no-files-found: error
