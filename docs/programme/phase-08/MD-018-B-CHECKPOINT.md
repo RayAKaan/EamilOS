@@ -37,3 +37,11 @@ Updated: 2026-12-20. Repo: RayAKaan/EamilOS.
 
 ## Constraints in force
 No test weakening, blanket skips, speculative timeout raises, forced `process.exit`, disabling recovery/security, merge/publication, or fabricated success.
+
+## Confirmed call path (2026-12-20, source inspection at 2fec011)
+
+- MissionControl.start() (packages/cli/src/core/mission-interface/MissionControl.ts): when executeThroughHarnesses is false (EAMILOS_MISSION_DISPATCH=off), the deterministic dispatch block is skipped and execution falls through to wait this.runtimeFor(policy).run(missionId, 'USER_REQUESTED') - the legacy autonomous loop. So "dispatch off" does not mean "no work".
+- AutonomousLoopFactory constructs 
+ew HarnessRegistry() (default auto-registration) plus a scheduler, so the loop can probe registered adapters and reach scheduler.execute.
+- This matches the brief's leading hypothesis #1. It is not yet proven which operation blocks for 180s; tracing/CI diagnostics are still required.
+- Decision needed before changing production semantics: whether off should skip the legacy loop, or whether the CLI test must provide a controlled harness/zero-work path. Do not silently alter the contract.
