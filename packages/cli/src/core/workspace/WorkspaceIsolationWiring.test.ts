@@ -26,7 +26,18 @@ const short = Math.random().toString(36).slice(2, 8);
 let root = '';
 
 function git(args: string[], cwd = root): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  // Windows can transiently refuse process creation under antivirus/process pressure
+  // ("error launching git: Access is denied"). That is a launch failure, not a Git result.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const transient = /EACCES|EPERM|EBUSY|Access is denied/i.test(message);
+      if (!transient || attempt >= 6) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (attempt + 1));
+    }
+  }
 }
 
 function makeEngine(name: string): MissionEngine {
@@ -45,7 +56,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 describe('CP-08 — isolation reaches the production dispatch path', () => {
@@ -77,7 +88,7 @@ describe('CP-08 — isolation reaches the production dispatch path', () => {
     // The attempt did NOT run in the mission directory.
     expect(workingDir).not.toBe(root);
     // It ran inside a real worktree, inside the isolation root.
-    expect(workingDir).toContain('.eamilos/worktrees');
+    expect(workingDir).toContain(join('.eamilos', 'worktrees'));
     expect(workingDir.startsWith(root)).toBe(true);
     expect(existsSync(join(workingDir, 'source.txt'))).toBe(true);
 
@@ -161,7 +172,7 @@ describe('CP-08 — isolation reaches the production dispatch path', () => {
       // The harness was never launched: no unsafe shared-directory write happened.
       expect(harness.executions).toHaveLength(0);
     } finally {
-      rmSync(plain, { recursive: true, force: true });
+      rmSync(plain, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
   }, 60_000);
 });

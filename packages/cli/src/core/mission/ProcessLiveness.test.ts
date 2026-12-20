@@ -46,7 +46,11 @@ async function waitForExit(child: ChildProcess): Promise<void> {
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'eam-p07-liveness-'));
-});
+  // Warm the Windows start-time probe once. Each cold probe is a PowerShell launch (~3–4s), which
+  // is not a property of liveness but of the platform's process-start cost. Warming keeps the
+  // assertions about identity, not about how long PowerShell took to boot under load.
+  readProcessIdentity(process.pid);
+}, 30_000);
 
 afterAll(async () => {
   for (const child of children) {
@@ -68,7 +72,7 @@ describe('P07-D-12 — liveness identity', () => {
       expect(identity!.bootId).toBeDefined();
     }
     console.log(`[P07-D-12] own identity: pid=${identity!.pid} startTime=${identity!.startTime ?? 'n/a'} strength=${identity!.startTime ? 'pid_start_time_boot' : 'pid_only'}`);
-  });
+  }, 30_000);
 
   it('a bare pid is NOT accepted as identity: a reused pid reports a mismatch, not "live"', () => {
     // Simulate reuse by recording an identity whose start time differs from the live process's own.
@@ -80,7 +84,7 @@ describe('P07-D-12 — liveness identity', () => {
     // is the class of reasoning that produced this defect in the first place.
     expect(toAttemptLiveness(observation)).toBe('unknown');
     expect(authorisesReplacement(observation)).toBe(false);
-  });
+  }, 30_000);
 
   it('an exact identity match reports active, and says how strong the identity is', () => {
     const identity = readProcessIdentity(process.pid)!;
@@ -90,7 +94,7 @@ describe('P07-D-12 — liveness identity', () => {
       expect(observation.identityStrength).toMatch(/^pid_start_time/);
     }
     expect(toAttemptLiveness(observation)).toBe('live');
-  });
+  }, 30_000);
 });
 
 describe('P07-D-12 — real process lifecycle', () => {
@@ -163,7 +167,7 @@ describe('P07-D-12 — unknown is NOT terminated', () => {
     expect(observation.kind).toBe('backend_unavailable');
     expect(toAttemptLiveness(observation)).toBe('unknown');
     expect(authorisesReplacement(observation)).toBe(false);
-  });
+  }, 30_000);
 
   it('never-started is distinguished from terminated', () => {
     const observation = observeProcess({ identity: undefined, neverStarted: true });
@@ -221,7 +225,7 @@ describe('P07-D-12 — every observation is reportable', () => {
       }
     }
     console.log(`[P07-D-12] ${cases.map(describeLiveness).join(' | ')}`);
-  });
+  }, 30_000);
 });
 
 /**

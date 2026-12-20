@@ -33,6 +33,7 @@ import { discoverHerdr } from '../core/terminal/herdr/HerdrDiscovery.js';
 import { collectDiscoverySignals } from '../core/resources/DiscoveryReadiness.js';
 import { HerdrTerminalBackend } from '../core/terminal/herdr/HerdrTerminalBackend.js';
 import { applyMissionExitCode, classifyMissionOutcome, describeExitCode, exitCodeFor } from '../core/cli/ExitCodes.js';
+import { diagTrace, installDiagResourceSampler } from '../core/diagnostics/DiagTrace.js';
 
 /**
  * EAM-P02-CP-08: commands must use the authoritative runtime configuration.
@@ -221,6 +222,8 @@ export function registerMissionCommand(program: Command): void {
     .option('--allow-concurrent', 'Run alongside an existing mission on the same objective')
     .option('--concurrency <n>', 'Run up to N independent tasks in parallel (default 1)')
     .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean; newMission?: boolean; allowConcurrent?: boolean; concurrency?: string }) => {
+      installDiagResourceSampler();
+      diagTrace('cli.entry', { dispatch: process.env.EAMILOS_MISSION_DISPATCH !== 'off' });
       /**
        * FD-006 §4 — `mission run` claims through the SAME record as `eamilos run`.
        *
@@ -298,12 +301,20 @@ export function registerMissionCommand(program: Command): void {
       // The terminal backend is what makes a handoff able to launch. Discovery is the production
       // path (not a fixture): with no herdr-core the backend is null and every handoff reports
       // `no_terminal_backend` — BLOCKED, never passed (§10).
-      try {
-        const discovery = await discoverHerdr();
-        control.attachTerminalBackend(
-          discovery.available ? new HerdrTerminalBackend({ discovery }) : null,
-        );
-      } catch {
+      // Discovery probes terminal and hardware capabilities by launching real commands. With
+      // dispatch explicitly off nothing can be launched, so probing is skipped: it was the
+      // dominant cost (and CI timeout) of a policy-only mission run.
+      const dispatchEnabled = process.env.EAMILOS_MISSION_DISPATCH !== 'off';
+      if (dispatchEnabled) {
+        try {
+          const discovery = await discoverHerdr();
+          control.attachTerminalBackend(
+            discovery.available ? new HerdrTerminalBackend({ discovery }) : null,
+          );
+        } catch {
+          control.attachTerminalBackend(null);
+        }
+      } else {
         control.attachTerminalBackend(null);
       }
 
@@ -314,13 +325,23 @@ export function registerMissionCommand(program: Command): void {
       // Resource facts from real discovery — the same source `eamilos run` uses (P05-D-01).
       // A failure here is not fatal: the authority reports itself unavailable, the handoff
       // refuses with that reason, and the task is re-queued cold. Recovery still happens.
-      try {
-        control.attachDiscoverySignals(await collectDiscoverySignals());
-      } catch {
+      if (dispatchEnabled) {
+        try {
+          control.attachDiscoverySignals(await collectDiscoverySignals());
+        } catch {
+          control.attachDiscoverySignals([]);
+        }
+      } else {
         control.attachDiscoverySignals([]);
       }
 
+      diagTrace('recovery.start', { dispatch: dispatchEnabled });
       const startup = await control.recoverOnStartup(options.dir);
+      diagTrace('recovery.end', {
+        interruptedMissions: startup.interruptedMissions.length,
+        continued: startup.interruptedMissions.reduce((n, m) => n + m.continuedTaskIds.length, 0),
+        requeued: startup.interruptedMissions.reduce((n, m) => n + m.requeuedTaskIds.length, 0),
+      });
       if (!options.json) {
         console.log(`Startup recovery: ${startup.summary}`);
         for (const mission of startup.interruptedMissions) {
@@ -333,6 +354,7 @@ export function registerMissionCommand(program: Command): void {
       }
 
       let mission;
+      diagTrace('create.start', { concurrency: concurrency ?? null });
       try {
         mission = await control.create({
           goal, workingDir: options.dir,
@@ -350,7 +372,10 @@ export function registerMissionCommand(program: Command): void {
         closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
         throw error;
       }
+      diagTrace('create.end', { directExecution: mission.directExecution?.created ?? null });
+      diagTrace('control.start', { concurrency: concurrency ?? 1 });
       const result = await control.start(mission.id);
+      diagTrace('control.return', { started: result.started, status: result.result?.status ?? null });
       // The run has ended one way or the other; the claim closes. Success is not asserted here.
       closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
       if (options.json) return output({ mission, ...result, concurrency: concurrency ?? null }, true);

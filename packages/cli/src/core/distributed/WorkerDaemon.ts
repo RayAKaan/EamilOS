@@ -27,7 +27,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { WorkerClient, type Envelope } from './WorkerTransport.js';
 import type { AuthChallenge, AuthStatement } from './WorkerIdentity.js';
@@ -453,8 +453,8 @@ export class WorkerDaemon {
 
 /** Whether an executable looks usable. Deliberately conservative: absence is not an error, it is a fact. */
 function isExecutableUsable(command: string): boolean {
-  if (command.includes('/')) return existsSync(command);
-  return process.env.PATH?.split(':').some((directory) => existsSync(join(directory, command))) ?? false;
+  if (isAbsolute(command) || command.includes('/') || command.includes('\\')) return existsSync(command);
+  return process.env.PATH?.split(delimiter).some((directory) => existsSync(join(directory, command))) ?? false;
 }
 
 /** Files present in an attempt workspace, with sizes, so the coordinator can admit or refuse them. */

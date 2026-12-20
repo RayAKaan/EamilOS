@@ -93,7 +93,20 @@ afterAll(async () => {
       /* already gone */
     }
   }
-  if (root && existsSync(root)) rmSync(root, { recursive: true, force: true });
+  // Close the SQLite handle before removal: on Windows an open database handle is a live lock on
+  // the directory, not a transient race.
+  memory.close();
+  // Windows releases directory handles asynchronously after a child exits; retry rather than
+  // reporting a cleanup race as a test failure.
+  for (let attempt = 0; root && existsSync(root) && attempt < 40; attempt++) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (attempt === 39) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
 });
 
 function requireHerdr(ctx: { skip: (note?: string) => void }): boolean {

@@ -67,3 +67,27 @@ The experimental graph was trying to prove real runtime composition, not merely 
 ## Continuation
 
 Continue at B17/B18. Keep 08B open until all gates have direct current evidence and all verification commands pass. Do not begin 08C before verified 08B closure; do not begin 08F or Phase 09.
+
+## MD-017 reconciliation (2026-12-17)
+
+Branch: `engineering/phase-08b-control-semantics`, based on the MD-016 repair branch `deeeeab` (`engineering/regression-repair-and-ci-stabilization`).
+
+### B17 integrated production-path demonstration
+`packages/cli/src/core/graph/execution/GraphRuntime.test.ts` → `B17 — integrated production-path control-flow demonstration` (2 tests, pass):
+- **true branch:** typed input → conditional routing → selected branch → `all_succeeded` join (unselected branch SKIPPED and suppressed) → durable wait → runtime restart (branch decisions and task states preserved) → authorized resume → pinned subworkflow revision → typed artifact admission → independent verification → typed final output.
+- **false branch:** the opposite condition selects the other branch; the unselected branch and its descendants are SKIPPED; output completes and the graph reaches VERIFIED_COMPLETE.
+- Evidence level: **L3 controlled integrated verification** (real controlled harness process, real Git worktrees, real durable graph/mission stores).
+- Limitation (recorded, not hidden): `parallel.fanout` emits `collection` while `control.join` consumes `record`, and the node registry has no conversion node, so fan-out and bounded retry cannot be wired into this same record-typed chain. They remain verified by dedicated suites (`bounded retry through production graph dispatch` = B06, `bounded finite fan-out` = B07).
+
+### B18 negative matrix
+`GraphRuntime.test.ts` → `B18 — mandatory negative matrix` (20 tests, pass). Each case asserts the refusal/failure, the authoritative resulting state, and the absence of prohibited side effects (no mission created for compile-time refusals; no COMPLETED task for runtime refusals). Covered: invalid condition, invalid join, missing output, incompatible type, oversized fan-out, invalid child identity, duplicate expansion, retry exhaustion, invalid resume, missing pinned revision, invalid child input, excessive nesting, recursive invocation, permission escalation, resource-policy escalation, invalid lifecycle transition, unknown termination, stale ownership, duplicate execution, recovery not repeating work.
+
+### Current adjudication summary
+| ID | Current adjudication | Basis |
+|---|---|---|
+| B17 | PASS (documented composition limitation) | Integrated conditional/join/wait/restart/resume/pinned-child/artifact/verification chain, both outcomes |
+| B18 | PASS | 20 explicitly enumerated negative cases with state and side-effect assertions |
+| B19 | PARTIAL | Windows full suite green (248 files, 2030 passed, 50 skipped); Ubuntu CI pending on PR #91 |
+| B20 | PARTIAL | Evidence recorded in this file, ACCEPTANCE-LEDGER.md and EXECUTION-QUEUE.md; publication pending |
+
+B01–B16 remain as recorded historically above; their component suites pass in the current Windows full run.
