@@ -97,51 +97,39 @@ function peakOverlap(intervals: ReadonlyArray<{ start: number; end: number }>): 
 
 describe('CP-07 — local parallel execution', () => {
   it('runs genuinely independent tasks CONCURRENTLY when allowed to', async () => {  // P07-AC-092 P07-AC-104
-    const { missions, mission, harness, dispatcher, isolator } = setup({
-      delayMs: 400,
-      tasks: ['t1', 't2', 't3'],
-    });
+    // Keep the real worktree overhead and the same workload on both sides.
+    // One runner pause can invert a single pair. Alternate order and require
+    // actual overlap and isolation on every run, independent of the timings.
+    async function measure(limit: 1 | 3, round: number) {
+      const { mission, harness, dispatcher, isolator } = setup({
+        delayMs: 400, tasks: ['t1', 't2', 't3'], suffix: `r${round}-c${limit}`,
+      });
+      const started = performance.now();
+      const summary = await dispatcher.dispatchReadyTasks(mission.id, {
+        maxTasks: 3, maxConcurrency: limit, workspaceIsolator: isolator,
+      });
+      const elapsed = performance.now() - started;
+      expect(summary.tasks).toHaveLength(3);
+      expect(harness.executions).toHaveLength(3);
+      const peak = peakOverlap(harness.executions.map(record => ({
+        start: Date.parse(record.startedAt), end: Date.parse(record.completedAt),
+      })));
+      if (limit === 1) expect(peak).toBe(1);
+      else expect(peak).toBeGreaterThan(1);
+      const dirs = new Set(harness.executions.map(record => record.workingDir));
+      expect(dirs.size).toBe(3);
+      for (const dir of dirs) expect(dir).not.toBe(root);
+      return elapsed;
+    }
 
-    const started = Date.now();
-    const summary = await dispatcher.dispatchReadyTasks(mission.id, {
-      maxTasks: 3,
-      maxConcurrency: 3,
-      workspaceIsolator: isolator,
-    });
-    const elapsed = Date.now() - started;
-
-    expect(summary.tasks).toHaveLength(3);
-    expect(harness.executions).toHaveLength(3);
-
-    const intervals = harness.executions.map((record) => ({
-      start: Date.parse(record.startedAt),
-      // The harness sleeps before it records anything, so the observable window it occupies is from
-      // the moment it was entered to the moment it finished.
-      end: Date.parse(record.completedAt),
-    }));
-    const peak = peakOverlap(intervals);
-    expect(peak).toBeGreaterThan(1);
-
-    // The decisive evidence is `peak > 1` above - real timestamp overlap, which a sequential
-    // dispatcher cannot produce. A fixed wall-clock bound is not corroboration: per-attempt
-    // overhead (worktree creation, shell launch) dominates the 400ms harness window and varies by
-    // runner, which is why macOS exceeded every hard-coded POSIX bound. Measure the SAME workload
-    // sequentially in the same process instead: the comparison is load-relative and still fails
-    // for a dispatcher that does not overlap.
-    const sequential = setup({ delayMs: 400, tasks: ['t1', 't2', 't3'], suffix: 'sequential' });
-    const sequentialStarted = Date.now();
-    await sequential.dispatcher.dispatchReadyTasks(sequential.mission.id, {
-      maxTasks: 3,
-      maxConcurrency: 1,
-      workspaceIsolator: sequential.isolator,
-    });
-    const sequentialElapsed = Date.now() - sequentialStarted;
-    expect(elapsed).toBeLessThan(sequentialElapsed);
-
-    // Every attempt ran in its OWN workspace: parallelism without isolation would be a data race.
-    const dirs = new Set(harness.executions.map((record) => record.workingDir));
-    expect(dirs.size).toBe(3);
-    for (const dir of dirs) expect(dir).not.toBe(root);
+    const ratios: number[] = [];
+    for (let round = 0; round < 3; round++) {
+      const serialFirst = round % 2 === 1;
+      const first = await measure(serialFirst ? 1 : 3, round);
+      const second = await measure(serialFirst ? 3 : 1, round);
+      ratios.push(serialFirst ? second / first : first / second);
+    }
+    expect(ratios.sort((a, b) => a - b)[1], JSON.stringify(ratios)).toBeLessThan(1);
   }, 60_000);
 
   it('THE COUNTERFACTUAL: with the sequential default the same workload does NOT overlap', async () => {  // P07-AC-091
