@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { vi, describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -178,13 +178,19 @@ describe('EAM-P02-DEF-204: stop reports observed termination', { timeout: 30000 
   it('stopAll terminates every session and returns one observed result each', async () => {
     const a = script('a', 'longrun');
     const b = script('b', 'longrun');
-    const sa = await manager.createSession('fixture', a.path, [], dir, 'execution');
-    const sb = await manager.createSession('fixture', b.path, [], dir, 'execution');
+    // Concurrent launches for one agent can share a wall-clock tick.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const [sa, sb] = await Promise.all([
+      manager.createSession('fixture', a.path, [], dir, 'execution'),
+      manager.createSession('fixture', b.path, [], dir, 'execution'),
+    ]).finally(() => clock.mockRestore());
     const pidA = await waitForPid(a.pidFile);
     const pidB = await waitForPid(b.pidFile);
 
     const results = await manager.stopAll();
 
+    expect(sa.id).not.toBe(sb.id);
+    expect(new Set(results.map(result => result.sessionId))).toEqual(new Set([sa.id, sb.id]));
     expect(results).toHaveLength(2);
     expect(results.every((r) => r.terminated)).toBe(true);
     expect(isAlive(pidA)).toBe(false);

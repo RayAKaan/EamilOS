@@ -333,7 +333,7 @@ describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
 describe('CP-06 — a real process runs, and it is the ONLY kind of evidence accepted', () => {
   it('the harness receives the composed prompt as a real process and leaves a real pid', async () => {
     // Register the controlled harness as an actual executable harness.
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const harness = writeNodeHarness('controlled-harness', [
       "const fs = require('node:fs');",
       "const args = process.argv.slice(2);",
@@ -680,7 +680,7 @@ describe('bounded finite fan-out', () => {
       "else if (prompt.includes('cancel')) { fs.appendFileSync(timing + '.cancel-pids', `cancel:${process.pid}\\n`); setTimeout(() => {}, 30000); }",
       "else { setTimeout(() => { finish(); process.exit(0); }, 250); }",
     ].join('\n'));
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:bounded-fanout', name: 'Controlled fan-out harness',
       invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
@@ -943,7 +943,7 @@ describe('parallel graph wave execution', () => {
       "const started = Date.now();",
       "setTimeout(() => { fs.appendFileSync(timing, `${started},${Date.now()}\n`); process.exit(0); }, 350);",
     ].join('\n'));
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:parallel-wave', name: 'Controlled parallel-wave harness',
       invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
@@ -1004,7 +1004,7 @@ describe('bounded retry through production graph dispatch', () => {
       "fs.appendFileSync(log, `${count}\n`);",
       "if (count >= 2) fs.writeFileSync('REMEDIATED.txt', 'repaired');",
     ].join('\n'));
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:retry-demonstration', name: 'Controlled retry demonstration',
       invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
@@ -1547,13 +1547,18 @@ describe('deterministic graph operations', () => {
 });
 
 describe('B17 - integrated production-path control-flow demonstration', () => {
-  it('true branch: input -> condition -> selected branch -> join -> wait -> resume -> subworkflow -> output -> VERIFIED_COMPLETE', async () => {
-    const agentRegistry = new UniversalAgentRegistry();
+  it.each([true, false])('route %s with fan-out and verification retry: input -> condition -> selected branch -> join -> wait -> resume -> subworkflow -> output -> VERIFIED_COMPLETE', async (choose) => {
+    const agentRegistry = new UniversalAgentRegistry([]);
+    const attempts = join(dir, 'b17-attempts');
     const harness = writeNodeHarness('b17-child', [
       "const fs = require('node:fs');",
       "const [first] = process.argv.slice(2);",
       "if (first && first.startsWith('-')) process.exit(0);",
-      "fs.writeFileSync('b17-child-ran.txt', 'present');",
+      "if (process.argv.join(' ').includes('b17-remediate')) {",
+      "  const log = " + JSON.stringify(attempts) + ";",
+      "  fs.appendFileSync(log, 'x');",
+      "  if (fs.readFileSync(log, 'utf8') === 'xx') fs.writeFileSync('b17-artifact.txt', 'repaired');",
+      "} else fs.writeFileSync('b17-child-ran.txt', 'present');",
       "process.exit(0);",
     ].join('\n'));
     const registration = registerCustomHarness(agentRegistry, {
@@ -1581,7 +1586,7 @@ describe('B17 - integrated production-path control-flow demonstration', () => {
       inputs: [], outputs: [{ name: 'answer', type: 'record', required: true }], createdAt: NOW, updatedAt: NOW,
     }, NOW);
 
-    const input = node('input.objective', 'input', { objective: 'select route', variables: { choose: true } }, {
+    const input = node('input.objective', 'input', { objective: 'select route', variables: { choose } }, {
       outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
     });
     const transform = node('data.transform', 'route-data', { mapping: { value: 'variables.choose' } }, {
@@ -1624,12 +1629,35 @@ describe('B17 - integrated production-path control-flow demonstration', () => {
       inputs: [{ name: 'value', type: 'record' }],
       outputs: [{ name: 'result', type: 'record', required: true }],
     });
-    writeFileSync(join(workspace, 'b17-artifact.txt'), 'b17-final-evidence');
+    writeFileSync(join(workspace, 'verify-b17.cjs'), "process.exit(require('fs').existsSync('b17-artifact.txt') ? 0 : 1);");
+    const items = node('input.collection', 'items', { values: { items: ['one', 'two'] } }, {
+      outputs: [{ name: 'items', type: 'collection', required: true }],
+    });
+    const fan = node('parallel.fanout', 'mapped work', {
+      maxItems: 2, maxConcurrency: 1, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:b17-child-ran.txt'],
+    }, {
+      inputs: [{ name: 'collection', type: 'collection', required: true }],
+      outputs: [{ name: 'results', type: 'collection', required: true }],
+    });
+    const aggregate = node('output.result', 'collect results', { format: 'record' }, {
+      inputs: [{ name: 'items', type: 'collection', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const retry = node('harness.execute', 'b17-remediate', { objective: 'b17-remediate', role: 'implementation' }, {
+      inputs: [{ name: 'objective', type: 'text', required: true }, { name: 'context', type: 'record' }],
+      outputs: [{ name: 'result', type: 'record', required: true }, { name: 'outcome', type: 'outcome', required: true }],
+      verification: { required: true, checks: ['node verify-b17.cjs'] }, retry: { maxAttempts: 2 },
+    });
 
     const document: GraphDocument = {
       schemaVersion: 1, id: newGraphId(), name: 'b17-integrated-control-flow', revision: 1,
-      nodes: [input, transform, condition, branchTrue, branchFalse, joinNode, wait, invoke, artifact, verify, output],
+      nodes: [items, fan, aggregate, retry, input, transform, condition, branchTrue, branchFalse, joinNode, wait, invoke, artifact, verify, output],
       edges: [
+        { id: 'expand', from: { nodeId: items.id, port: 'items' }, to: { nodeId: fan.id, port: 'collection' }, kind: 'data' },
+        { id: 'collect', from: { nodeId: fan.id, port: 'results' }, to: { nodeId: aggregate.id, port: 'items' }, kind: 'data' },
+        { id: 'task-context', from: { nodeId: aggregate.id, port: 'result' }, to: { nodeId: retry.id, port: 'context' }, kind: 'data' },
+        { id: 'task-goal', from: { nodeId: input.id, port: 'objective' }, to: { nodeId: retry.id, port: 'objective' }, kind: 'data' },
+        { id: 'join-retry', from: { nodeId: retry.id, port: 'result' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
         { id: 'e-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
         { id: 'e-transform-condition', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: condition.id, port: 'value' }, kind: 'data' },
         { id: 'e-condition-branch-true', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: branchTrue.id, port: 'decision' }, kind: 'data' },
@@ -1657,11 +1685,16 @@ describe('B17 - integrated production-path control-flow demonstration', () => {
     expect(summary.state, summary.blockedReason).toBe('WAITING');
     const taskByNode = new Map(summary.tasks.map((task) => [task.nodeId, task]));
     expect(taskByNode.get(condition.id)?.state).toBe('COMPLETED');
-    expect(taskByNode.get(branchTrue.id)?.state).toBe('COMPLETED');
-    expect(taskByNode.get(branchFalse.id)?.state).toBe('SKIPPED');
+    expect(taskByNode.get(choose ? branchTrue.id : branchFalse.id)?.state).toBe('COMPLETED');
+    expect(taskByNode.get(choose ? branchFalse.id : branchTrue.id)?.state).toBe('SKIPPED');
     expect(taskByNode.get(joinNode.id)?.state).toBe('COMPLETED');
     expect(taskByNode.get(wait.id)?.state).toBe('READY');
 
+    expect(integratedRuntime.get(started.graphExecutionId)?.expansions?.[0]?.instances).toHaveLength(2);
+    expect(missions.snapshot(started.missionId!).tasks.find(task => task.id.endsWith(retry.id)))
+      .toMatchObject({ state: 'COMPLETED', attempt: 2, maxAttempts: 2 });
+    expect(readFileSync(attempts, 'utf8')).toBe('xx');
+    expect(readFileSync(join(workspace, 'b17-artifact.txt'), 'utf8')).toBe('repaired');
     // Restart: preserve registry, branch decisions, task states.
     const decisionsBefore = integratedRuntime.get(started.graphExecutionId)?.branchDecisions ?? [];
     const statesBefore = missions.snapshot(started.missionId!).tasks.map(({ id, state, attempt }) => ({ id, state, attempt }));
@@ -1680,6 +1713,7 @@ describe('B17 - integrated production-path control-flow demonstration', () => {
     expect(resumedTasks.get(artifact.id)?.state).toBe('COMPLETED');
     expect(resumedTasks.get(verify.id)?.state).toBe('COMPLETED');
     expect(resumedTasks.get(output.id)?.state).toBe('COMPLETED');
+    expect(readFileSync(attempts, 'utf8')).toBe('xx');
     restartedRuntime.close();
   }, 60_000);
 
@@ -1890,7 +1924,7 @@ describe('B18 - mandatory negative matrix', () => {
       "if (first && first.startsWith('-')) process.exit(0);",
       "process.exit(0);",
     ].join('\n'));
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:b18-retry', name: 'B18 retry harness',
       invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
@@ -2081,6 +2115,35 @@ describe('B18 - mandatory negative matrix', () => {
     expect(started.accepted).toBe(true);
     await runtime.run(started.graphExecutionId, { workingDir: workspace });
     await expect(runtime.resume(started.graphExecutionId, wait.id)).rejects.toThrow(/cannot resume before/);
+  });
+
+  it.each([false, true])('B18-17/18: an unobserved worker cannot be replaced (expired lease: %s)', async (expired) => {
+    const wait = node('control.wait', 'owned', { resumeKey: 'ownership' }, {
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const revision = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'claimed-without-driver', revision: 1,
+      nodes: [wait], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'no-replacement', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    const missionId = started.missionId!;
+    const taskId = runtime.get(started.graphExecutionId)!.nodeToTask[wait.id]!;
+    const lease = missions.acquireLease(missionId, taskId, 'unobserved-worker', expired ? 1 : 120000);
+    missions.transitionTask(missionId, taskId, 'RUNNING');
+    if (expired) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(() => missions.renewLease(missionId, lease.id)).toThrow(/expired/);
+    }
+    const before = missions.snapshot(missionId);
+    const outcome = await runtime.cancel(started.graphExecutionId, wait.id);
+    expect(outcome.cancelled).toEqual([]);
+    expect(outcome.refused).toEqual([{ taskId, reason: expect.stringContaining('no live execution authority') }]);
+    expect(() => missions.acquireLease(missionId, taskId, 'replacement')).toThrow(/not claimable/);
+    const after = missions.snapshot(missionId);
+    expect(after.tasks).toEqual(before.tasks);
+    expect(after.events).toEqual(before.events);
+    expect(after.tasks[0]).toMatchObject({ state: 'RUNNING', leaseId: lease.id, owner: 'unobserved-worker', attempt: 1 });
   });
 
   it('17 - unknown termination is never sufficient evidence', async () => {
