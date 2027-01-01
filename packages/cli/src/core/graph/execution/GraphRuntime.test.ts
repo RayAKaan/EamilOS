@@ -708,7 +708,20 @@ describe('bounded finite fan-out', () => {
       "const timing = " + JSON.stringify(timingFile) + ";",
       "fs.appendFileSync(timing + '.start', `${process.pid},${Date.now()}\n`);",
       "const finish = () => { fs.writeFileSync('fanout.done', 'done'); fs.appendFileSync(timing + '.end', `${process.pid},${Date.now()}\n`); };",
-      "if (prompt.includes('interrupt recovery')) {",
+      // Only the parallel run gets a rendezvous directory. A serialized
+      // scheduler cannot satisfy this barrier, even on a very fast machine.
+      "const peers = timing + '.peers';",
+      "if (fs.existsSync(peers)) {",
+      "  fs.writeFileSync(require('node:path').join(peers, String(process.pid)), 'ready');",
+      "  const deadline = Date.now() + 10000;",
+      "  const waitForPeer = () => {",
+      "    if (fs.readdirSync(peers).length >= 2) return setTimeout(finish, 250);",
+      "    if (Date.now() >= deadline) throw new Error('fan-out peer did not start before deadline');",
+      "    setTimeout(waitForPeer, 20);",
+      "  };",
+      "  waitForPeer();",
+      "}",
+      "else if (prompt.includes('interrupt recovery')) {",
       "  const interruptOk = fs.existsSync(timing + '.interrupt-ok');",
       "  fs.appendFileSync(timing + '.journal', JSON.stringify({ event: 'child-entry', pid: process.pid, ts: Date.now(), hasInterruptOk: interruptOk }) + '\\n');",
       "  const priorWithoutMarker = fs.readFileSync(timing + '.journal', 'utf8').split('\\n').filter((line) => line.includes('\"child-entry\"') && line.includes('\"hasInterruptOk\":false')).length;",
@@ -760,6 +773,7 @@ describe('bounded finite fan-out', () => {
       const revision = graphs.publish(document, NOW);
       const started = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-valid', workspaceRoot: workspace });
       expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+      mkdirSync(`${timingFile}.peers`);
       const summary = await fanRuntime.run(started.graphExecutionId, { workingDir: workspace });
       expect(summary.state, describeIncompleteMission(missions, fanRuntime.get(started.graphExecutionId))).toBe('VERIFIED_COMPLETE');
       const execution = fanRuntime.get(started.graphExecutionId)!;
@@ -780,21 +794,40 @@ describe('bounded finite fan-out', () => {
       expect(isolatedPaths).toHaveLength(3);
       expect(new Set(isolatedPaths).size).toBe(3);
       expect(isolatedPaths.every((path) => existsSync(join(path, 'seed.txt')))).toBe(true);
-      const starts = readFileSync(`${timingFile}.start`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      const ends = readFileSync(`${timingFile}.end`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      expect(starts).toHaveLength(3);
-      const overlapping = starts.some((start, index) => starts.some((other, otherIndex) => index !== otherIndex && start < (ends[otherIndex] ?? 0) && (ends[index] ?? 0) > other));
-      expect(overlapping).toBe(true);
-
+      // Finish order can differ from launch order. Pair timestamps by PID
+      // and measure actual simultaneous children, including the upper bound.
+      const peakChildren = () => {
+        const readTimes = (suffix: string) => {
+          const lines = readFileSync(`${timingFile}.${suffix}`, 'utf8').trim().split('\n');
+          expect(lines).toHaveLength(3);
+          const times = new Map<number, number>();
+          for (const line of lines) {
+            const [pid, ts] = line.split(',').map(Number);
+            expect(pid).toBeGreaterThan(0);
+            expect(ts).toBeGreaterThan(0);
+            times.set(pid!, ts!);
+          }
+          expect(times.size).toBe(3);
+          return times;
+        };
+        const starts = readTimes('start');
+        const ends = readTimes('end');
+        const intervals = [...starts].map(([pid, start]) => {
+          const end = ends.get(pid)!;
+          expect(end).toBeGreaterThan(start);
+          return { pid, start, end };
+        });
+        return Math.max(...intervals.map(({ start }) =>
+          intervals.filter((other) => other.start <= start && start < other.end).length));
+      };
+      expect(peakChildren()).toBe(2);
+      rmSync(`${timingFile}.peers`, { recursive: true });
       rmSync(`${timingFile}.start`, { force: true });
       rmSync(`${timingFile}.end`, { force: true });
       const restrictedStart = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-restricted', workspaceRoot: workspace });
       const restrictedSummary = await fanRuntime.run(restrictedStart.graphExecutionId, { workingDir: workspace, maxConcurrency: 1 });
       expect(restrictedSummary.state, describeIncompleteMission(missions, fanRuntime.get(restrictedStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
-      const restrictedStarts = readFileSync(`${timingFile}.start`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      const restrictedEnds = readFileSync(`${timingFile}.end`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      const restrictedOverlap = restrictedStarts.some((start, index) => restrictedStarts.some((other, otherIndex) => index !== otherIndex && start < (restrictedEnds[otherIndex] ?? 0) && (restrictedEnds[index] ?? 0) > other));
-      expect(restrictedOverlap).toBe(false);
+      expect(peakChildren()).toBe(1);
 
       const cancelInput = node('input.collection', 'cancel items', { values: { items: ['cancel', 'keep'] } }, { outputs: [{ name: 'items', type: 'collection', required: true }] });
       const cancelFanout = node('parallel.fanout', 'cancel one expanded task', { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Process item {item}', checks: ['file_exists:seed.txt'] }, {
