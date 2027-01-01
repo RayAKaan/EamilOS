@@ -213,6 +213,8 @@ export function registerMissionCommand(program: Command): void {
     });
 
   mission.command('run <goal>')
+    .option('--agent <id>', 'Require this exact registered harness, without fallback')
+    .option('--accept <criterion>', 'Repeatable independent acceptance check', (value: string, list: string[]) => [...list, value], [] as string[])
     .description('Create and run an autonomous mission')
     .option('--dir <path>', 'Working directory', process.cwd())
     .option('--autonomy <level>', 'ASSISTED, PLANNED, or AUTONOMOUS', 'AUTONOMOUS')
@@ -221,7 +223,10 @@ export function registerMissionCommand(program: Command): void {
     .option('--new-mission', 'Start a new mission revision even if this workspace and objective are already recorded')
     .option('--allow-concurrent', 'Run alongside an existing mission on the same objective')
     .option('--concurrency <n>', 'Run up to N independent tasks in parallel (default 1)')
-    .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean; newMission?: boolean; allowConcurrent?: boolean; concurrency?: string }) => {
+    .action(async (goal: string, options: { dir: string; autonomy: string; approve?: string[]; json?: boolean; newMission?: boolean; allowConcurrent?: boolean; agent?: string; accept?: string[]; concurrency?: string }) => {
+      if (options.agent !== undefined && (!options.agent.trim() || process.env.EAMILOS_MISSION_DISPATCH === 'off')) {
+        throw new Error('A pinned mission requires a nonempty agent ID and enabled harness dispatch.');
+      }
       installDiagResourceSampler();
       diagTrace('cli.entry', { dispatch: process.env.EAMILOS_MISSION_DISPATCH !== 'off' });
       /**
@@ -359,6 +364,9 @@ export function registerMissionCommand(program: Command): void {
         mission = await control.create({
           goal, workingDir: options.dir,
           id: identity.missionId,
+          planningIntent: 'direct',
+          acceptanceCriteria: options.accept ?? [],
+          ...(options.agent === undefined ? {} : { metadata: { requiredHarnessId: options.agent.trim() } }),
           autonomy: options.autonomy.toUpperCase() as 'ASSISTED' | 'PLANNED' | 'AUTONOMOUS',
           requireApprovalFor: options.approve?.map(item => item.toUpperCase()) as never,
           // The concurrency policy is recorded on the mission itself, so `mission status` can report the
@@ -374,10 +382,20 @@ export function registerMissionCommand(program: Command): void {
       }
       diagTrace('create.end', { directExecution: mission.directExecution?.created ?? null });
       diagTrace('control.start', { concurrency: concurrency ?? 1 });
-      const result = await control.start(mission.id);
+      const result = await control.start(mission.id).finally(() => {
+        closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
+      });
       diagTrace('control.return', { started: result.started, status: result.result?.status ?? null });
-      // The run has ended one way or the other; the claim closes. Success is not asserted here.
-      closeMissionOwnership({ workspaceRoot: options.dir, missionId: identity.missionId, attemptId, reason: 'observed' });
+      const outcome = !result.started ? 'AWAITING_APPROVAL' : classifyMissionOutcome({
+        completed: result.result?.completed,
+        verificationFailed: result.result?.verificationFailed,
+        blocked: result.result?.blocked,
+        idle: result.result?.idle,
+        status: result.result?.status,
+        lifecycleOutcomes: result.result?.lifecycle?.map((entry) => entry.outcome),
+      });
+      // Preserve the legacy dispatch-off policy inspection invocation.
+      if (dispatchEnabled || !options.json || options.accept?.length) process.exitCode = exitCodeFor(outcome);
       if (options.json) return output({ mission, ...result, concurrency: concurrency ?? null }, true);
       console.log(`Mission created: ${mission.id}`);
       if (!result.started) {
@@ -401,15 +419,6 @@ export function registerMissionCommand(program: Command): void {
       }
       // EAM-P02-DEF-205 (CP-08): one authority decides the exit status, so blocked,
       // idle, failed verification and success cannot be confused.
-      const outcome = classifyMissionOutcome({
-        completed: result.result?.completed,
-        verificationFailed: result.result?.verificationFailed,
-        blocked: result.result?.blocked,
-        idle: result.result?.idle,
-        status: result.result?.status,
-        lifecycleOutcomes: result.result?.lifecycle?.map((entry) => entry.outcome),
-      });
-      process.exitCode = exitCodeFor(outcome);
       if (process.exitCode !== 0) {
         console.log(`Outcome: ${outcome} (exit ${process.exitCode} — ${describeExitCode(process.exitCode as never)})`);
       }

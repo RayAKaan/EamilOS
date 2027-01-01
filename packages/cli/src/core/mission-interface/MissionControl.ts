@@ -444,6 +444,9 @@ export class MissionControl {
     if (approval) return { started: false, missionId, approval };
 
     const mission = this.missions.snapshot(missionId).mission;
+    if (mission.metadata?.requiredHarnessId !== undefined && !this.executeThroughHarnesses) {
+      throw new Error('Pinned missions require harness dispatch. Unset EAMILOS_MISSION_DISPATCH=off.');
+    }
     if (mission.status === 'created') this.missions.start(missionId);
     else if (mission.status === 'paused') this.missions.resume(missionId);
     else if (mission.status !== 'active') throw new Error(`Mission ${missionId} cannot start from ${mission.status}`);
@@ -521,7 +524,7 @@ export class MissionControl {
           step,
           outcome: `EXECUTED_${execution.status}`,
           taskId: scheduled.taskId,
-          detail: `attempt ${execution.executionId}`,
+          detail: execution.blockedReason ?? `attempt ${execution.executionId}${execution.failureType ? " (" + execution.failureType + ")" : ""}`,
         });
 
         if (execution.status === 'COMPLETED') {

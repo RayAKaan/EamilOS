@@ -202,7 +202,7 @@ program
   .option('-b, --budget <budget>', 'Budget limit in USD', (val) => parseFloat(val))
   .option('--model <name>', 'Override model selection')
   .option('--provider <name>', 'Override provider')
-  .option('--agent <name>', 'Preferred agent (opencode, claude-code, gemini-cli, aider, goose)')
+  .option('--agent <name>', 'Preferred agent. With --mission require this exact harness ID (e.g. opencode)')
   .option('--strategy <name>', 'Execution strategy (single, single-fallback, fallback, swarm, manual)', 'single-fallback')
   .option('--mode <name>', 'Agent mode (communication, execution)', 'communication')
   .option('--swarm', 'Shorthand for --strategy swarm', false)

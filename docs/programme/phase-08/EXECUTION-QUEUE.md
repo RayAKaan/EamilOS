@@ -1,5 +1,11 @@
 # Phase 08 Authorized Execution Queue
 
+## MD-018 · 2027-01-02
+
+08B merged in PR #92 at `a024505`. [L3 real agent execution](L3-AGENT-EXECUTION.md) is submitted for review. Check the current PR matrix before closure. L4 remains queued.
+
+## Prior record
+
 Current order under MD-018 is **08B review → L3–L7 → 08C → 08D → 08E**.
 
 ## Current checkpoint · 2027-01-01

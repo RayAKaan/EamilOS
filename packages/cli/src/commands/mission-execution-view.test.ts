@@ -400,7 +400,16 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       "    req.on('data', (chunk) => { body += chunk; });",
       "    req.on('end', () => {",
       "      if (journal) fs.appendFileSync(journal, JSON.stringify({ event: 'run', pid: process.pid, ts: Date.now(), requestBytes: body.length }) + '\\n');",
-      "      fs.writeFileSync(artifact, 'controlled harness ran\\n');",
+      "      const path = require('node:path');",
+      "      const target = path.join(path.dirname(journal), 'http-target');",
+      "      let destination = artifact;",
+      "      if (fs.existsSync(target)) {",
+      "        const cwd = fs.readFileSync(target, 'utf8');",
+      "        const paths = require('node:child_process').execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {cwd, encoding:'utf8'}).split('\\0').filter(x => x.startsWith('worktree '));",
+      "        destination = path.join(paths[1].slice(9), 'controlled-harness.txt');",
+      "        fs.writeFileSync(target + '.out', destination);",
+      "      }",
+      "      fs.writeFileSync(destination, 'controlled harness ran\\n');",
       "      res.writeHead(200, { 'content-type': 'text/event-stream' });",
       "      res.write('data: {\"type\":\"RUN_STARTED\"}\\n\\n');",
       "      res.write('data: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"controlled\"}\\n\\n');",
@@ -447,6 +456,30 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       expect(body.result?.lifecycle?.map((entry) => entry.outcome)).toContain('VERIFIED_COMPLETE');
       // Prompt exit: the controlled child is instant, so anything near the child deadline is a hang.
       expect(elapsedMs).toBeLessThan(120_000);
+
+      // L3: a missing pin must not fall back to the available fixture.
+      const env = { EAMILOS_OPENDOTS_URL: `http://127.0.0.1:${port}`, EAMILOS_OPENDOTS_AGENT_ID: 'fixture' };
+      const refused = runCli(['run', 'unavailable pin', '--mission', '--agent', 'missing-l3', '--accept', 'file_exists:controlled-harness.txt'], env, { cwd: project });
+      expect(refused.status).toBeGreaterThan(0);
+      expect(String(refused.stdout)).toContain('missing-l3');
+      expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(1);
+      rmSync(artifact);
+      // The HTTP fixture resolves the isolated Git worktree used by mission run.
+      const direct = join(root, 'http-direct');
+      gitInit(direct);
+      writeFileSync(join(root, 'http-target'), direct);
+      const pinned = runCli(['mission', 'run', 'pinned dispatch', '--dir', direct, '--agent', 'opendots:fixture',
+        '--accept', 'file_exists:controlled-harness.txt', '--accept', 'dir_exists:.', '--json'], env, { cwd: project });
+      expect(pinned.status, String(pinned.stderr) + String(pinned.stdout).slice(-500)).toBe(0);
+      const record = JSON.parse(pinned.stdout);
+      expect(record.mission.metadata.requiredHarnessId).toBe('opendots:fixture');
+      expect(record.result.completed).toBe(true);
+      expect(existsSync(readFileSync(join(root, 'http-target.out'), 'utf8'))).toBe(true);
+      expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(2);
+      const failed = runCli(['mission', 'run', 'refuse false success', '--dir', direct, '--agent', 'opendots:fixture',
+        '--accept', 'file_exists:missing-proof.txt', '--json'], env, { cwd: project });
+      expect(failed.status).toBeGreaterThan(0);
+      expect(JSON.parse(failed.stdout).result.completed).toBe(false);
     } finally {
       server.kill();
       await new Promise<void>((resolveExit) => {

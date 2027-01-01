@@ -255,7 +255,7 @@ export class MissionRuntimeDriver implements RuntimeDriver {
     if (harnessStatus === 'RECOVERABLE' || harnessStatus === 'TIMED_OUT' || harnessStatus === 'INTERRUPTED') {
       return { executionId, taskId, status: 'RECOVERABLE', retryable: true, costUsd: 0 };
     }
-    return { executionId, taskId, status: 'FAILED', retryable: false, costUsd: 0 };
+    return { executionId, taskId, status: 'FAILED', retryable: false, costUsd: 0, failureType: record.result.finalResult.error?.type };
   }
 
   /**

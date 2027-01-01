@@ -157,6 +157,12 @@ export class TerminalSessionManager extends EventEmitter {
     return session;
   }
 
+  /** End one-shot input without terminating the worker or its output streams. */
+  endInput(id: string): void {
+    const input = this.processes.get(id)?.stdin;
+    if (input?.writable && !input.destroyed) input.end();
+  }
+
   write(id: string, input: string): boolean {
     const proc = this.processes.get(id);
     if (!proc?.stdin?.writable) return false;

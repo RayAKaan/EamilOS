@@ -18,6 +18,7 @@ export interface RuntimeExecutionResult { executionId:string; taskId:string; sta
   blockedReason?:string;
   /** An active resource gate denied admission before launch. */
   blockedOnResource?:boolean;
+  failureType?: string;
   /** True only when no eligible harness was found. */
   blockedOnHarness?:boolean; }
 export interface RuntimeDriver { plan(missionId:string):Promise<{planned:boolean;replanned?:boolean;message?:string}>; schedule(missionId:string):Promise<{scheduled:boolean;taskId?:string;message?:string}>; execute(missionId:string,taskId:string):Promise<RuntimeExecutionResult>; validate(missionId:string,taskId:string,execution:RuntimeExecutionResult):Promise<RuntimeValidationResult>; recover?(missionId:string,execution:RuntimeExecutionResult):Promise<{recovered:boolean;taskId?:string;message?:string}>; isComplete(missionId:string):Promise<boolean>; }

@@ -114,7 +114,15 @@ export class HarnessScheduler {
     }
 
     // One detection per dispatch WAVE, not one per execution (P07-D-18).
-    await this.registry.refreshOncePerWave();
+    const pin = mission.metadata?.requiredHarnessId;
+    if (pin !== undefined) {
+      if (typeof pin !== 'string' || !pin.trim() || !this.registry.get(pin)) {
+        throw new Error(`No compatible harness: unknown required agent ${String(pin)}`);
+      }
+      await this.registry.refresh(pin);
+    } else {
+      await this.registry.refreshOncePerWave();
+    }
 
     const excludedHarnesses = new Set<string>();
     const executions: ExecutionRecord[] = [];
@@ -135,7 +143,10 @@ export class HarnessScheduler {
     for (let attempt = alreadyAttempted + 1; attempt <= maxAttempts; attempt += 1) {
       const task = this.missions.snapshot(missionId).tasks.find((candidate) => candidate.id === taskId)!;
 
-      const discovered = this.registry.available();
+      const discovered = this.registry.available().filter((h) => pin === undefined || h.id === pin);
+      if (pin !== undefined && discovered.length === 0) {
+        throw new Error(`No compatible harness: required agent ${pin} unavailable. Check installation and authentication.`);
+      }
       let candidate: { harnessId: string; workerId: string } | null;
 
       if (options.resourceGate !== undefined && options.resourceGate.active) {
@@ -162,6 +173,9 @@ export class HarnessScheduler {
         });
       }
 
+      if (candidate && pin !== undefined && candidate.harnessId !== pin) {
+        throw new Error(`No compatible harness: routing did not authorize required agent ${pin}`);
+      }
       if (!candidate) {
         if (lastResult) {
           return {
