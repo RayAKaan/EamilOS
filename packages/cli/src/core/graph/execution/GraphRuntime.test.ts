@@ -848,13 +848,40 @@ describe('bounded finite fan-out', () => {
       const earlyInterruptedResult = await Promise.race([interruptedRun.then((summary) => ({ summary })), new Promise<null>((resolve) => setTimeout(() => resolve(null), 250))]);
       expect(existsSync(`${timingFile}.interrupt-pids`), JSON.stringify({ earlyInterruptedResult, execution: fanRuntime.get(interruptStart.graphExecutionId), tasks: missions.snapshot(interruptStart.missionId!).tasks })).toBe(true);
       const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);
-      // A real crash takes the scheduler down with the child. This in-process fixture cannot kill
-      // the test runner, so it removes every harness from the original scheduler: the retry loop
-      // then cannot consume attempt two. Production retry semantics and the durable budget are
-      // unchanged; the adapters are restored before the recovery run.
+      const interruptedIdentity = readProcessIdentity(interruptedPid);
+      const pidLivenessAtBarrier = observeProcess({ identity: interruptedIdentity });
+      journal({
+        event: 'barrier', generation: 'original', task: childAtBarrier!.id,
+        owner: childAtBarrier!.owner ?? null, lease: childAtBarrier!.leaseId ?? null,
+        attempt: childAtBarrier!.attempt, maxAttempts: childAtBarrier!.maxAttempts,
+        executionId: childAtBarrier!.owner?.startsWith('execution:') ? childAtBarrier!.owner.slice('execution:'.length) : null,
+        pid: interruptedPid, gateState: childAtBarrier!.state,
+        liveness: pidLivenessAtBarrier.kind, earlyReturned: earlyInterruptedResult !== null, ts: Date.now(),
+      });
+      // The owner names the execution and the pid must be that live process: both, or the barrier is guessing.
+      expect(pidLivenessAtBarrier.kind).toBe('active');
+      // A real crash takes the scheduler down with the child. This in-process fixture cannot kill the
+      // test runner, so it removes every harness from the original scheduler instead: the retry loop
+      // then finds no candidate and cannot consume attempt two. The budget and production retry
+      // semantics are untouched; the adapters are restored before recovery. (Removing only the
+      // custom adapter was not enough: on CI the retry fell through to the npm-installed opencode.)
       for (const adapter of fanoutAdapters) expect(registry.unregister(adapter.descriptor.id)).toBe(true);
       try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
-      await interruptedRun;
+      // Termination is confirmed from process identity before any replacement is permitted.
+      let termination = observeProcess({ identity: interruptedIdentity });
+      const terminationDeadline = Date.now() + 20_000;
+      while (['active', 'unknown', 'backend_unavailable'].includes(termination.kind) && Date.now() < terminationDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        termination = observeProcess({ identity: interruptedIdentity });
+      }
+      const terminatedAt = Date.now();
+      journal({ event: 'termination', generation: 'original', pid: interruptedPid, kind: termination.kind, evidence: 'evidence' in termination ? termination.evidence : null, detail: termination.detail, ts: terminatedAt });
+      expect(['terminated', 'mismatch'], `termination not established: ${JSON.stringify(termination)}`).toContain(termination.kind);
+      const interruptedSummary = await interruptedRun;
+      journal({ event: 'run-return', generation: 'original', state: interruptedSummary.state, waitingReason: interruptedSummary.waitingReason ?? null, blockedReason: interruptedSummary.blockedReason ?? null, passes: interruptedSummary.passes, ts: Date.now() });
+      // The original generation must not consume attempt two in the gap before the marker is written.
+      const launchesBeforeRecovery = readJournal().filter((row) => row.event === 'child-entry');
+      expect(launchesBeforeRecovery.filter((row) => row.hasInterruptOk === false), JSON.stringify(launchesBeforeRecovery)).toHaveLength(1);
       // Budget guard: no runtime may dispatch beyond the durable maxAttempts.
       const midMission = missions.snapshot(interruptStart.missionId!);
       const midChild = midMission.tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`);
