@@ -15,7 +15,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import * as esbuild from 'esbuild';
 
@@ -164,7 +164,13 @@ function stderrForAssertion(result: ReturnType<typeof runCli>): string {
 function controlledPath(): string {
   if (process.platform !== 'win32') return '/usr/bin:/bin';
   const windows = process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows';
-  return [join(windows, 'System32'), windows].join(';');
+  // Git for Windows lives outside System32. Include only the directory
+  // containing the git.exe that initialized the fixture repository.
+  const system = join(windows, 'System32');
+  const git = execFileSync(join(system, 'where.exe'), ['git.exe'], { encoding: 'utf8' })
+    .split(/\r?\n/).find(line => line.trim().length > 0);
+  if (!git) throw new Error('Git for Windows is required for isolated mission tests');
+  return [system, windows, dirname(git.trim())].join(';');
 }
 
 /** Run the CLI with an isolated state root, so tests never touch the developer's real state. */
