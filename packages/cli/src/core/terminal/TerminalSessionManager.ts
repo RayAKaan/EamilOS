@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'events';
 import { spawn, ChildProcess } from 'child_process';
 import { inspectArguments, quoteForCmdExe } from '../security/CommandSafety.js';
@@ -69,7 +70,8 @@ export class TerminalSessionManager extends EventEmitter {
   emit<K extends keyof TerminalEventMap>(event: K, data: TerminalEventMap[K]): boolean { return super.emit(event, data); }
 
   async createSession(agentId: string, command: string, args: string[], cwd: string, mode: AgentMode, extraEnv: Record<string, string> = {}, outputLimitBytes = 1024 * 1024): Promise<TerminalSession> {
-    const id = 'term_' + agentId + '_' + Date.now();
+    const id = 'term_' + agentId + '_' + randomUUID();
+    if (this.sessions.has(id) || this.processes.has(id)) throw new Error('Terminal identity already registered');
     const session: TerminalSession = { id, agentId, command, args, cwd, mode, status: 'starting', stdout: '', stderr: '' };
     this.sessions.set(id, session);
     this.emit('session:started', { sessionId: id, agentId });
@@ -147,7 +149,7 @@ export class TerminalSessionManager extends EventEmitter {
       proc.stdout?.on('data', (data: Buffer) => appendBounded('stdout', data));
       proc.stderr?.on('data', (data: Buffer) => appendBounded('stderr', data));
       proc.on('error', (err) => { session.status = 'failed'; this.emit('session:failed', { sessionId: id, agentId, error: err.message }); });
-      proc.on('exit', (code) => { session.status = 'exited'; session.exitCode = code ?? undefined; this.processes.delete(id); this.emit('session:exited', { sessionId: id, agentId, exitCode: code ?? -1 }); });
+      proc.on('exit', (code) => { session.status = 'exited'; session.exitCode = code ?? undefined; if (this.processes.get(id) === proc) this.processes.delete(id); this.emit('session:exited', { sessionId: id, agentId, exitCode: code ?? -1 }); });
     } catch (err) {
       session.status = 'failed';
       this.emit('session:failed', { sessionId: id, agentId, error: (err as Error).message });
@@ -427,7 +429,7 @@ export class TerminalSessionManager extends EventEmitter {
       try { proc.stdin?.destroy(); } catch { /* closed */ }
       try { proc.unref(); } catch { /* ignore */ }
     }
-    this.processes.delete(id);
+    if (this.processes.get(id) === proc) this.processes.delete(id);
     if (session && session.status === 'running') {
       // The exit handler normally sets this; make the stop observable even if
       // the process died without emitting.
@@ -452,14 +454,15 @@ export class TerminalSessionManager extends EventEmitter {
   }
 
   async stopAll(): Promise<StopResult[]> {
+    const ids = Array.from(this.processes.keys());
     const results = await Promise.allSettled(
-      Array.from(this.processes.keys()).map((id) => this.stopSession(id)),
+      ids.map((id) => this.stopSession(id)),
     );
     return results.map((result, index) =>
       result.status === 'fulfilled'
         ? result.value
         : {
-            sessionId: Array.from(this.processes.keys())[index] ?? 'unknown',
+            sessionId: ids[index] ?? 'unknown',
             terminated: false,
             escalatedTo: 'none' as const,
             alreadyExited: false,

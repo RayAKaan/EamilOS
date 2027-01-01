@@ -60,7 +60,8 @@ function setup(options: { delayMs: number; tasks: string[]; suffix?: string }) {
     missions.addTask(mission.id, { id, title: id, description: id, acceptanceCriteria: ['x'] });
   }
 
-  const registry = new HarnessRegistry();
+  // Compare identical controlled workloads without probing external CLIs.
+  const registry = new HarnessRegistry(false);
   const harness = new ControlledHarness({ id: 'parallel-harness', delayMs: options.delayMs });
   registry.register(harness);
 
@@ -202,7 +203,8 @@ describe('CP-07 — local parallel execution', () => {
       acceptanceCriteria: ['x'],
     });
 
-    const registry = new HarnessRegistry();
+    // Compare identical controlled workloads without probing external CLIs.
+    const registry = new HarnessRegistry(false);
     const harness = new ControlledHarness({ id: 'dep-harness', delayMs: 50 });
     registry.register(harness);
     const dispatcher = new MissionTaskDispatcher(missions, registry, new CoordinationEngine(missions));
