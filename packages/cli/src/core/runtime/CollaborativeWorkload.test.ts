@@ -93,7 +93,7 @@ describe('CP-11 — controlled multi-role workload through production compositio
       });
 
       // ---- the coder actually runs, in a real worktree, through the production driver -----
-      const registry = new HarnessRegistry();
+      const registry = new HarnessRegistry(false);
       const harness = new ControlledHarness({
         id: 'collab-harness',
         write: { 'parser.ts': 'export const parse = (input: string) => input.trim();\n' },
@@ -159,7 +159,7 @@ describe('CP-11 — controlled multi-role workload through production compositio
       });
       emptyMissions.start(emptyMission.id);
 
-      const emptyRegistry = new HarnessRegistry();
+      const emptyRegistry = new HarnessRegistry(false);
       // A harness that reports success but writes nothing.
       emptyRegistry.register(new ControlledHarness({ id: 'lazy-harness' }));
       const emptyDispatcher = new MissionTaskDispatcher(

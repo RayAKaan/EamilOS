@@ -1,6 +1,50 @@
 # 08B — Graph control semantics acceptance reconciliation
 
-Status: **OPEN — no founder acceptance claimed**. This checklist operationalizes the Founder Execution Order dated 2026-12-10 and supplements, but does not replace, Phase 08 parent acceptance. Evidence references are repository paths and commands; historical results are explicitly identified as historical. Reconcile against current HEAD before closure.
+## Engineering submission · 2027-01-01
+
+**SUBMITTED_FOR_ACCEPTANCE** on [PR #92](https://github.com/RayAKaan/EamilOS/pull/92). This review supersedes the historical tables below. The submission is valid only with six passing [checks on the current head](https://github.com/RayAKaan/EamilOS/pull/92/checks). Any failure reopens B19. No founder acceptance, merge, release or live provider qualification is claimed.
+
+### Evidence register
+
+Paths below are relative to `packages/cli/src`. Graph cases are in `core/graph/execution/GraphRuntime.test.ts` unless indicated. L3 covers deterministic unit tests, L4 controlled gate decisions and L5 real subsystem runs using isolated Node processes, Git worktrees, temporary stores and local HTTP. These levels do not establish live third-party compatibility.
+
+| Gate | Engineering evidence |
+|---|---|
+| B01 | Reconciled checkpoint `633651e`, repairs on #91 and changes on #92 against all twenty requirements. See [handoff](08B-HANDOFF.md). |
+| B02 | Both truth values execute only the selected branch. Assertions check completed and skipped nodes separately. |
+| B03 | B17 reopens the execution store before resume. Persisted routing and pre-wait task state survive the restart. |
+| B04 | Selected all-succeeded, all-settled with a blocked predecessor, and required-subset joins include the case where a required member failed. |
+| B05 | Typed collection results flow through an output record. Mapped child values, parent identity and digest-bound artifact transfer are checked independently. |
+| B06 | Real process verification fails once, then succeeds on attempt two. Exhaustion remains terminal. Recovery respects the persisted budget. |
+| B07 | Empty, repeated and oversized collections exercise the finite expansion limits. Explicit dispatch and inherited limits constrain concurrency. |
+| B08 | Duplicate values retain separate indexed instances. The interrupted instance keeps its persisted task ID. |
+| B09 | The launch journal shows original termination before replacement. Exactly two launches, one completion and no third launch after a second recovery. |
+| B10 | Scoped cancellation preserves the sibling. Active and expired leases cannot establish worker termination. Same-tick terminal IDs are covered by `__tests__/ProcessTermination.test.ts`. |
+| B11 | Time, explicit external resume, dependencies, human approval and resource admission use distinct authorities. A controlled gate refuses twice across restart without consuming an attempt. Re-entry through run checks the gate again. |
+| B12 | A resume before reaching the wait or before its deadline fails. The persisted deadline and approval survive runtime reconstruction. |
+| B13 | A replacement revision is published before invoking the original. The exact original revision and mapped value are asserted. |
+| B14 | Required and typed child inputs are checked. A mapping to a non-output node is refused before child creation. Valid output includes the parent, invocation and child IDs. |
+| B15 | A same-graph earlier revision, nested invocation, 65 static nodes and 2 static plus 63 dynamic nodes hit separate refusal paths. The 64-node limit applies per invocation. |
+| B16 | Children inherit permissions and resource policy. An inexact elevated grant fails. A zero cap fails before mission creation. B17 requests four workers with a node cap of two and an inherited cap of one. |
+| B17 | Both routes now combine finite fan-out, collection-to-record aggregation, independent verification retry, branch selection, join, durable wait, restart, resume, pinned child, artifact admission and verified output. No conversion node or schema change was needed. |
+| B18 | All 20 negative/control cases are cross-checked against the stronger runtime tests below. |
+| B19 | See [verification record](08B-HANDOFF.md) and the required per-head CI matrix. |
+| B20 | Programme status, ledger, queue, checkpoint and handoff reconciled on the review branch. The next milestone stays gated on verified closure. |
+
+### Negative evidence cross-check
+
+- 1–5 cover malformed conditions, joins, output contracts and oversized collections. The bounded fan-out suite also drives the actual oversize path.
+- 6–8 cover child identity, replay and exhaustion. The interruption journal and real retry process counts supply evidence beyond duplicate-start checks.
+- 9–13 cover invalid resume, missing pins, input binding, depth and recursion. The same-graph revision case exercises recursion independently of malformed IDs.
+- 14–16 cover exact grants, resource escalation and premature transitions. The cap and pre-wait tests check refusal before side effects.
+- 17–18 use real claimed RUNNING tasks, with and without lease expiry. The absence of termination evidence leaves ownership unchanged. A normal command exit and an idempotent start alone would be insufficient.
+- 19–20 check request identity and recovery without repeated work. The second recovery also checks the child launch count.
+
+---
+
+## Historical reconciliation at the original baseline
+
+Original status was OPEN. This checklist operationalizes the Founder Execution Order dated 2026-12-10 and supplements, but does not replace, Phase 08 parent acceptance. Evidence references are repository paths and commands; historical results are explicitly identified as historical. Reconcile against current HEAD before closure.
 
 ## Baseline
 
@@ -67,3 +111,27 @@ The experimental graph was trying to prove real runtime composition, not merely 
 ## Continuation
 
 Continue at B17/B18. Keep 08B open until all gates have direct current evidence and all verification commands pass. Do not begin 08C before verified 08B closure; do not begin 08F or Phase 09.
+
+## MD-017 reconciliation (2026-12-17)
+
+Branch: `engineering/phase-08b-control-semantics`, based on the MD-016 repair branch `deeeeab` (`engineering/regression-repair-and-ci-stabilization`).
+
+### B17 integrated production-path demonstration
+`packages/cli/src/core/graph/execution/GraphRuntime.test.ts` → `B17 — integrated production-path control-flow demonstration` (2 tests, pass):
+- **true branch:** typed input → conditional routing → selected branch → `all_succeeded` join (unselected branch SKIPPED and suppressed) → durable wait → runtime restart (branch decisions and task states preserved) → authorized resume → pinned subworkflow revision → typed artifact admission → independent verification → typed final output.
+- **false branch:** the opposite condition selects the other branch; the unselected branch and its descendants are SKIPPED; output completes and the graph reaches VERIFIED_COMPLETE.
+- Evidence level: **L3 controlled integrated verification** (real controlled harness process, real Git worktrees, real durable graph/mission stores).
+- Limitation (recorded, not hidden): `parallel.fanout` emits `collection` while `control.join` consumes `record`, and the node registry has no conversion node, so fan-out and bounded retry cannot be wired into this same record-typed chain. They remain verified by dedicated suites (`bounded retry through production graph dispatch` = B06, `bounded finite fan-out` = B07).
+
+### B18 negative matrix
+`GraphRuntime.test.ts` → `B18 — mandatory negative matrix` (20 tests, pass). Each case asserts the refusal/failure, the authoritative resulting state, and the absence of prohibited side effects (no mission created for compile-time refusals; no COMPLETED task for runtime refusals). Covered: invalid condition, invalid join, missing output, incompatible type, oversized fan-out, invalid child identity, duplicate expansion, retry exhaustion, invalid resume, missing pinned revision, invalid child input, excessive nesting, recursive invocation, permission escalation, resource-policy escalation, invalid lifecycle transition, unknown termination, stale ownership, duplicate execution, recovery not repeating work.
+
+### Current adjudication summary
+| ID | Current adjudication | Basis |
+|---|---|---|
+| B17 | PASS (documented composition limitation) | Integrated conditional/join/wait/restart/resume/pinned-child/artifact/verification chain, both outcomes |
+| B18 | PASS | 20 explicitly enumerated negative cases with state and side-effect assertions |
+| B19 | PARTIAL | Windows full suite green (248 files, 2030 passed, 50 skipped); Ubuntu CI pending on PR #91 |
+| B20 | PARTIAL | Evidence recorded in this file, ACCEPTANCE-LEDGER.md and EXECUTION-QUEUE.md; publication pending |
+
+B01–B16 remain as recorded historically above; their component suites pass in the current Windows full run.

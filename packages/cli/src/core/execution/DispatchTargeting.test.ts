@@ -58,7 +58,7 @@ function setup(taskIds: readonly string[]) {
   }
   missions.start(mission.id);
 
-  const registry = new HarnessRegistry();
+  const registry = new HarnessRegistry(false);
   const harness = new ControlledHarness({ id: 'targeting-harness' });
   registry.register(harness);
 

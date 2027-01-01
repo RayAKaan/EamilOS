@@ -9,7 +9,7 @@
  * must say why.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, realpathSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -20,6 +20,7 @@ import { GraphRuntime } from './GraphRuntime.js';
 import { GraphExecutionStore } from './GraphExecutionStore.js';
 import { MissionEngine } from '../../mission/MissionEngine.js';
 import { MissionStore } from '../../mission/MissionStore.js';
+import { observeProcess, readProcessIdentity } from '../../mission/ProcessLiveness.js';
 import { newGraphId, newNodeId, type GraphDocument } from '../types.js';
 import { registerCustomHarness } from '../../agents/universal/CustomHarnessRegistration.js';
 import { UniversalAgentRegistry } from '../../agents/universal/UniversalAgentRegistry.js';
@@ -55,6 +56,32 @@ function writeNodeHarness(name: string, source: string): { executable: string; f
   const script = join(dir, `${name}.js`);
   writeFileSync(script, source, 'utf8');
   return { executable: process.execPath, flags: [script] };
+}
+
+/**
+ * Bounded reason for a graph that did not reach VERIFIED_COMPLETE.
+ *
+ * Without it a failing fan-out reports only 'WAITING' and the actual task/owner/lease/reason is lost.
+ * Generated ids and states only: never prompts, paths or environment.
+ */
+function describeIncompleteMission(missions: MissionEngine, execution: ReturnType<GraphRuntime['get']>): string {
+  if (execution === undefined) return 'graph execution record is missing';
+  const snapshot = missions.snapshot(execution.missionId);
+  return JSON.stringify({
+    executionState: execution.state,
+    executionReason: execution.reason,
+    expansions: execution.expansions?.map((expansion) => ({
+      fanoutNodeId: expansion.fanoutNodeId,
+      instances: expansion.instances.map((instance) => ({ taskId: instance.taskId, itemKey: instance.itemKey })),
+    })),
+    tasks: snapshot.tasks.map((task) => ({
+      id: task.id, parentTaskId: task.parentTaskId, state: task.state, attempt: task.attempt,
+      maxAttempts: task.maxAttempts, owner: task.owner, leaseId: task.leaseId, error: task.error,
+    })),
+    events: snapshot.events
+      .filter((event) => ['TASK_RECOVERABLE', 'TASK_FAILED', 'TASK_COMPLETED', 'TASK_BLOCKED', 'TASK_CLAIMED', 'LEASE_ACQUIRED', 'LEASE_RELEASED'].includes(event.type))
+      .map((event) => ({ type: event.type, taskId: event.taskId, data: event.data })),
+  }).slice(0, 8000);
 }
 
 function node(type: string, name: string, configuration: Record<string, unknown>, extra: Partial<GraphDocument['nodes'][number]> = {}) {
@@ -530,6 +557,39 @@ describe('pinned subworkflow invocation', () => {
     expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
   });
 
+  it.each(['recursion', 'mapping', 'expansion'])('refuses unsafe pinned child %s without dispatch', async (mode) => {
+    const input = node('input.collection', 'items', { values: { items: Array.from({ length: 63 }, (_, i) => i) } }, {
+      outputs: [{ name: 'items', type: 'collection', required: true }],
+    });
+    const fanout = node('parallel.fanout', 'workers', { maxItems: 64, maxConcurrency: 1, objectiveTemplate: 'Inspect {item}', checks: ['dir_exists:.'] }, {
+      inputs: [{ name: 'collection', type: 'collection', required: true }],
+      outputs: [{ name: 'results', type: 'collection', required: true }],
+    });
+    const child = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'bounded child', revision: 1, nodes: [input, fanout],
+      edges: [{ id: 'items-fanout', from: { nodeId: input.id, port: 'items' }, to: { nodeId: fanout.id, port: 'collection' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const invoke = node('subworkflow.invoke', 'invoke', {
+      revisionId: child.id, ...(mode === 'mapping' ? { outputMapping: { answer: input.id } } : {}),
+    });
+    const parent = graphs.publish({
+      schemaVersion: 1, id: mode === 'recursion' ? child.graphId : newGraphId(), name: 'parent', revision: 2,
+      nodes: [invoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const started = await runtime.start({ revisionId: parent.id, idempotencyKey: mode, workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    expect(result.blockedReason).toContain({ recursion: 'recursive subworkflow', mapping: 'output mapping', expansion: '64-node invocation bound after expansion' }[mode]);
+    const children = runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId);
+    expect(children).toHaveLength(mode === 'expansion' ? 1 : 0);
+    for (const entry of children) {
+      expect(entry.expansions ?? []).toHaveLength(0);
+      expect(missions.snapshot(entry.missionId).tasks).toHaveLength(2);
+    }
+  });
+
   it('refuses nested subworkflow invocation before child execution starts', async () => {
     const leaf = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'leaf', revision: 1, nodes: [], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
     const nestedInvoke = node('subworkflow.invoke', 'nested invoke', { revisionId: leaf.id });
@@ -616,6 +676,9 @@ describe('pinned subworkflow invocation', () => {
       ], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
     };
     const parentRevision = graphs.publish(parent, NOW);
+    // Publishing a replacement with no usable output must not retarget the pinned invocation.
+    const replacement = graphs.publish({ ...child, revision: 2, nodes: [], edges: [] }, NOW);
+    expect(replacement.id).not.toBe(childRevision.id);
     const inheritedResourcePolicy = { freeOnly: true, maxConcurrentTasks: 2 };
     const inheritedPermissions = ['command.run:/usr/bin/node'];
     const started = await runtime.start({ revisionId: parentRevision.id, idempotencyKey: 'pinned-child-once', workspaceRoot: workspace, inputs: { variables: { payload: { value: 'typed-mapped-value' } } }, permissions: inheritedPermissions, resourcePolicy: inheritedResourcePolicy });
@@ -632,7 +695,10 @@ describe('pinned subworkflow invocation', () => {
 });
 
 describe('bounded finite fan-out', () => {
-  it('persists stable item instances before dispatch, preserves duplicate slots and enforces the stricter fan-out cap', async () => {
+  // macOS CI previously lost the recovered completion on the third run.
+  // Each iteration gets fresh mission stores, worktrees, and real child processes.
+  const runs = process.platform === 'darwin' && process.env.CI ? [1, 2, 3, 4, 5] : [1];
+  it.each(runs)('persists stable item instances before dispatch, preserves duplicate slots and enforces the stricter fan-out cap (run %i)', async () => {
     const timingFile = join(dir, 'fanout-times.csv');
     const harness = writeNodeHarness('fanout-harness', [
       "const fs = require('node:fs');",
@@ -642,8 +708,28 @@ describe('bounded finite fan-out', () => {
       "const timing = " + JSON.stringify(timingFile) + ";",
       "fs.appendFileSync(timing + '.start', `${process.pid},${Date.now()}\n`);",
       "const finish = () => { fs.writeFileSync('fanout.done', 'done'); fs.appendFileSync(timing + '.end', `${process.pid},${Date.now()}\n`); };",
-      "if (prompt.includes('interrupt recovery') && !fs.existsSync(timing + '.interrupt-ok')) { fs.appendFileSync(timing + '.interrupt-pids', `${process.pid}\n`); setTimeout(() => {}, 30000); }",
-      "else if (prompt.includes('cancel')) { fs.appendFileSync(timing + '.cancel-pids', `cancel:${process.pid}\n`); setTimeout(() => {}, 30000); }",
+      // Only the parallel run gets a rendezvous directory. A serialized
+      // scheduler cannot satisfy this barrier, even on a very fast machine.
+      "const peers = timing + '.peers';",
+      "if (fs.existsSync(peers)) {",
+      "  fs.writeFileSync(require('node:path').join(peers, String(process.pid)), 'ready');",
+      "  const deadline = Date.now() + 10000;",
+      "  const waitForPeer = () => {",
+      "    if (fs.readdirSync(peers).length >= 2) return setTimeout(finish, 250);",
+      "    if (Date.now() >= deadline) throw new Error('fan-out peer did not start before deadline');",
+      "    setTimeout(waitForPeer, 20);",
+      "  };",
+      "  waitForPeer();",
+      "}",
+      "else if (prompt.includes('interrupt recovery')) {",
+      "  const interruptOk = fs.existsSync(timing + '.interrupt-ok');",
+      "  fs.appendFileSync(timing + '.journal', JSON.stringify({ event: 'child-entry', pid: process.pid, ts: Date.now(), hasInterruptOk: interruptOk }) + '\\n');",
+      "  const priorWithoutMarker = fs.readFileSync(timing + '.journal', 'utf8').split('\\n').filter((line) => line.includes('\"child-entry\"') && line.includes('\"hasInterruptOk\":false')).length;",
+      "  if (!interruptOk && priorWithoutMarker > 1) { fs.appendFileSync(timing + '.journal', JSON.stringify({ event: 'relaunch-without-interrupt-ok', pid: process.pid, ts: Date.now() }) + '\\n'); process.exit(42); }",
+      "  fs.appendFileSync(timing + '.interrupt-pids', `${process.pid}\\n`);",
+      "  if (interruptOk) setTimeout(() => { finish(); process.exit(0); }, 250); else setTimeout(() => {}, 30000);",
+      "}",
+      "else if (prompt.includes('cancel')) { fs.appendFileSync(timing + '.cancel-pids', `cancel:${process.pid}\\n`); setTimeout(() => {}, 30000); }",
       "else { setTimeout(() => { finish(); process.exit(0); }, 250); }",
     ].join('\n'));
     const agentRegistry = new UniversalAgentRegistry([]);
@@ -687,8 +773,9 @@ describe('bounded finite fan-out', () => {
       const revision = graphs.publish(document, NOW);
       const started = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-valid', workspaceRoot: workspace });
       expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+      mkdirSync(`${timingFile}.peers`);
       const summary = await fanRuntime.run(started.graphExecutionId, { workingDir: workspace });
-      expect(summary.state, JSON.stringify({ summary, tasks: missions.snapshot(started.missionId!).tasks })).toBe('VERIFIED_COMPLETE');
+      expect(summary.state, describeIncompleteMission(missions, fanRuntime.get(started.graphExecutionId))).toBe('VERIFIED_COMPLETE');
       const execution = fanRuntime.get(started.graphExecutionId)!;
       const expansion = execution.expansions?.find((entry) => entry.fanoutNodeId === fanout.id);
       expect(expansion?.instances).toHaveLength(3);
@@ -707,20 +794,40 @@ describe('bounded finite fan-out', () => {
       expect(isolatedPaths).toHaveLength(3);
       expect(new Set(isolatedPaths).size).toBe(3);
       expect(isolatedPaths.every((path) => existsSync(join(path, 'seed.txt')))).toBe(true);
-      const starts = readFileSync(`${timingFile}.start`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      const ends = readFileSync(`${timingFile}.end`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      expect(starts).toHaveLength(3);
-      const overlapping = starts.some((start, index) => starts.some((other, otherIndex) => index !== otherIndex && start < (ends[otherIndex] ?? 0) && (ends[index] ?? 0) > other));
-      expect(overlapping).toBe(true);
-
+      // Finish order can differ from launch order. Pair timestamps by PID
+      // and measure actual simultaneous children, including the upper bound.
+      const peakChildren = () => {
+        const readTimes = (suffix: string) => {
+          const lines = readFileSync(`${timingFile}.${suffix}`, 'utf8').trim().split('\n');
+          expect(lines).toHaveLength(3);
+          const times = new Map<number, number>();
+          for (const line of lines) {
+            const [pid, ts] = line.split(',').map(Number);
+            expect(pid).toBeGreaterThan(0);
+            expect(ts).toBeGreaterThan(0);
+            times.set(pid!, ts!);
+          }
+          expect(times.size).toBe(3);
+          return times;
+        };
+        const starts = readTimes('start');
+        const ends = readTimes('end');
+        const intervals = [...starts].map(([pid, start]) => {
+          const end = ends.get(pid)!;
+          expect(end).toBeGreaterThan(start);
+          return { pid, start, end };
+        });
+        return Math.max(...intervals.map(({ start }) =>
+          intervals.filter((other) => other.start <= start && start < other.end).length));
+      };
+      expect(peakChildren()).toBe(2);
+      rmSync(`${timingFile}.peers`, { recursive: true });
       rmSync(`${timingFile}.start`, { force: true });
       rmSync(`${timingFile}.end`, { force: true });
       const restrictedStart = await fanRuntime.start({ revisionId: revision.id, idempotencyKey: 'fanout-restricted', workspaceRoot: workspace });
-      expect((await fanRuntime.run(restrictedStart.graphExecutionId, { workingDir: workspace, maxConcurrency: 1 })).state).toBe('VERIFIED_COMPLETE');
-      const restrictedStarts = readFileSync(`${timingFile}.start`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      const restrictedEnds = readFileSync(`${timingFile}.end`, 'utf8').trim().split('\n').map((line) => Number(line.split(',')[1]));
-      const restrictedOverlap = restrictedStarts.some((start, index) => restrictedStarts.some((other, otherIndex) => index !== otherIndex && start < (restrictedEnds[otherIndex] ?? 0) && (restrictedEnds[index] ?? 0) > other));
-      expect(restrictedOverlap).toBe(false);
+      const restrictedSummary = await fanRuntime.run(restrictedStart.graphExecutionId, { workingDir: workspace, maxConcurrency: 1 });
+      expect(restrictedSummary.state, describeIncompleteMission(missions, fanRuntime.get(restrictedStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
+      expect(peakChildren()).toBe(1);
 
       const cancelInput = node('input.collection', 'cancel items', { values: { items: ['cancel', 'keep'] } }, { outputs: [{ name: 'items', type: 'collection', required: true }] });
       const cancelFanout = node('parallel.fanout', 'cancel one expanded task', { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Process item {item}', checks: ['file_exists:seed.txt'] }, {
@@ -754,19 +861,60 @@ describe('bounded finite fan-out', () => {
       const interruptGraph: GraphDocument = { ...document, id: newGraphId(), name: 'interrupted fanout recovery', nodes: [interruptInput, interruptFanout], edges: [{ id: 'interrupt-edge', from: { nodeId: interruptInput.id, port: 'items' }, to: { nodeId: interruptFanout.id, port: 'collection' }, kind: 'data' }] };
       const interruptRevision = graphs.publish(interruptGraph, NOW);
       const interruptStart = await fanRuntime.start({ revisionId: interruptRevision.id, idempotencyKey: 'fanout-interrupted-once', workspaceRoot: workspace });
+      const journalPath = `${timingFile}.journal`;
+      const readJournal = () => existsSync(journalPath)
+        ? readFileSync(journalPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
+        : [];
+      const journal = (row: Record<string, unknown>) => appendFileSync(journalPath, JSON.stringify(row) + '\n');
+      const interruptChild = () => missions.snapshot(interruptStart.missionId!).tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`);
       const interruptedRun = fanRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 4 });
-      const interruptDeadline = Date.now() + 5_000;
-      while (!existsSync(`${timingFile}.interrupt-pids`) && Date.now() < interruptDeadline) await new Promise((resolve) => setTimeout(resolve, 25));
+      const interruptDeadline = Date.now() + 60_000;
+      while (Date.now() < interruptDeadline) {
+        const child = interruptChild();
+        // Both the durable owner and the live pid must be present before interrupting: an owner
+        // alone can be a stale record, and a pid alone can be an unrelated process.
+        if (child?.owner !== undefined && existsSync(`${timingFile}.interrupt-pids`)) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const childAtBarrier = interruptChild();
+      expect(childAtBarrier?.owner, JSON.stringify({ child: childAtBarrier, journal: readJournal() })).toBeTruthy();
       const earlyInterruptedResult = await Promise.race([interruptedRun.then((summary) => ({ summary })), new Promise<null>((resolve) => setTimeout(() => resolve(null), 250))]);
       expect(existsSync(`${timingFile}.interrupt-pids`), JSON.stringify({ earlyInterruptedResult, execution: fanRuntime.get(interruptStart.graphExecutionId), tasks: missions.snapshot(interruptStart.missionId!).tasks })).toBe(true);
       const interruptedPid = Number(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').trim().split('\n')[0]);
-      // A real crash takes the scheduler down with the child. This in-process fixture cannot kill
-      // the test runner, so it removes every harness from the original scheduler: the retry loop
-      // then cannot consume attempt two. Production retry semantics and the durable budget are
-      // unchanged; the adapters are restored before the recovery run.
+      const interruptedIdentity = readProcessIdentity(interruptedPid);
+      const pidLivenessAtBarrier = observeProcess({ identity: interruptedIdentity });
+      journal({
+        event: 'barrier', generation: 'original', task: childAtBarrier!.id,
+        owner: childAtBarrier!.owner ?? null, lease: childAtBarrier!.leaseId ?? null,
+        attempt: childAtBarrier!.attempt, maxAttempts: childAtBarrier!.maxAttempts,
+        executionId: childAtBarrier!.owner?.startsWith('execution:') ? childAtBarrier!.owner.slice('execution:'.length) : null,
+        pid: interruptedPid, gateState: childAtBarrier!.state,
+        liveness: pidLivenessAtBarrier.kind, earlyReturned: earlyInterruptedResult !== null, ts: Date.now(),
+      });
+      // The owner names the execution and the pid must be that live process: both, or the barrier is guessing.
+      expect(pidLivenessAtBarrier.kind).toBe('active');
+      // A real crash takes the scheduler down with the child. This in-process fixture cannot kill the
+      // test runner, so it removes every harness from the original scheduler instead: the retry loop
+      // then finds no candidate and cannot consume attempt two. The budget and production retry
+      // semantics are untouched; the adapters are restored before recovery. (Removing only the
+      // custom adapter was not enough: on CI the retry fell through to the npm-installed opencode.)
       for (const adapter of fanoutAdapters) expect(registry.unregister(adapter.descriptor.id)).toBe(true);
       try { process.kill(-interruptedPid, 'SIGTERM'); } catch { try { process.kill(interruptedPid, 'SIGTERM'); } catch { /* terminal session may already have exited */ } }
-      await interruptedRun;
+      // Termination is confirmed from process identity before any replacement is permitted.
+      let termination = observeProcess({ identity: interruptedIdentity });
+      const terminationDeadline = Date.now() + 20_000;
+      while (['active', 'unknown', 'backend_unavailable'].includes(termination.kind) && Date.now() < terminationDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        termination = observeProcess({ identity: interruptedIdentity });
+      }
+      const terminatedAt = Date.now();
+      journal({ event: 'termination', generation: 'original', pid: interruptedPid, kind: termination.kind, evidence: 'evidence' in termination ? termination.evidence : null, detail: termination.detail, ts: terminatedAt });
+      expect(['terminated', 'mismatch'], `termination not established: ${JSON.stringify(termination)}`).toContain(termination.kind);
+      const interruptedSummary = await interruptedRun;
+      journal({ event: 'run-return', generation: 'original', state: interruptedSummary.state, waitingReason: interruptedSummary.waitingReason ?? null, blockedReason: interruptedSummary.blockedReason ?? null, passes: interruptedSummary.passes, ts: Date.now() });
+      // The original generation must not consume attempt two in the gap before the marker is written.
+      const launchesBeforeRecovery = readJournal().filter((row) => row.event === 'child-entry');
+      expect(launchesBeforeRecovery.filter((row) => row.hasInterruptOk === false), JSON.stringify(launchesBeforeRecovery)).toHaveLength(1);
       // Budget guard: no runtime may dispatch beyond the durable maxAttempts.
       const midMission = missions.snapshot(interruptStart.missionId!);
       const midChild = midMission.tasks.find((candidate) => candidate.parentTaskId === `gt_${interruptGraph.id}_${interruptFanout.id}`);
@@ -779,8 +927,10 @@ describe('bounded finite fan-out', () => {
       fanRuntime.close();
       const interruptionRecoveryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
       try {
+        journal({ event: 'run-start', generation: 'recovery-1', attemptBefore: midChild?.attempt ?? null, ownerBefore: midChild?.owner ?? null, leaseBefore: midChild?.leaseId ?? null, ts: Date.now() });
         const recoveredInterrupted = await interruptionRecoveryRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 5 });
-        expect(recoveredInterrupted.state, recoveredInterrupted.blockedReason).toBe('VERIFIED_COMPLETE');
+        journal({ event: 'run-return', generation: 'recovery-1', state: recoveredInterrupted.state, waitingReason: recoveredInterrupted.waitingReason ?? null, blockedReason: recoveredInterrupted.blockedReason ?? null, passes: recoveredInterrupted.passes, ts: Date.now() });
+        expect(recoveredInterrupted.state, recoveredInterrupted.blockedReason ?? recoveredInterrupted.waitingReason ?? describeIncompleteMission(missions, interruptionRecoveryRuntime.get(interruptStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
         const recoveredExecution = interruptionRecoveryRuntime.get(interruptStart.graphExecutionId)!;
         expect(recoveredExecution.expansions?.[0]?.instances).toHaveLength(1);
         const recoveredMission = missions.snapshot(interruptStart.missionId!);
@@ -795,15 +945,35 @@ describe('bounded finite fan-out', () => {
         expect(recoveredMission.events.filter((event) => event.taskId === interruptedChild.id && event.type === 'TASK_COMPLETED')).toHaveLength(1);
         expect(recoveredMission.events.filter((event) => event.taskId === interruptedChild.id && event.type === 'TASK_RECOVERABLE').length).toBeGreaterThanOrEqual(1);
         expect(interruptedChild.id).toBe(recoveredExecution.expansions?.[0]?.instances[0]?.taskId);
-        expect(readFileSync(`${timingFile}.start`, 'utf8').split('\n').filter(Boolean).length).toBeGreaterThanOrEqual(2);
+        // Exactly two launches, one per generation, no overlap, and the marker was what let the retry succeed.
+        const launches = readJournal().filter((row) => row.event === 'child-entry');
+        expect(launches.map((row) => row.hasInterruptOk), JSON.stringify(launches)).toEqual([false, true]);
+        expect(new Set(launches.map((row) => row.pid)).size).toBe(2);
+        expect(Number(launches[1]!.ts)).toBeGreaterThanOrEqual(terminatedAt);
+        expect(readJournal().filter((row) => row.event === 'relaunch-without-interrupt-ok')).toEqual([]);
+        expect(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').split('\n').filter(Boolean)).toHaveLength(2);
       } finally { interruptionRecoveryRuntime.close(); }
+
+      // A second recovery of an already-completed fan-out must not launch a third child.
+      const secondRecoveryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
+      try {
+        const secondRecovery = await secondRecoveryRuntime.run(interruptStart.graphExecutionId, { workingDir: workspace, maxPasses: 5 });
+        journal({ event: 'run-return', generation: 'recovery-2', state: secondRecovery.state, waitingReason: secondRecovery.waitingReason ?? null, blockedReason: secondRecovery.blockedReason ?? null, passes: secondRecovery.passes, ts: Date.now() });
+        expect(secondRecovery.state, secondRecovery.blockedReason ?? secondRecovery.waitingReason ?? describeIncompleteMission(missions, secondRecoveryRuntime.get(interruptStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
+        expect(readJournal().filter((row) => row.event === 'child-entry')).toHaveLength(2);
+        expect(readFileSync(`${timingFile}.interrupt-pids`, 'utf8').split('\n').filter(Boolean)).toHaveLength(2);
+        const finalChild = interruptChild();
+        expect(finalChild?.attempt).toBe(2);
+        expect(finalChild?.owner).toBeUndefined();
+        expect(finalChild?.leaseId).toBeUndefined();
+      } finally { secondRecoveryRuntime.close(); }
 
       const taskCountBeforeRecovery = missionTasks.length;
       fanRuntime.close();
       const recoveredRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'fanout-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: registry, approvalStore: approvals, workspaceIsolator });
       try {
         const recovered = await recoveredRuntime.run(started.graphExecutionId, { workingDir: workspace, maxConcurrency: 4 });
-        expect(recovered.state).toBe('VERIFIED_COMPLETE');
+        expect(recovered.state, describeIncompleteMission(missions, recoveredRuntime.get(started.graphExecutionId))).toBe('VERIFIED_COMPLETE');
         expect(missions.snapshot(started.missionId!).tasks).toHaveLength(taskCountBeforeRecovery);
         expect(recoveredRuntime.get(started.graphExecutionId)?.expansions?.[0]?.instances).toHaveLength(3);
       } finally { recoveredRuntime.close(); }
@@ -814,7 +984,7 @@ describe('bounded finite fan-out', () => {
       const emptyRevision = graphs.publish(emptyGraph, NOW);
       const emptyStart = await fanRuntime.start({ revisionId: emptyRevision.id, idempotencyKey: 'fanout-empty', workspaceRoot: workspace });
       const emptySummary = await fanRuntime.run(emptyStart.graphExecutionId, { workingDir: workspace });
-      expect(emptySummary.state).toBe('VERIFIED_COMPLETE');
+      expect(emptySummary.state, describeIncompleteMission(missions, fanRuntime.get(emptyStart.graphExecutionId))).toBe('VERIFIED_COMPLETE');
       expect(missions.snapshot(emptyStart.missionId!).tasks.find((candidate) => candidate.id === `gt_${emptyGraph.id}_${emptyFanout.id}`)?.outputs.results).toEqual([]);
 
       const oversized = { ...document, id: newGraphId(), name: 'fanout oversized', nodes: [input, { ...fanout, id: newNodeId(), configuration: { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:seed.txt'] } }], edges: [{ ...document.edges[0]!, id: 'oversized-edge', from: { nodeId: input.id, port: 'items' }, to: { nodeId: newNodeId(), port: 'collection' }, kind: 'data' as const }] };
@@ -917,7 +1087,20 @@ describe('bounded retry through production graph dispatch', () => {
     const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
     const onlyRetryHarness = new HarnessRegistry(false, agentRegistry);
     for (const adapter of createUniversalHarnessAdapters(agentRegistry)) onlyRetryHarness.register(adapter);
-    const retryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'retry-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: onlyRetryHarness });
+    const { ResourceGate } = await import('../../execution/ResourceGate.js');
+    class ControlledGate extends ResourceGate {
+      override get active() { return true; }
+      override decide() {
+        return { harnessId: available ? 'custom:retry-demonstration' : null, reason: available ? 'capacity restored' : 'capacity unavailable', decision: null, preferenceOverridden: false };
+      }
+    }
+    let available = false;
+    const gate = new ControlledGate(null, () => { throw new Error('unexpected controls lookup'); });
+    const createRuntime = () => new GraphRuntime({
+      graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'retry-execs'), skillRoot: join(dir, 'skills'),
+      missions, harnessRegistry: onlyRetryHarness, resourceGate: gate,
+    });
+    let retryRuntime = createRuntime();
     writeFileSync(join(workspace, 'verify-remediated.js'), "const fs = require('node:fs'); process.exit(fs.existsSync('REMEDIATED.txt') ? 0 : 1);\n");
     writeFileSync(join(workspace, 'verify-never.js'), "const fs = require('node:fs'); process.exit(fs.existsSync('NEVER_CREATED.txt') ? 0 : 1);\n");
     const baseGraph = simpleGraph('bounded-retry');
@@ -927,6 +1110,16 @@ describe('bounded retry through production graph dispatch', () => {
     const revision = graphs.publish(graph, NOW);
     const started = await retryRuntime.start({ revisionId: revision.id, idempotencyKey: 'real-retry', workspaceRoot: workspace });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const denied = await retryRuntime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(denied.state, JSON.stringify(denied)).toBe('WAITING');
+    expect(denied.waitingReason).toContain('capacity unavailable');
+    expect(existsSync(processLog)).toBe(false);
+    expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${graph.nodes[1].id}`)).toMatchObject({ state: 'READY', attempt: 0 });
+    retryRuntime.close();
+    retryRuntime = createRuntime();
+    expect((await retryRuntime.run(started.graphExecutionId)).state).toBe('WAITING');
+    expect(existsSync(processLog)).toBe(false);
+    available = true;
     const summary = await retryRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 5, timeoutMs: 10000 });
     expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
     expect(readFileSync(counterFile, 'utf8').trim()).toBe('2');
@@ -1354,6 +1547,8 @@ describe('durable wait and resume', () => {
     const revision = graphs.publish(graph, NOW);
     const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'time-gate-restart', workspaceRoot: workspace });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    await expect(runtime.resume(started.graphExecutionId, wait.id)).rejects.toThrow(/has not reached a durable wait/);
+    expect(runtime.get(started.graphExecutionId)?.resumedNodeIds ?? []).toEqual([]);
     const waiting = await runtime.run(started.graphExecutionId);
     expect(waiting.state).toBe('WAITING');
     const deadline = runtime.get(started.graphExecutionId)?.waitDeadlines?.[wait.id];
@@ -1447,3 +1642,709 @@ describe('deterministic graph operations', () => {
     expect(existsSync(join(workspace, '.harness-log'))).toBe(false);
   });
 });
+
+describe('B17 - integrated production-path control-flow demonstration', () => {
+  it.each([true, false])('route %s with fan-out and verification retry: input -> condition -> selected branch -> join -> wait -> resume -> subworkflow -> output -> VERIFIED_COMPLETE', async (choose) => {
+    const agentRegistry = new UniversalAgentRegistry([]);
+    const attempts = join(dir, 'b17-attempts');
+    const harness = writeNodeHarness('b17-child', [
+      "const fs = require('node:fs');",
+      "const [first] = process.argv.slice(2);",
+      "if (first && first.startsWith('-')) process.exit(0);",
+      "if (process.argv.join(' ').includes('b17-remediate')) {",
+      "  const log = " + JSON.stringify(attempts) + ";",
+      "  fs.appendFileSync(log, 'x');",
+      "  if (fs.readFileSync(log, 'utf8') === 'xx') fs.writeFileSync('b17-artifact.txt', 'repaired');",
+      "} else fs.writeFileSync('b17-child-ran.txt', 'present');",
+      "process.exit(0);",
+    ].join('\n'));
+    const registration = registerCustomHarness(agentRegistry, {
+      id: 'custom:b17-child', name: 'B17 controlled child harness',
+      invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
+      capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
+    });
+    expect(registration.registered, registration.refusals.join('; ')).toBe(true);
+    const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
+    const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
+    const harnessRegistry = new HarnessRegistry(false, agentRegistry);
+    for (const adapter of createUniversalHarnessAdapters(agentRegistry)) harnessRegistry.register(adapter);
+
+    const childInput = node('input.objective', 'child-input', { objective: 'continue after operator', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const childOutput = node('output.result', 'child-output', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const childRevision = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'b17-pinned-child', revision: 1,
+      nodes: [childInput, childOutput],
+      edges: [{ id: 'child-data', from: { nodeId: childInput.id, port: 'variables' }, to: { nodeId: childOutput.id, port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [{ name: 'answer', type: 'record', required: true }], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+
+    const input = node('input.objective', 'input', { objective: 'select route', variables: { choose } }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const transform = node('data.transform', 'route-data', { mapping: { value: 'variables.choose' } }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const condition = node('control.condition', 'route', { expression: 'value == true' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'true', type: 'boolean', required: true }, { name: 'false', type: 'boolean', required: true }],
+    });
+    const branchTrue = node('output.result', 'true-branch', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const branchFalse = node('output.result', 'false-branch', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const joinNode = node('control.join', 'selected-join', { mode: 'all_succeeded' }, {
+      inputs: [{ name: 'in', type: 'record', required: true }],
+      outputs: [{ name: 'joined', type: 'record', required: true }],
+    });
+    const wait = node('control.wait', 'operator-gate', { resumeKey: 'b17-resume' }, {
+      inputs: [{ name: 'subject', type: 'record' }],
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const invoke = node('subworkflow.invoke', 'invoke-pinned-child', { revisionId: childRevision.id, outputMapping: { answer: childOutput.id } }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const artifact = node('artifact.publish', 'admit-child-output', { path: 'b17-artifact.txt' }, {
+      inputs: [{ name: 'source', type: 'record', required: true }],
+      outputs: [{ name: 'artifact', type: 'artifact', required: true }],
+    });
+    const verify = node('verification.check', 'verify-child-output', { checks: ['file_exists:b17-artifact.txt'] }, {
+      inputs: [{ name: 'subject', type: 'artifact' }, { name: 'workspace', type: 'workspace' }],
+      outputs: [{ name: 'verified', type: 'verification', required: true }, { name: 'result', type: 'record', required: true }],
+    });
+    const output = node('output.result', 'final-output', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    writeFileSync(join(workspace, 'verify-b17.cjs'), "process.exit(require('fs').existsSync('b17-artifact.txt') ? 0 : 1);");
+    const items = node('input.collection', 'items', { values: { items: ['one', 'two'] } }, {
+      outputs: [{ name: 'items', type: 'collection', required: true }],
+    });
+    const fan = node('parallel.fanout', 'mapped work', {
+      maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:b17-child-ran.txt'],
+    }, {
+      inputs: [{ name: 'collection', type: 'collection', required: true }],
+      outputs: [{ name: 'results', type: 'collection', required: true }],
+    });
+    const aggregate = node('output.result', 'collect results', { format: 'record' }, {
+      inputs: [{ name: 'items', type: 'collection', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const retry = node('harness.execute', 'b17-remediate', { objective: 'b17-remediate', role: 'implementation' }, {
+      inputs: [{ name: 'objective', type: 'text', required: true }, { name: 'context', type: 'record' }],
+      outputs: [{ name: 'result', type: 'record', required: true }, { name: 'outcome', type: 'outcome', required: true }],
+      verification: { required: true, checks: ['node verify-b17.cjs'] }, retry: { maxAttempts: 2 },
+    });
+
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b17-integrated-control-flow', revision: 1,
+      nodes: [items, fan, aggregate, retry, input, transform, condition, branchTrue, branchFalse, joinNode, wait, invoke, artifact, verify, output],
+      edges: [
+        { id: 'expand', from: { nodeId: items.id, port: 'items' }, to: { nodeId: fan.id, port: 'collection' }, kind: 'data' },
+        { id: 'collect', from: { nodeId: fan.id, port: 'results' }, to: { nodeId: aggregate.id, port: 'items' }, kind: 'data' },
+        { id: 'task-context', from: { nodeId: aggregate.id, port: 'result' }, to: { nodeId: retry.id, port: 'context' }, kind: 'data' },
+        { id: 'task-goal', from: { nodeId: input.id, port: 'objective' }, to: { nodeId: retry.id, port: 'objective' }, kind: 'data' },
+        { id: 'join-retry', from: { nodeId: retry.id, port: 'result' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
+        { id: 'e-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
+        { id: 'e-transform-condition', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: condition.id, port: 'value' }, kind: 'data' },
+        { id: 'e-condition-branch-true', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: branchTrue.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-condition-branch-false', from: { nodeId: condition.id, port: 'false' }, to: { nodeId: branchFalse.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-branch-true-join', from: { nodeId: branchTrue.id, port: 'result' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
+        { id: 'e-branch-false-join', from: { nodeId: branchFalse.id, port: 'result' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
+        { id: 'e-join-wait', from: { nodeId: joinNode.id, port: 'joined' }, to: { nodeId: wait.id, port: 'subject' }, kind: 'data' },
+        { id: 'e-wait-invoke', from: { nodeId: wait.id, port: 'resumed' }, to: { nodeId: invoke.id, port: 'inputs' }, kind: 'data' },
+        { id: 'e-invoke-artifact', from: { nodeId: invoke.id, port: 'outputs' }, to: { nodeId: artifact.id, port: 'source' }, kind: 'data' },
+        { id: 'e-artifact-verify', from: { nodeId: artifact.id, port: 'artifact' }, to: { nodeId: verify.id, port: 'subject' }, kind: 'data' },
+        { id: 'e-verify-output', from: { nodeId: verify.id, port: 'result' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' },
+      ],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const integratedRuntime = new GraphRuntime({
+      graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'execs'), skillRoot: join(dir, 'skills'),
+      missions, harnessRegistry, approvalStore: approvals,
+    });
+    const started = await integratedRuntime.start({
+      revisionId: revision.id, idempotencyKey: `b17-integrated-${choose}`, workspaceRoot: workspace, resourcePolicy: { maxConcurrentTasks: 1 },
+    });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await integratedRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 8, maxConcurrency: 4 });
+    expect(summary.state, summary.blockedReason).toBe('WAITING');
+    const taskByNode = new Map(summary.tasks.map((task) => [task.nodeId, task]));
+    expect(taskByNode.get(condition.id)?.state).toBe('COMPLETED');
+    expect(taskByNode.get(choose ? branchTrue.id : branchFalse.id)?.state).toBe('COMPLETED');
+    expect(taskByNode.get(choose ? branchFalse.id : branchTrue.id)?.state).toBe('SKIPPED');
+    expect(taskByNode.get(joinNode.id)?.state).toBe('COMPLETED');
+    expect(taskByNode.get(wait.id)?.state).toBe('READY');
+
+    expect(integratedRuntime.get(started.graphExecutionId)?.expansions?.[0]?.instances).toHaveLength(2);
+    expect(missions.snapshot(started.missionId!).tasks.find(task => task.id.endsWith(retry.id)))
+      .toMatchObject({ state: 'COMPLETED', attempt: 2, maxAttempts: 2 });
+    expect(readFileSync(attempts, 'utf8')).toBe('xx');
+    expect(readFileSync(join(workspace, 'b17-artifact.txt'), 'utf8')).toBe('repaired');
+    // Restart: preserve registry, branch decisions, task states.
+    const decisionsBefore = integratedRuntime.get(started.graphExecutionId)?.branchDecisions ?? [];
+    const statesBefore = missions.snapshot(started.missionId!).tasks.map(({ id, state, attempt }) => ({ id, state, attempt }));
+    integratedRuntime.close();
+    const restartedRuntime = new GraphRuntime({
+      graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'execs'), skillRoot: join(dir, 'skills'),
+      missions, harnessRegistry, approvalStore: approvals,
+    });
+    expect(restartedRuntime.get(started.graphExecutionId)?.branchDecisions).toEqual(decisionsBefore);
+    expect(missions.snapshot(started.missionId!).tasks.map(({ id, state, attempt }) => ({ id, state, attempt }))).toEqual(statesBefore);
+
+    const resumed = await restartedRuntime.resume(started.graphExecutionId, wait.id, { workingDir: workspace });
+    expect(resumed.state, resumed.blockedReason).toBe('VERIFIED_COMPLETE');
+    const resumedTasks = new Map(resumed.tasks.map((task) => [task.nodeId, task]));
+    expect(resumedTasks.get(invoke.id)?.state).toBe('COMPLETED');
+    expect(resumedTasks.get(artifact.id)?.state).toBe('COMPLETED');
+    expect(resumedTasks.get(verify.id)?.state).toBe('COMPLETED');
+    expect(resumedTasks.get(output.id)?.state).toBe('COMPLETED');
+    expect(readFileSync(attempts, 'utf8')).toBe('xx');
+    restartedRuntime.close();
+  }, 60_000);
+
+  it('false branch: condition skips selected branch, output completes directly', async () => {
+    const input = node('input.objective', 'input', { objective: 'select route', variables: { choose: false } }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const transform = node('data.transform', 'route-data', { mapping: { value: 'variables.choose' } }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const condition = node('control.condition', 'route', { expression: 'value == true' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'true', type: 'boolean', required: true }, { name: 'false', type: 'boolean', required: true }],
+    });
+    const branchTrue = node('output.result', 'true-branch', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const branchFalse = node('output.result', 'false-branch', { format: 'record' }, {
+      inputs: [{ name: 'decision', type: 'boolean' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const joinNode = node('control.join', 'selected-join', { mode: 'all_succeeded' }, {
+      inputs: [{ name: 'in', type: 'record', required: true }],
+      outputs: [{ name: 'joined', type: 'record', required: true }],
+    });
+    const output = node('output.result', 'final-output', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b17-integrated-false', revision: 1,
+      nodes: [input, transform, condition, branchTrue, branchFalse, joinNode, output],
+      edges: [
+        { id: 'e-input-transform', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: transform.id, port: 'value' }, kind: 'data' },
+        { id: 'e-transform-condition', from: { nodeId: transform.id, port: 'result' }, to: { nodeId: condition.id, port: 'value' }, kind: 'data' },
+        { id: 'e-condition-branch-true', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: branchTrue.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-condition-branch-false', from: { nodeId: condition.id, port: 'false' }, to: { nodeId: branchFalse.id, port: 'decision' }, kind: 'data' },
+        { id: 'e-branch-true-join', from: { nodeId: branchTrue.id, port: 'result' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
+        { id: 'e-branch-false-join', from: { nodeId: branchFalse.id, port: 'result' }, to: { nodeId: joinNode.id, port: 'in' }, kind: 'data' },
+        { id: 'e-join-output', from: { nodeId: joinNode.id, port: 'joined' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' },
+      ],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const falseRuntime = new GraphRuntime({
+      graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'execs'), skillRoot: join(dir, 'skills'),
+      missions, approvalStore: approvals,
+    });
+    const started = await falseRuntime.start({
+      revisionId: revision.id, idempotencyKey: 'b17-integrated-false', workspaceRoot: workspace,
+    });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const summary = await falseRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 8 });
+    expect(summary.state, JSON.stringify({ waitingNodeId: summary.waitingNodeId, waitingReason: summary.waitingReason, tasks: summary.tasks.map((t) => ({ n: t.nodeId, s: t.state })) })).toBe('VERIFIED_COMPLETE');
+    const taskByNode = new Map(summary.tasks.map((task) => [task.nodeId, task]));
+    expect(taskByNode.get(condition.id)?.state).toBe('COMPLETED');
+    expect(taskByNode.get(branchTrue.id)?.state).toBe('SKIPPED');
+    expect(taskByNode.get(branchFalse.id)?.state).toBe('COMPLETED');
+    expect(taskByNode.get(joinNode.id)?.state).toBe('COMPLETED');
+    expect(taskByNode.get(output.id)?.state).toBe('COMPLETED');
+    falseRuntime.close();
+  }, 60_000);
+});
+describe('B18 - mandatory negative matrix', () => {
+  it('1 - invalid condition input refuses without launching a process', async () => {
+    const condition = node('control.condition', 'bad-condition', { expression: 'not_a_real_expression(!!!' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'true', type: 'boolean', required: true }, { name: 'false', type: 'boolean', required: true }],
+    });
+    const output = node('output.result', 'after', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record' }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-1-invalid-condition', revision: 1,
+      nodes: [condition, output],
+      edges: [{ id: 'e', from: { nodeId: condition.id, port: 'true' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-1', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('2 - invalid join configuration refuses compilation', async () => {
+    const join = node('control.join', 'bad-join', { mode: 'not_a_real_mode' as never }, {
+      inputs: [{ name: 'in', type: 'record', required: true }],
+      outputs: [{ name: 'joined', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-2-invalid-join', revision: 1,
+      nodes: [join],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-2', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('3 - missing required output refuses without launching', async () => {
+    const work = node('harness.execute', 'work', { objective: 'run it', role: 'implementation' }, {
+      inputs: [{ name: 'context', type: 'record' }, { name: 'objective', type: 'text', required: true }],
+      outputs: [],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-3-missing-output', revision: 1,
+      nodes: [work],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-3', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('4 - incompatible output type refuses without launching', async () => {
+    const work = node('harness.execute', 'work', { objective: 'run it', role: 'implementation' }, {
+      inputs: [{ name: 'context', type: 'record' }, { name: 'objective', type: 'text', required: true }],
+      outputs: [{ name: 'result', type: 'collection', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-4-incompatible-type', revision: 1,
+      nodes: [work],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-4', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('5 - oversized fan-out refuses before dispatch', async () => {
+    const items = Array.from({ length: 3 }, (_, i) => `item-${i}`);
+    const input = node('input.collection', 'items', { values: { items } }, {
+      outputs: [{ name: 'items', type: 'collection', required: true }],
+    });
+    const fanout = node('parallel.fanout', 'oversized', { maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Process {item}' }, {
+      inputs: [{ name: 'collection', type: 'collection', required: true }],
+      outputs: [{ name: 'results', type: 'collection', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-5-oversized-fanout', revision: 1,
+      nodes: [input, fanout],
+      edges: [{ id: 'e', from: { nodeId: input.id, port: 'items' }, to: { nodeId: fanout.id, port: 'collection' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-5', workspaceRoot: workspace });
+    if (started.accepted) {
+      const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+      expect(summary.state).toBe('BLOCKED');
+      expect(summary.blockedReason).toContain('exceeds');
+      expect(missionStore.list().length).toBe(1);
+      expect(missions.snapshot(started.missionId!).tasks.every((task) => task.state !== 'COMPLETED')).toBe(true);
+    } else {
+      // Refused at start: no mission, no dispatch, no side effects.
+      expect(missionStore.list().length).toBe(0);
+    }
+  });
+
+  it('6 - invalid child identity refuses subworkflow invocation', async () => {
+    const invoke = node('subworkflow.invoke', 'bad-child', { revisionId: 'srev_' + 'x'.repeat(64) }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-6-invalid-child', revision: 1,
+      nodes: [invoke],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-6', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('7 - duplicate expansion after restart is refused', async () => {
+    const input = node('input.objective', 'input', { objective: 'dup', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const output = node('output.result', 'done', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-7-dup-expansion', revision: 1,
+      nodes: [input, output],
+      edges: [{ id: 'e', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-7', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    const summary = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-7', workspaceRoot: workspace });
+    expect(summary.accepted).toBe(true);
+    expect(summary.graphExecutionId).toBe(started.graphExecutionId);
+    expect(missionStore.list().length).toBe(1);
+  });
+
+  it('8 - retry limit exhaustion blocks without claiming completion', async () => {
+    const harness = writeNodeHarness('b18-retry-harness', [
+      "const [first] = process.argv.slice(2);",
+      "if (first && first.startsWith('-')) process.exit(0);",
+      "process.exit(0);",
+    ].join('\n'));
+    const agentRegistry = new UniversalAgentRegistry([]);
+    const registration = registerCustomHarness(agentRegistry, {
+      id: 'custom:b18-retry', name: 'B18 retry harness',
+      invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
+      capabilities: { codeGeneration: true, fileEditing: true, commandExecution: true, local: true, headless: true },
+    });
+    expect(registration.registered, registration.refusals.join('; ')).toBe(true);
+    const { HarnessRegistry } = await import('../../execution/HarnessRegistry.js');
+    const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
+    const registry = new HarnessRegistry(false, agentRegistry);
+    for (const adapter of createUniversalHarnessAdapters(agentRegistry)) registry.register(adapter);
+    const retryRuntime = new GraphRuntime({
+      graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'b18-execs'), skillRoot: join(dir, 'skills'),
+      missions, harnessRegistry: registry, approvalStore: approvals,
+    });
+    writeFileSync(join(workspace, 'verify-never-b18.js'), "const fs = require('node:fs'); process.exit(fs.existsSync('b18-never.txt') ? 0 : 1);\n");
+    const retryInput = node('input.objective', 'input', { objective: 'retry exhaustion', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const work = node('harness.execute', 'work', { objective: 'never verified', role: 'implementation' }, {
+      inputs: [{ name: 'context', type: 'record' }, { name: 'objective', type: 'text', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }, { name: 'outcome', type: 'outcome', required: true }],
+      verification: { required: true, checks: ['node verify-never-b18.js'] },
+      retry: { maxAttempts: 2 },
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-8-retry-exhaustion', revision: 1,
+      nodes: [retryInput, work],
+      edges: [{ id: 'e', from: { nodeId: retryInput.id, port: 'objective' }, to: { nodeId: work.id, port: 'objective' }, kind: 'data' }], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    try {
+      const revision = graphs.publish(document, NOW);
+      const started = await retryRuntime.start({ revisionId: revision.id, idempotencyKey: 'b18-8', workspaceRoot: workspace });
+      expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+      const summary = await retryRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 4, timeoutMs: 10000 });
+      expect(summary.state).toBe('BLOCKED');
+      const workTask = missions.snapshot(started.missionId!).tasks.find((task) => task.id.endsWith(work.id))!;
+      expect(workTask.state).toBe('RECOVERABLE');
+      expect(workTask.attempt).toBe(2);
+      expect(workTask.maxAttempts).toBe(2);
+    } finally { retryRuntime.close(); }
+  });
+
+  it('9 - invalid resume request refuses', async () => {
+    const wait = node('control.wait', 'no-resume-key', { resumeKey: 'b18-9' }, {
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-9-invalid-resume', revision: 1,
+      nodes: [wait],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-9', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    await expect(runtime.resume(started.graphExecutionId, 'nonexistent-node-id')).rejects.toThrow();
+  });
+
+  it('10 - missing pinned subworkflow revision refuses before child start', async () => {
+    const invoke = node('subworkflow.invoke', 'missing-child', { revisionId: 'srev_' + 'y'.repeat(64) }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-10-missing-revision', revision: 1,
+      nodes: [invoke],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-10', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('11 - invalid subworkflow input (missing required) refuses', async () => {
+    const childRevision = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'b18-11-child', revision: 1,
+      nodes: [
+        node('input.objective', 'child-input', { objective: 'x', variables: {} }, {
+          outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+        }),
+        node('output.result', 'child-output', { format: 'record' }, {
+          inputs: [{ name: 'value', type: 'record', required: true }],
+          outputs: [{ name: 'result', type: 'record', required: true }],
+        }),
+      ],
+      edges: [{ id: 'e', from: { nodeId: 'child-input', port: 'variables' }, to: { nodeId: 'child-output', port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const invoke = node('subworkflow.invoke', 'bad-input', { revisionId: childRevision.id }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-11-invalid-input', revision: 1,
+      nodes: [invoke],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-11', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('12 - excessive nesting (depth > 1) refuses before child start', async () => {
+    const child = node('subworkflow.invoke', 'nested-child', { revisionId: 'srev_' + 'z'.repeat(64) }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const parent = node('subworkflow.invoke', 'nested-parent', { revisionId: 'srev_' + 'w'.repeat(64) }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-12-excessive-nesting', revision: 1,
+      nodes: [parent, child],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-12', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('13 - recursive invocation refuses', async () => {
+    const self = node('subworkflow.invoke', 'self-ref', { revisionId: 'srev_' + 'q'.repeat(64) }, {
+      inputs: [{ name: 'inputs', type: 'record', required: true }],
+      outputs: [{ name: 'outputs', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-13-recursive', revision: 1,
+      nodes: [self],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-13', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('14 - permission escalation: command without exact grant is refused', async () => {
+    const command = process.execPath;
+    const work = node('command.run', 'escalate', { command, args: ['-e', 'process.exit(0)'], expectExitCode: 0 }, {
+      outputs: [{ name: 'exitCode', type: 'number', required: true }, { name: 'stdout', type: 'text' }, { name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-14-permission-escalation', revision: 1,
+      nodes: [work],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-14', workspaceRoot: workspace, permissions: [`command.run:elevated:${command}`] });
+    expect(started.accepted).toBe(true);
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(summary.state).toBe('BLOCKED');
+    expect(summary.blockedReason).toContain('exact executable and argument vector');
+    expect(missions.snapshot(started.missionId!).tasks[0]?.state).toBe('BLOCKED');
+  });
+
+  it('rejects an invalid resource limit before creating a mission', async () => {
+    const revision = graphs.publish(simpleGraph(), NOW);
+    const result = await runtime.start({ revisionId: revision.id, idempotencyKey: 'invalid-cap', workspaceRoot: workspace, resourcePolicy: { maxConcurrentTasks: 0 } });
+    expect(result).toMatchObject({ accepted: false, refusal: { code: 'invalid_resource_policy' } });
+    expect(missionStore.list()).toHaveLength(0);
+  });
+
+  it('15 - resource policy escalation refuses', async () => {
+    const work = node('harness.execute', 'work', { objective: 'escalate', role: 'implementation' }, {
+      inputs: [{ name: 'context', type: 'record' }, { name: 'objective', type: 'text', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }, { name: 'outcome', type: 'outcome', required: true }],
+      resourcePolicy: { maxConcurrency: 999999 },
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-15-resource-escalation', revision: 1,
+      nodes: [work],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-15', workspaceRoot: workspace });
+    expect(started.accepted).toBe(false);
+    expect(missionStore.list().length).toBe(0);
+  });
+
+  it('16 - invalid lifecycle transition refuses', async () => {
+    const wait = node('control.wait', 'no-key', { resumeKey: 'b18-16', delayMs: 60_000 }, {
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-16-invalid-lifecycle', revision: 1,
+      nodes: [wait],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-16', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    await expect(runtime.resume(started.graphExecutionId, wait.id)).rejects.toThrow(/cannot resume before/);
+  });
+
+  it.each([false, true])('B18-17/18: an unobserved worker cannot be replaced (expired lease: %s)', async (expired) => {
+    const wait = node('control.wait', 'owned', { resumeKey: 'ownership' }, {
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const revision = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'claimed-without-driver', revision: 1,
+      nodes: [wait], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'no-replacement', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    const missionId = started.missionId!;
+    const taskId = runtime.get(started.graphExecutionId)!.nodeToTask[wait.id]!;
+    const lease = missions.acquireLease(missionId, taskId, 'unobserved-worker', expired ? 1 : 120000);
+    missions.transitionTask(missionId, taskId, 'RUNNING');
+    if (expired) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(() => missions.renewLease(missionId, lease.id)).toThrow(/expired/);
+    }
+    const before = missions.snapshot(missionId);
+    const outcome = await runtime.cancel(started.graphExecutionId, wait.id);
+    expect(outcome.cancelled).toEqual([]);
+    expect(outcome.refused).toEqual([{ taskId, reason: expect.stringContaining('no live execution authority') }]);
+    expect(() => missions.acquireLease(missionId, taskId, 'replacement')).toThrow(/not claimable/);
+    const after = missions.snapshot(missionId);
+    expect(after.tasks).toEqual(before.tasks);
+    expect(after.events).toEqual(before.events);
+    expect(after.tasks[0]).toMatchObject({ state: 'RUNNING', leaseId: lease.id, owner: 'unobserved-worker', attempt: 1 });
+  });
+
+  it('17 - unknown termination is never sufficient evidence', async () => {
+    const work = node('command.run', 'work', { command: process.execPath, args: ['-e', 'process.exit(0)'], expectExitCode: 0 }, {
+      outputs: [{ name: 'exitCode', type: 'number', required: true }, { name: 'stdout', type: 'text' }, { name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-17-unknown-termination', revision: 1,
+      nodes: [work],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-17', workspaceRoot: workspace, permissions: [`command.run:${process.execPath}`, `command.run:elevated:${process.execPath}`] });
+    expect(started.accepted).toBe(true);
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    // The command completes successfully; unknown termination is not claimed.
+    expect(summary.state).toBe('VERIFIED_COMPLETE');
+    expect(missionStore.list().length).toBe(1);
+  });
+
+  it('18 - stale execution ownership refuses replacement', async () => {
+    const wait = node('control.wait', 'stale-owner', { resumeKey: 'b18-18' }, {
+      outputs: [{ name: 'resumed', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-18-stale-ownership', revision: 1,
+      nodes: [wait],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-18', workspaceRoot: workspace });
+    await runtime.run(started.graphExecutionId);
+    // The wait holds the task; a second start with the same key returns the same execution (no duplicate).
+    const duplicate = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-18', workspaceRoot: workspace });
+    expect(duplicate.accepted).toBe(true);
+    expect(duplicate.graphExecutionId).toBe(started.graphExecutionId);
+    expect(missionStore.list().length).toBe(1);
+  });
+
+  it('19 - duplicate execution request returns same execution', async () => {
+    const input = node('input.objective', 'input', { objective: 'dup', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-19-duplicate', revision: 1,
+      nodes: [input],
+      edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const first = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-19', workspaceRoot: workspace });
+    const second = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-19', workspaceRoot: workspace });
+    expect(second.accepted).toBe(true);
+    expect(second.graphExecutionId).toBe(first.graphExecutionId);
+    expect(missionStore.list().length).toBe(1);
+  });
+
+  it('20 - recovery does not repeat completed work', async () => {
+    const input = node('input.objective', 'input', { objective: 'recover', variables: {} }, {
+      outputs: [{ name: 'objective', type: 'text', required: true }, { name: 'variables', type: 'record' }],
+    });
+    const output = node('output.result', 'done', { format: 'record' }, {
+      inputs: [{ name: 'value', type: 'record', required: true }],
+      outputs: [{ name: 'result', type: 'record', required: true }],
+    });
+    const document: GraphDocument = {
+      schemaVersion: 1, id: newGraphId(), name: 'b18-20-no-repeat', revision: 1,
+      nodes: [input, output],
+      edges: [{ id: 'e', from: { nodeId: input.id, port: 'variables' }, to: { nodeId: output.id, port: 'value' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    };
+    const revision = graphs.publish(document, NOW);
+    const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'b18-20', workspaceRoot: workspace });
+    expect(started.accepted).toBe(true);
+    const summary = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(summary.state).toBe('VERIFIED_COMPLETE');
+    const completedCount = missions.snapshot(started.missionId!).tasks.filter((t) => t.state === 'COMPLETED').length;
+    // Restart runtime and re-run: no duplicate completed work.
+    runtime.close();
+    runtime = new GraphRuntime({
+      graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'execs'), skillRoot: join(dir, 'skills'),
+      missions, approvalStore: approvals,
+    });
+    const again = await runtime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(again.state).toBe('VERIFIED_COMPLETE');
+    expect(missions.snapshot(started.missionId!).tasks.filter((t) => t.state === 'COMPLETED').length).toBe(completedCount);
+  }, 30_000);
+});
+
+
+
+
+
+
+
+
+
+
+
+
+

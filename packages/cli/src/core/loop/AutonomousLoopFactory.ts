@@ -1,4 +1,5 @@
 import { GraphValidator, SelfModifyingGraphEngine } from '../cognitive-graph/index.js';
+import { diagTrace } from '../diagnostics/DiagTrace.js';
 import { MissionEngine } from '../mission/MissionEngine.js';
 import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
 import { HarnessRegistry } from '../execution/HarnessRegistry.js';
@@ -27,12 +28,18 @@ export interface AutonomousLoopRuntimeOptions {
 export function createAutonomousLoopRuntime(options: AutonomousLoopRuntimeOptions = {}): AutonomousLoopEngine {
   const missions = options.missions ?? new MissionEngine();
   const coordination = options.coordination ?? new CoordinationEngine(missions);
+  diagTrace('runtime.registry.start', { injected: options.registry !== undefined });
   const registry = options.registry ?? new HarnessRegistry();
+  diagTrace('runtime.registry.end', { adapters: registry.list().length });
+  diagTrace('runtime.scheduler.start');
   const scheduler = new HarnessScheduler(missions, coordination, registry);
+  diagTrace('runtime.scheduler.end');
   const decisions = options.decisions ?? new DecisionStore();
   const executions = options.executions ?? new ExecutionStore();
   const config = options.config ?? defaultConfig();
+  diagTrace('runtime.intelligence.start', { injected: options.intelligence !== undefined });
   const intelligence = options.intelligence ?? createIntelligenceRuntime({ missions, coordination, registry, config, executions });
+  diagTrace('runtime.intelligence.end');
   const contextBuilder = new DecisionContextBuilder(missions, coordination, executions, decisions, registry);
   const selfModifyingGraph = new SelfModifyingGraphEngine(missions, {
     allowTaskCreation: config.policies.allowTaskCreation,
@@ -46,9 +53,18 @@ export function createAutonomousLoopRuntime(options: AutonomousLoopRuntimeOption
   // runtime and deterministic decision applier.
   const components: AutonomousLoopComponents = {
     observe: async (missionId, iteration) => {
+      diagTrace('loop.observe.start', { iteration });
       const context = contextBuilder.build(missionId);
+      diagTrace('loop.observe.context', {
+        iteration,
+        ready: context.taskGraph.readyTasks.length,
+        running: context.taskGraph.runningTasks.length,
+        blocked: context.taskGraph.blockedTasks.length,
+        failed: context.taskGraph.failedTasks.length,
+      });
       const graph = await selfModifyingGraph.observe(missionId);
       const graphHealth = new GraphValidator().validate(graph);
+      diagTrace('loop.observe.end', { iteration, graphVersion: graph.version, consistent: graphHealth.consistent });
       return {
         missionId, iteration, observedAt: new Date().toISOString(), graph, graphHealth, context,
         readyTasks: context.taskGraph.readyTasks, runningTasks: context.taskGraph.runningTasks,
@@ -81,7 +97,9 @@ export function createAutonomousLoopRuntime(options: AutonomousLoopRuntimeOption
     },
     execute: async (missionId, taskId, interpretation) => {
       const target = interpretation.decision?.targets.find(item => item.taskId === taskId);
+      diagTrace('loop.execute.start', { preferredHarness: target?.harnessId ? 'explicit' : 'none' });
       const result = await scheduler.execute(missionId, taskId, { preferredHarnessId: target?.harnessId });
+      diagTrace('loop.execute.end', { status: result.finalResult.status, executions: result.executions.length });
       return {
         executionId: result.executions.at(-1)?.executionId ?? `execution_unknown_${Date.now()}`,
         taskId,

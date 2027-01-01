@@ -74,6 +74,8 @@ export interface ScheduleExecutionResult {
   executions: ExecutionRecord[];
 }
 
+export class ResourceAdmissionRefused extends Error {}
+
 export class HarnessScheduler {
   private readonly selector = new CandidateSelector();
   private readonly supervisor = new ExecutionSupervisor();
@@ -149,7 +151,7 @@ export class HarnessScheduler {
         if (gate.harnessId === null) {
           // A resource-policy refusal is a decision, not a compatibility accident, and the message
           // must say which one it was.
-          throw new Error(`Resource policy refused to dispatch task ${taskId}: ${gate.reason}`);
+          throw new ResourceAdmissionRefused(`Resource policy refused to dispatch task ${taskId}: ${gate.reason}`);
         }
       } else {
         candidate = this.selector.select({

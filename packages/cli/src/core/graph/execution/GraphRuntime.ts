@@ -195,6 +195,13 @@ export class GraphRuntime {
       };
     }
 
+    const cap = options.resourcePolicy?.maxConcurrentTasks;
+    if (cap !== undefined && (typeof cap !== 'number' || !Number.isSafeInteger(cap) || cap < 1)) {
+      return {
+        accepted: false, graphExecutionId: '', state: 'FAILED',
+        refusal: { code: 'invalid_resource_policy', reason: 'maxConcurrentTasks must be a positive safe integer', detail: [] },
+      };
+    }
     const normalizedKey = options.idempotencyKey.trim();
     const requestFingerprint = sha256(canonicalJson({
       revisionId: options.revisionId,
@@ -492,6 +499,8 @@ export class GraphRuntime {
 
     this.executions.update(record.id, { state: 'RUNNING', reason: 'driven by graph runtime' });
 
+    const inherited = record.resourcePolicy?.maxConcurrentTasks;
+    const policyCap = typeof inherited === 'number' && Number.isSafeInteger(inherited) && inherited > 0 ? inherited : 64;
     const deliveries: Record<string, string[]> = {};
     const stagedSkillRoots: string[] = [];
     let passes = 0;
@@ -604,7 +613,7 @@ export class GraphRuntime {
       // Independent harness nodes in one ready wave may overlap, but all launches still pass through the
       // same MissionRuntimeDriver → MissionTaskDispatcher → HarnessScheduler and its admission authorities.
       // The default remains serial; callers must explicitly opt into bounded parallelism.
-      const globalConcurrencyLimit = Math.max(1, Math.min(64, Math.floor(options.maxConcurrency ?? 1)));
+      const globalConcurrencyLimit = Math.max(1, Math.min(policyCap, 64, Math.floor(options.maxConcurrency ?? 1)));
       const harnessReady = ready.filter((candidate) => {
         const current = this.executions.require(record.id);
         const instance = (current.expansions ?? []).flatMap((expansion) => expansion.instances).find((item) => item.taskId === candidate.id);
@@ -620,7 +629,7 @@ export class GraphRuntime {
       const requestedConcurrency = options.maxConcurrency === undefined && waveIsExplicitFanout ? expansionCap : globalConcurrencyLimit;
       // Only prelaunch when the entire ready wave consists of independently eligible harness nodes. A
       // deterministic/runtime refusal must not occur after we have already launched a sibling process.
-      const maxConcurrency = harnessReady.length === ready.length ? Math.min(requestedConcurrency, expansionCap) : 1;
+      const maxConcurrency = harnessReady.length === ready.length ? Math.min(policyCap, requestedConcurrency, expansionCap) : 1;
       const prefetchedExecutions = new Map<string, Awaited<ReturnType<typeof driver.execute>>>();
       for (let offset = 0; offset < harnessReady.length; offset += maxConcurrency) {
         const wave = harnessReady.slice(offset, offset + maxConcurrency);
@@ -836,6 +845,7 @@ export class GraphRuntime {
                 const revisionId = compiled.configuration.revisionId;
                 if (typeof revisionId !== 'string' || revisionId.trim() === '') throw new Error('subworkflow requires an immutable revisionId');
                 const childRevision = this.graphs.loadRevision(revisionId as import('../types.js').GraphRevisionId);
+                if (childRevision.graphId === revision.graphId) throw new Error('recursive subworkflow invocation is not supported');
                 if (childRevision.document.nodes.length > 64) throw new Error('subworkflow exceeds the 64-node invocation bound');
                 if (childRevision.document.nodes.some((candidate) => candidate.type === 'subworkflow.invoke')) {
                   throw new Error('nested subworkflow invocation exceeds the supported depth of one');
@@ -872,6 +882,16 @@ export class GraphRuntime {
                 }
                 const unmappedRequired = childRevision.document.inputs.filter((port) => port.required && !(port.name in childInputs));
                 if (unmappedRequired.length > 0) throw new Error(`subworkflow required input(s) are unmapped: ${unmappedRequired.map((port) => port.name).join(', ')}`);
+                // A broken result binding must never launch a side-effecting child.
+                const configuredOutputMap = compiled.configuration.outputMapping;
+                if (configuredOutputMap !== undefined) {
+                  if (configuredOutputMap === null || typeof configuredOutputMap !== 'object' || Array.isArray(configuredOutputMap)) throw new Error('subworkflow outputMapping must be a record');
+                  for (const [name, id] of Object.entries(configuredOutputMap)) {
+                    if (typeof id !== 'string' || !childRevision.document.nodes.some((node) => node.type === 'output.result' && node.id === id)) {
+                      throw new Error(`subworkflow output mapping '${name}' must reference a child output node id`);
+                    }
+                  }
+                }
                 const childStart = await this.start({
                   revisionId: childRevision.id,
                   idempotencyKey: `subworkflow:${record.id}:${compiled.nodeId}:${childRevision.id}`,
@@ -895,7 +915,6 @@ export class GraphRuntime {
                   if (resultTask?.state !== 'COMPLETED') throw new Error(`pinned subworkflow output '${candidate.name}' is not completed`);
                   return resultTask.outputs.result;
                 });
-                const configuredOutputMap = compiled.configuration.outputMapping;
                 const mappedOutputs: Record<string, unknown> = {};
                 if (configuredOutputMap !== undefined) {
                   if (configuredOutputMap === null || typeof configuredOutputMap !== 'object' || Array.isArray(configuredOutputMap)) throw new Error('subworkflow outputMapping must be a record');
@@ -1245,7 +1264,7 @@ export class GraphRuntime {
             stopThisPass = true;
             break;
           }
-          if (Math.min(maxFanoutConcurrency, options.maxConcurrency ?? maxFanoutConcurrency) > 1 && !this.workspaceIsolator) {
+          if (Math.min(policyCap, maxFanoutConcurrency, options.maxConcurrency ?? maxFanoutConcurrency) > 1 && !this.workspaceIsolator) {
             blockedReason = `${compiled.name}: concurrent fan-out refused because no shared workspace-isolation authority is attached`;
             this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
             this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
@@ -1260,6 +1279,16 @@ export class GraphRuntime {
             blockedReason = `${compiled.name}: collection source must be a completed task output containing a finite array`;
             this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
             this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
+            stopThisPass = true;
+            break;
+          }
+          // The invocation ceiling includes actual expanded tasks, once per
+          // persisted slot. Replaying this node must not count its own slots twice.
+          const otherSlots = (currentRecord.expansions ?? []).reduce((sum, expansion) =>
+            sum + (expansion.fanoutNodeId === compiled.nodeId ? 0 : expansion.instances.length), 0);
+          if (record.parentExecutionId && plan.tasks.length + otherSlots + collection.length > 64) {
+            blockedReason = `${compiled.name}: subworkflow exceeds the 64-node invocation bound after expansion`;
+            this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
             stopThisPass = true;
             break;
           }
@@ -1460,6 +1489,14 @@ export class GraphRuntime {
          * executed. That is the exact defect this codebase has been bitten by before (a record that says work
          * happened while nothing happened), so execution failure stops the pass here.
          */
+        // Admission consumes no attempt. Re-enter through run() so the gate must
+        // authorize the work again, including after a process restart.
+        if (execution.blockedOnResource) {
+          waitingReason = execution.blockedReason ?? 'Waiting for resource admission';
+          waitingNodeId = nodeId;
+          stopThisPass = true;
+          continue;
+        }
         if (execution.blockedOnHarness === true || execution.blockedReason !== undefined || ['FAILED', 'BLOCKED', 'ESCALATED', 'CANCELLED', 'RECOVERABLE', 'INTERRUPTED', 'TIMED_OUT'].includes(execution.status)) {
           blockedReason = `${compiled.name}: ${execution.blockedReason ?? `execution reported ${execution.status}`}`;
           this.missions.updateTask(record.missionId, task.id, { error: blockedReason });
@@ -1533,7 +1570,7 @@ export class GraphRuntime {
       ? 'VERIFIED_COMPLETE'
       : anyFailed
         ? 'FAILED'
-        : waitingReason !== undefined
+        : waitingReason !== undefined && blockedReason === undefined
           ? 'WAITING'
           : blockedReason !== undefined
             ? 'BLOCKED'
@@ -1541,7 +1578,7 @@ export class GraphRuntime {
 
     this.executions.update(record.id, {
       state,
-      ...((waitingReason ?? blockedReason) === undefined ? {} : { reason: waitingReason ?? blockedReason }),
+      ...((blockedReason ?? waitingReason) === undefined ? {} : { reason: blockedReason ?? waitingReason }),
     });
 
     return {
@@ -1572,7 +1609,10 @@ export class GraphRuntime {
     const task = this.missions.snapshot(record.missionId).tasks.find((candidate) => candidate.id === taskId);
     if (task === undefined || !['READY', 'PENDING'].includes(task.state)) throw new Error(`wait node ${nodeId} cannot resume from ${task?.state ?? 'missing'}`);
     const deadline = record.waitDeadlines?.[nodeId];
-    if (deadline !== undefined && Date.now() < Date.parse(deadline)) throw new Error(`wait node ${nodeId} cannot resume before ${deadline}`);
+    if (record.state !== 'WAITING' || task.state !== 'READY' || deadline === undefined || !Number.isFinite(Date.parse(deadline))) {
+      throw new Error(`wait node ${nodeId} has not reached a durable wait`);
+    }
+    if (Date.now() < Date.parse(deadline)) throw new Error(`wait node ${nodeId} cannot resume before ${deadline}`);
     this.executions.appendResumeDecision(record.id, nodeId);
     return this.run(record.id, options);
   }

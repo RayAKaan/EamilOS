@@ -92,7 +92,7 @@ function setup() {
   });
   missions.start(mission.id);
 
-  const registry = new HarnessRegistry();
+  const registry = new HarnessRegistry(false);
   const isolator = new GitWorkspaceIsolator({ repositoryRoot: root });
   const dispatcher = new MissionTaskDispatcher(missions, registry, new CoordinationEngine(missions));
   const scheduler = (dispatcher as unknown as { scheduler: never }).scheduler;

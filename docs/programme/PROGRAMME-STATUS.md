@@ -1,5 +1,13 @@
 # PROGRAMME STATUS
 
+## Current engineering work · 2027-01-01
+
+Phase 08B graph control semantics is **SUBMITTED_FOR_ACCEPTANCE** on [#92](https://github.com/RayAKaan/EamilOS/pull/92). See the [handoff](phase-08/08B-HANDOFF.md) for the verified scope and the [execution queue](phase-08/EXECUTION-QUEUE.md) for MD-018 ordering. The candidate requires green checks at its current head. Founder acceptance and release remain separate decisions.
+
+## Historical programme snapshots
+
+---
+
 **Live status document — the first thing a new agent reads after `AGENTS.md`.**
 **Last updated:** 2026-12-10 (Phase 05 complete, awaiting founder acceptance)
 
