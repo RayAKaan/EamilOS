@@ -69,7 +69,7 @@ describe('CP-08 — isolation reaches the production dispatch path', () => {
       acceptanceCriteria: ['anything'],
     });
 
-    const registry = new HarnessRegistry();
+    const registry = new HarnessRegistry(false);
     // Configured to write a real file, so "where did the work land" is observable on disk.
     const harness = new ControlledHarness({
       id: 'recording-harness',
@@ -115,7 +115,7 @@ describe('CP-08 — isolation reaches the production dispatch path', () => {
       acceptanceCriteria: ['anything'],
     });
 
-    const registry = new HarnessRegistry();
+    const registry = new HarnessRegistry(false);
     const harness = new ControlledHarness({ id: 'recording-harness' });
     registry.register(harness);
 
@@ -134,7 +134,7 @@ describe('CP-08 — isolation reaches the production dispatch path', () => {
     const first = missions.addTask(mission.id, { title: 'one', description: 'a', acceptanceCriteria: ['x'] });
     const second = missions.addTask(mission.id, { title: 'two', description: 'b', acceptanceCriteria: ['x'] });
 
-    const registry = new HarnessRegistry();
+    const registry = new HarnessRegistry(false);
     const harness = new ControlledHarness({ id: 'recording-harness' });
     registry.register(harness);
 
@@ -160,7 +160,7 @@ describe('CP-08 — isolation reaches the production dispatch path', () => {
       const mission = missions.createMission({ id: `m-plain-${short}`, goal: 'no repo', workingDir: plain });
       const task = missions.addTask(mission.id, { title: 't', description: 'd', acceptanceCriteria: ['x'] });
 
-      const registry = new HarnessRegistry();
+      const registry = new HarnessRegistry(false);
       const harness = new ControlledHarness({ id: 'recording-harness' });
       registry.register(harness);
 

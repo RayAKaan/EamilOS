@@ -156,15 +156,23 @@ describe('CP-21 §5.3 — actual parallel execution (REAL processes, measured ov
     console.log(`[CP-21 exec] c=1 tasks=3: ${result.elapsed} ms, peak ${result.peak}`);
   }, 120_000);
 
-  it('concurrency 2 halves the wall clock and shows peak overlap 2', async () => {
-    const sequential = await run(1, 4, 200);
-    const doubled = await run(2, 4, 200);
-
-    expect(doubled.peak).toBe(2);
-    // The real claim: doubling concurrency reduced elapsed time materially. A 4-task, 200 ms workload
-    // takes ~800 ms of harness time sequentially and ~400 ms at concurrency 2.
-    expect(doubled.elapsed).toBeLessThan(sequential.elapsed * 0.75);
-    console.log(`[CP-21 exec] c=1: ${sequential.elapsed} ms | c=2: ${doubled.elapsed} ms (ratio ${(doubled.elapsed / sequential.elapsed).toFixed(2)})`);
+  it('concurrency 2 reduces median elapsed time by over 25% with peak overlap 2', async () => {
+    // A single descheduled worktree launch can dominate a 200 ms task. Keep
+    // the workload and 0.75 threshold, alternate order, and report every pair.
+    const ratios: number[] = [];
+    for (const parallelFirst of [false, true, false]) {
+      const first = await run(parallelFirst ? 2 : 1, 4, 200);
+      const second = await run(parallelFirst ? 1 : 2, 4, 200);
+      const [sequential, doubled] = parallelFirst ? [second, first] : [first, second];
+      expect(sequential.executions).toBe(4);
+      expect(doubled.executions).toBe(4);
+      expect(sequential.peak).toBe(1);
+      expect(doubled.peak).toBe(2);
+      ratios.push(doubled.elapsed / sequential.elapsed);
+      console.log(`[CP-21 exec] c=1: ${sequential.elapsed} ms | c=2: ${doubled.elapsed} ms`);
+    }
+    const median = ratios.sort((a, b) => a - b)[1]!;
+    expect(median, JSON.stringify(ratios)).toBeLessThan(0.75);
   }, 180_000);
 
   it('concurrency 4 saturates but never exceeds the limit', async () => {

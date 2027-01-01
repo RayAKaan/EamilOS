@@ -651,7 +651,7 @@ describe('CP-15 — the execution contract is the authoritative one', () => {
 
     // A harness registry and a controlled harness stand in for the injected execution contract.
     const harness = new ControlledHarness({ id: 'controlled' });
-    const harnesses = new HarnessRegistry();
+    const harnesses = new HarnessRegistry(false);
     harnesses.register(harness);
 
     const coordinator = new DistributedCoordinator({

@@ -64,7 +64,7 @@ describe('CP-09 — integration reachable from the production runtime', () => {
     });
     missions.start(mission.id);
 
-    const registry = new HarnessRegistry();
+    const registry = new HarnessRegistry(false);
     // Each task writes a DIFFERENT file, so the two changesets are genuinely integrable. The
     // harness writes into whatever working directory the isolator gave it — the worktree.
     const harness = new ControlledHarness({
@@ -141,7 +141,7 @@ describe('CP-09 — integration reachable from the production runtime', () => {
     });
     missions.start(mission.id);
 
-    const registry = new HarnessRegistry();
+    const registry = new HarnessRegistry(false);
     const harness = new ControlledHarness({ id: 'd23-harness', write: { 'deliverable.txt': 'done\n' } });
     registry.register(harness);
 
@@ -171,7 +171,7 @@ describe('CP-09 — integration reachable from the production runtime', () => {
     const mission = missions.createMission({ id: `m-int2-${short}`, goal: 'no isolator', workingDir: root });
     missions.start(mission.id);
 
-    const registry = new HarnessRegistry();
+    const registry = new HarnessRegistry(false);
     registry.register(new ControlledHarness({ id: 'h' }));
     const dispatcher = new MissionTaskDispatcher(missions, registry, new CoordinationEngine(missions));
     const driver = new MissionRuntimeDriver(missions, dispatcher);
