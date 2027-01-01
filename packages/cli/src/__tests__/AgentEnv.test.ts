@@ -10,12 +10,18 @@ beforeEach(() => {
 
 describe('buildAgentEnv', () => {
   it('includes base safe env vars when present', () => {
+    delete process.env.NO_COLOR; // Exercise the default independently of the runner.
     process.env.PATH = '/usr/bin';
     process.env.HOME = '/home/user';
     const env = buildAgentEnv('opencode');
     expect(env.PATH).toBe('/usr/bin');
     expect(env.HOME).toBe('/home/user');
     expect(env.NO_COLOR).toBe('true');
+  });
+
+  it('preserves an explicit NO_COLOR value from the parent', () => {
+    process.env.NO_COLOR = '1';
+    expect(buildAgentEnv('opencode').NO_COLOR).toBe('1');
   });
 
   it('does not leak arbitrary env vars', () => {

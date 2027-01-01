@@ -1,5 +1,11 @@
 # MD-018-B execution checkpoint
 
+## 2027-01-01 · Superseding checkpoint
+
+Use the [08B handoff](08B-HANDOFF.md) and [current PR checks](https://github.com/RayAKaan/EamilOS/pull/92/checks). The older diagnostic instructions below are historical. Keep the bounded, opt-in diagnostic trace for support. It is off by default. Neither the legacy dispatch contract nor live-account authorization changed.
+
+---
+
 Updated: 2026-12-21. Repo: RayAKaan/EamilOS.
 
 ## MD-018 L1 continuation (2026-12-21)

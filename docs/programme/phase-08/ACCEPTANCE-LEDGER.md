@@ -1,5 +1,13 @@
 # Phase 08 — Authoritative Acceptance Ledger
 
+## 2027-01-01 · 08B engineering submission
+
+The [B01–B20 reconciliation](08B-ACCEPTANCE.md) supersedes older partial entries. PR #91 at `25fafdf` passed [all six jobs](https://github.com/RayAKaan/EamilOS/actions/runs/53151649958). PR #92 contains the shared fixes, the integrated B17 routes, and stronger B18 assertions. See [handoff](08B-HANDOFF.md) for test scope, candidate checks and limitations. This records engineering work only.
+
+## Historical record
+
+---
+
 Maintained continuously per Directive 001 §19/§23. Updated as evidence is produced, not at the end.
 
 **Branch:** `engineering/phase-08-graph-and-skill-engineering`
