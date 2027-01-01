@@ -11,9 +11,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildSync } from 'esbuild';
 import { DurableReservationLedger } from './DurableReservations.js';
 
-const DIST = join(process.cwd(), 'dist');
+const SOURCE = join(process.cwd(), 'src', 'core', 'resources', 'DurableReservations.ts');
 const dirs: string[] = [];
 function scratch(): string {
   const dir = mkdtempSync(join(tmpdir(), 'p07pool-'));
@@ -59,8 +60,10 @@ describe('WP-06 durable shared-pool reservation', () => {
     const dir = scratch();
     new DurableReservationLedger(dir).declareCapacity('pool/last', 1);
 
+    const bundle = join(dir, 'durable-reservations.cjs');
+    buildSync({ entryPoints: [SOURCE], bundle: true, platform: 'node', format: 'cjs', outfile: bundle, logLevel: 'silent' });
     const script = `
-      const { DurableReservationLedger } = require(${JSON.stringify(join(DIST, 'core/resources/DurableReservations.js'))});
+      const { DurableReservationLedger } = require(${JSON.stringify(bundle)});
       const ledger = new DurableReservationLedger(${JSON.stringify(dir)});
       const r = ledger.reserve({ ledgerKey: 'pool/last', amount: 1, owner: { workerId: 'worker-' + process.argv[1], attemptId: 'att-' + process.argv[1], generation: 1 }, ttlMs: 60000 });
       console.log(JSON.stringify({ worker: process.argv[1], ok: r.ok, code: r.ok ? null : r.code }));

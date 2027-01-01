@@ -64,7 +64,16 @@ afterAll(async () => {
       /* gone */
     }
   }
-  if (root && existsSync(root)) rmSync(root, { recursive: true, force: true });
+  // Windows may still hold a handle briefly after a child exits; retry the removal.
+  for (let attempt = 0; root && existsSync(root) && attempt < 40; attempt++) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (attempt === 39) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
 });
 
 const baseInput = (over: Record<string, unknown> = {}) => ({

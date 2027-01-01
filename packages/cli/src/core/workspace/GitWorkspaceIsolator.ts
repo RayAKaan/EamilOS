@@ -36,6 +36,7 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -117,7 +118,10 @@ function keyOf(identity: WorkspaceIdentity): string {
 function safeComponent(value: string): string {
   const cleaned = value.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^\.+/, '');
   if (cleaned.length === 0) throw new Error(`workspace component '${value}' has no usable characters`);
-  return cleaned.slice(0, 64);
+  // Windows refuses git worktree paths whose .git file exceeds the legacy path limit. Keep each
+  // component short while retaining a stable digest so truncation cannot collapse two identities.
+  const digest = createHash('sha256').update(value).digest('hex').slice(0, 8);
+  return `${cleaned.slice(0, 32)}-${digest}`;
 }
 
 /**

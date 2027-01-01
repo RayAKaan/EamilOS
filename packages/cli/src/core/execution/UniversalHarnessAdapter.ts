@@ -82,19 +82,24 @@ export class UniversalHarnessAdapter implements HarnessAdapter {
     this.missionStore = new MissionExecutionStore();
   }
 
+  private lastAvailability?: HarnessAvailability;
+
   async detect(): Promise<HarnessAvailability> {
     const health = await this.registry.health(this.definition.id);
-    return {
+    const availability = {
       installed: health.installed,
       authenticated: health.authenticated === true || health.authenticated === 'unknown',
       executable: Boolean(health.executable),
       checkedAt: new Date().toISOString(),
       reason: health.checks.find((check) => !check.ok)?.detail,
     };
+    this.lastAvailability = availability;
+    return availability;
   }
 
   async health(): Promise<HarnessHealth> {
-    const availability = await this.detect();
+    const availability = this.lastAvailability ?? await this.detect();
+    this.lastAvailability = undefined;
     const status: HarnessHealth['status'] =
       !availability.installed ? 'NOT_INSTALLED' :
       !availability.authenticated ? 'AUTH_REQUIRED' :

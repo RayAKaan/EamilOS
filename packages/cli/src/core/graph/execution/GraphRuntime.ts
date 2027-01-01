@@ -1367,7 +1367,12 @@ export class GraphRuntime {
               stopThisPass = true;
               break;
             }
-            if (resolve(workspace) !== artifact.workspace) {
+            // Compare canonical paths: the admitted workspace and the verification workspace can be
+            // the same directory named differently (macOS /var vs /private/var), and a raw string
+            // comparison would refuse valid verification as if it were a different workspace.
+            const canonicalWorkspace = (() => { try { return realpathSync.native(resolve(workspace)); } catch { return resolve(workspace); } })();
+            const canonicalArtifactWorkspace = (() => { try { return realpathSync.native(resolve(artifact.workspace)); } catch { return resolve(artifact.workspace); } })();
+            if (canonicalWorkspace !== canonicalArtifactWorkspace) {
               blockedReason = `${compiled.name}: verification workspace differs from the admitted artifact workspace`;
               this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
               this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
@@ -1383,14 +1388,17 @@ export class GraphRuntime {
               stopThisPass = true;
               break;
             }
-            const normalizedRelative = resolve('/', relativePath).slice(1);
-            if (normalizedRelative === '' || normalizedRelative === '..' || normalizedRelative.startsWith(`..${sep}`) || isAbsolute(normalizedRelative)) {
+            const posixRelative = relativePath.replace(/\\/g, '/');
+            const segments = posixRelative.split('/');
+            if (posixRelative === '' || isAbsolute(relativePath) || /^[A-Za-z]:/.test(posixRelative)
+              || segments.some((segment) => segment === '' || segment === '..' || segment === '.')) {
               blockedReason = `${compiled.name}: artifact path is not a safe relative path`;
               this.missions.transitionTask(record.missionId, task.id, 'BLOCKED');
               this.executions.update(record.id, { state: 'BLOCKED', reason: blockedReason });
               stopThisPass = true;
               break;
             }
+            const normalizedRelative = posixRelative;
             artifactStage = mkdtempSync(join(tmpdir(), 'eamilos-artifact-verify-'));
             artifactRelativePath = normalizedRelative;
             const stagedPath = resolve(artifactStage, normalizedRelative);

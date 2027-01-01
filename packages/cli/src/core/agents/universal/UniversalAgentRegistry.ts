@@ -1,4 +1,5 @@
 import { probeProcess, firstLine } from './probeProcess.js';
+import { resolveExecutable } from './DiscoveryResolver.js';
 import type { UniversalAgentDefinition, AgentDetectionResult, AgentHealthResult, UniversalCapabilities } from './types.js';
 import { UNIVERSAL_AGENT_CATALOG } from './catalog.js';
 import { UniversalAgentRuntime } from './AgentRuntime.js';
@@ -48,6 +49,11 @@ export class UniversalAgentRegistry {
     if (!definition) return { id, installed: false, error: 'Unknown agent' };
     let lastError = 'not found';
     for (const executable of definition.executableCandidates) {
+      const resolved = resolveExecutable({ ...definition, executableCandidates: [executable] });
+      if (!resolved.found || resolved.path === undefined) {
+        lastError = resolved.detail ?? lastError;
+        continue;
+      }
       const result = await commandExists(executable, definition.versionArgs.length ? definition.versionArgs : ['--version'], timeoutMs);
       if (result.ok) {
         const detection = { id, installed: true, executable, version: result.version };

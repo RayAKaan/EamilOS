@@ -111,17 +111,17 @@ describe('AcceptanceVerifier', () => {
 
   it('runs a real command and reports its exit status', async () => {
     writeFileSync(join(root, 'marker.txt'), 'x', 'utf8');
-    const passing = await verifier.verify(['command_succeeds:test -f marker.txt'], root);
+    const passing = await verifier.verify(['command_succeeds:node -e "process.exit(0)"'], root);
     expect(passing.passed).toBe(true);
 
-    const failing = await verifier.verify(['command_succeeds:test -f nope.txt'], root);
+    const failing = await verifier.verify(['command_succeeds:node -e "process.exit(1)"'], root);
     expect(failing.passed).toBe(false);
     expect(failing.results[0].outcome).toBe('failed');
   });
 
   it('reports a timed-out command as inconclusive rather than failed or passed', async () => {
     const summary = await verifier.verify(
-      ['command_succeeds:sleep 5'],
+      ['command_succeeds:node -e "setTimeout(()=>{}, 5000)"'],
       root,
       { commandTimeoutMs: 100 },
     );

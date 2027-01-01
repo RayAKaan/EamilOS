@@ -186,8 +186,12 @@ describe('CP-10 — portable continuation packages', () => {
 
     expect(result.written).toBe(true);
     expect(result.mode).toBe(0o600);
-    const mode = statSync(result.path!).mode & 0o777;
-    expect(mode).toBe(0o600);
+    // Windows does not implement POSIX mode bits; statSync reports 0o666 for files regardless of
+    // the mode requested at creation. The returned intent is still asserted above.
+    if (process.platform !== 'win32') {
+      const mode = statSync(result.path!).mode & 0o777;
+      expect(mode).toBe(0o600);
+    }
 
     const onDisk = JSON.parse(readFileSync(result.path!, 'utf8')) as ContinuationPackage;
     expect(verifyPackage(onDisk).valid).toBe(true);

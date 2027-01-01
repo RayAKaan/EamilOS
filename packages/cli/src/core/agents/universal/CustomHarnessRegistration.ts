@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import type { UniversalAgentDefinition, UniversalCapabilities } from './types.js';
 import type { UniversalAgentRegistry } from './UniversalAgentRegistry.js';
@@ -39,6 +40,20 @@ import type { UniversalAgentRegistry } from './UniversalAgentRegistry.js';
  */
 const FORBIDDEN_IN_TOKEN = /[;|&`$<>(){}\[\]\\\n\r\t]/;
 const FORBIDDEN_IN_ARGV = FORBIDDEN_IN_TOKEN;
+
+/**
+ * An absolute executable path is ONE argv token even when it contains spaces or Windows
+ * separators (`C:\Program Files\nodejs\node.exe`). Those characters are only dangerous when
+ * they invite the shell to re-split the value, which an absolute path passed as a single argv
+ * element cannot do. Relative tokens stay strict.
+ */
+function isAbsoluteExecutablePath(value: string): boolean {
+  return isAbsolute(value) || /^[A-Za-z]:[\\/]/.test(value);
+}
+
+function containsForbiddenExecutableChars(value: string): boolean {
+  return FORBIDDEN_IN_TOKEN.test(isAbsoluteExecutablePath(value) ? value.replace(/\\/g, '/') : value);
+}
 const ID_PATTERN = /^custom:[a-z0-9][a-z0-9._-]{0,62}$/;
 
 /**
@@ -70,10 +85,10 @@ export const CustomInvocationSchema = z.object({
     .string()
     .min(1)
     .max(256)
-    .refine((value) => !/\s/.test(value), {
+    .refine((value) => isAbsoluteExecutablePath(value) || !/\s/.test(value), {
       message: 'executable must be a single token with no whitespace (it is one argv element)',
     })
-    .refine((value) => !FORBIDDEN_IN_TOKEN.test(value), {
+    .refine((value) => !containsForbiddenExecutableChars(value), {
       message: 'executable must not contain shell metacharacters',
     }),
   /** Literal flags placed before the prompt. No prompt slot here. */
@@ -82,7 +97,7 @@ export const CustomInvocationSchema = z.object({
       z
         .string()
         .max(128)
-        .refine((value) => !FORBIDDEN_IN_TOKEN.test(value), {
+        .refine((value) => !containsForbiddenExecutableChars(value), {
           message: 'flag must not contain shell metacharacters',
         }),
     )

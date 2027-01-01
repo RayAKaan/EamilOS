@@ -55,7 +55,10 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  // The SQLite handle is a live file handle on Windows; close it before removing the directory,
+  // otherwise the removal is an EPERM that says nothing about the code under test.
+  memory.close();
+  if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe('startup reconciliation — observed, unknown, and absent are three different things', () => {

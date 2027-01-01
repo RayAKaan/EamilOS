@@ -205,12 +205,19 @@ export class EngineeringMemoryStore {
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
-    // Durability over throughput: a memory row lost to an unclean shutdown is a fact the next harness
-    // will be told does not exist. WAL alone does not guarantee the last commit survives a power cut.
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('synchronous = FULL');
-    this.db.pragma('foreign_keys = ON');
-    this.migrate();
+    try {
+      // Durability over throughput: a memory row lost to an unclean shutdown is a fact the next harness
+      // will be told does not exist. WAL alone does not guarantee the last commit survives a power cut.
+      this.db.pragma('journal_mode = WAL');
+      this.db.pragma('synchronous = FULL');
+      this.db.pragma('foreign_keys = ON');
+      this.migrate();
+    } catch (error) {
+      // A refused schema (or an unreadable file) must not leave a live handle behind: on Windows that
+      // keeps the database file locked and the caller cannot recover the directory.
+      this.db.close();
+      throw error;
+    }
   }
 
   static openIn(stateDir: string): EngineeringMemoryStore {

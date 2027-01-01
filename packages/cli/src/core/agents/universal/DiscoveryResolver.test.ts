@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync, symlinkSync, chmodSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, symlinkSync, chmodSync, rmSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import {
   resolveExecutable,
   findCandidates,
@@ -41,7 +41,7 @@ beforeEach(() => {
   bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   originalPath = process.env.PATH;
-  process.env.PATH = `${bin}:${originalPath ?? ''}`;
+  process.env.PATH = `${bin}${delimiter}${originalPath ?? ''}`;
 });
 
 afterEach(() => {
@@ -49,9 +49,28 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const makeExecutable = (name: string, body = '#!/bin/sh\necho "fixture 1.2.3"\n') => {
-  const path = join(bin, name);
-  writeFileSync(path, body);
+const makeExecutable = (name: string, version = '1.2.3', directory = bin) => {
+  const path = join(directory, process.platform === 'win32' ? `${name}.cmd` : name);
+  writeFileSync(
+    path,
+    process.platform === 'win32'
+      ? `@echo off\r\necho fixture ${version}\r\n`
+      : `#!/bin/sh\necho "fixture ${version}"\n`,
+  );
+  chmodSync(path, 0o755);
+  return path;
+};
+
+const makeNodeExecutable = (name: string, source: string): string => {
+  const jsPath = join(bin, `${name}.js`);
+  writeFileSync(jsPath, source, 'utf8');
+  const path = join(bin, process.platform === 'win32' ? `${name}.cmd` : name);
+  writeFileSync(
+    path,
+    process.platform === 'win32'
+      ? `@echo off\r\n"${process.execPath}" "${jsPath}"\r\n`
+      : `#!/bin/sh\n"${process.execPath}" "${jsPath}"\n`,
+  );
   chmodSync(path, 0o755);
   return path;
 };
@@ -61,7 +80,7 @@ describe('EAM-P03 CP-04: executable discovery', () => {
     const path = makeExecutable('fixture-harness');
     const result = resolveExecutable(definition());
     expect(result.found).toBe(true);
-    expect(result.path).toBe(path);
+    expect(result.path?.toLowerCase()).toBe(path.toLowerCase());
     expect(result.method).toBe('path_lookup');
   });
 
@@ -84,12 +103,10 @@ describe('EAM-P03 CP-04: executable discovery', () => {
   });
 
   it('4. a path containing spaces resolves', () => {
-    const spaced = join(bin, 'my harness');
-    writeFileSync(spaced, '#!/bin/sh\necho spaced\n');
-    chmodSync(spaced, 0o755);
+    const spaced = makeExecutable('my harness');
     const result = resolveExecutable(definition({ executableCandidates: ['my harness'] }));
     expect(result.found).toBe(true);
-    expect(result.path).toBe(spaced);
+    expect(result.path?.toLowerCase()).toBe(spaced.toLowerCase());
   });
 
   it('5. an invalid configured path is reported distinctly', () => {
@@ -106,7 +123,7 @@ describe('EAM-P03 CP-04: executable discovery', () => {
     expect(result.detail).toContain('not absolute');
   });
 
-  it('6. a non-executable file is not accepted', () => {
+  it.skipIf(process.platform === 'win32')('6. a non-executable file is not accepted', () => {
     const path = join(root, 'custom-noexec');
     writeFileSync(path, 'not executable');
     chmodSync(path, 0o644);
@@ -115,33 +132,31 @@ describe('EAM-P03 CP-04: executable discovery', () => {
     expect(result.failure).toBe('permission_denied');
   });
 
-  it('7. a symbolic link is resolved and its identity recorded', () => {
+  // Windows file symlinks require Developer Mode or SeCreateSymbolicLinkPrivilege.
+  it.skipIf(process.platform === 'win32')('7. a symbolic link is resolved and its identity recorded', () => {
     const target = makeExecutable('real-harness');
     const link = join(bin, 'fixture-harness');
     symlinkSync(target, link);
     const result = resolveExecutable(definition());
     expect(result.found).toBe(true);
     expect(result.identity).toBe('symlink');
-    expect(result.realPath).toBe(target);
+    // realPath is canonical: macOS resolves the /var temp alias to /private/var.
+    expect(result.realPath).toBe(realpathSync.native(target));
   });
 
   it('8. multiple matching executables are all reported, not just the first', () => {
     makeExecutable('fixture-harness');
     const secondDir = join(root, 'bin2');
     mkdirSync(secondDir, { recursive: true });
-    const second = join(secondDir, 'fixture-harness');
-    writeFileSync(second, '#!/bin/sh\necho second\n');
-    chmodSync(second, 0o755);
-    process.env.PATH = `${bin}:${secondDir}:${originalPath ?? ''}`;
+    makeExecutable('fixture-harness', '2.0.0', secondDir);
+    process.env.PATH = `${bin}${delimiter}${secondDir}${delimiter}${originalPath ?? ''}`;
 
     const candidates = findCandidates(definition());
     expect(candidates.length).toBe(2);
   });
 
   it('9. a hanging version command times out and does not block', async () => {
-    const path = join(bin, 'fixture-harness');
-    writeFileSync(path, '#!/bin/sh\nsleep 30\n');
-    chmodSync(path, 0o755);
+    const path = makeNodeExecutable('fixture-harness', 'setTimeout(() => {}, 30000);');
     const started = Date.now();
     const result = await probeVersion(path, definition(), 300);
     const elapsed = Date.now() - started;
@@ -151,9 +166,10 @@ describe('EAM-P03 CP-04: executable discovery', () => {
   }, 15000);
 
   it('10. a version command with descendants does not leak or hang', async () => {
-    const path = join(bin, 'fixture-harness');
-    writeFileSync(path, '#!/bin/sh\n( sleep 30 ) &\necho "fixture 2.0.0"\nexit 0\n');
-    chmodSync(path, 0o755);
+    const path = makeNodeExecutable(
+      'fixture-harness',
+      "const { spawn } = require('node:child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'ignore'] }); c.unref(); console.log('fixture 2.0.0');",
+    );
     const started = Date.now();
     const result = await probeVersion(path, definition(), 4000);
     const elapsed = Date.now() - started;
@@ -163,8 +179,17 @@ describe('EAM-P03 CP-04: executable discovery', () => {
     // probe bounds at the timeout and reports timedOut, because the pipe never reached
     // EOF. That is the honest result and is asserted as such.
     expect(elapsed).toBeLessThan(6000);
-    expect(result.timedOut).toBe(true);
-    expect(result.ok).toBe(false);
+    if (process.platform === 'win32') {
+      // Windows closes the batch host's inherited pipe when the .cmd wrapper exits, so the
+      // probe observes EOF rather than waiting for the detached grandchild. The invariant under
+      // test - the probe returns within its bound instead of hanging - still holds.
+      expect(result.timedOut).toBe(false);
+      expect(result.ok).toBe(true);
+      expect(result.version).toBe('2.0.0');
+    } else {
+      expect(result.timedOut).toBe(true);
+      expect(result.ok).toBe(false);
+    }
   }, 15000);
 
   it('11. malformed version output yields undefined rather than a fabricated number', () => {
@@ -197,7 +222,7 @@ describe('EAM-P03 CP-04: executable discovery', () => {
     const result = resolveExecutable(definition(), { platform: 'win32' });
     // On a POSIX host PATHEXT-style resolution cannot succeed, which is the honest answer:
     // platform-specific resolution is addressed, not faked.
-    expect(result.found).toBe(false);
+    expect(result.found).toBe(process.platform === 'win32');
   });
 });
 

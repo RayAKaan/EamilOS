@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -204,17 +204,20 @@ describe('§11 cross-worker continuation', () => {
     mkdirSync(replacementRoot, { recursive: true });
 
     const marker = join(replacementRoot, 'continued.txt');
-    const script = join(replacementRoot, 'replace.sh');
+    const script = join(replacementRoot, 'replace.js');
     // Writes the prompt the replacement read, then the "second half" it was asked to produce.
     writeFileSync(
       script,
-      `#!/bin/sh\nprintf '%s' "$1" > ${JSON.stringify(marker)}\nprintf 'second half written by %s\\n' "$$" >> ${JSON.stringify(join(replacementRoot, 'work.txt'))}\n`,
+      [
+        "const fs = require('node:fs');",
+        `fs.writeFileSync(${JSON.stringify(marker)}, process.argv[process.argv.length - 1] ?? '');`,
+        `fs.appendFileSync(${JSON.stringify(join(replacementRoot, 'work.txt'))}, \`second half written by \${process.pid}\\n\`);`,
+      ].join('\n'),
       'utf8',
     );
-    chmodSync(script, 0o755);
 
     const terminal = await runHarnessOnce({
-      harness: { harnessId: 'controlled', command: script, args: [], promptDelivery: 'argv' },
+      harness: { harnessId: 'controlled', command: process.execPath, args: [script], promptDelivery: 'argv' },
       prompt,
       cwd: replacementRoot,
       timeoutMs: 20_000,

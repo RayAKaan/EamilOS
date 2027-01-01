@@ -56,7 +56,8 @@ describe('CP-20 §4.5 — workspace containment (P07-AC-294, 295)', () => {
     writeFileSync(join(outside, 'secret.txt'), 'secret', 'utf8');
     try {
       // A symlink INSIDE the workspace pointing out. Every textual check passes; the OS follows it.
-      symlinkSync(outside, join(root, 'escape'), 'dir');
+      // Windows requires a junction for directory links; a plain 'dir' symlink needs Developer Mode.
+      symlinkSync(outside, join(root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
       const result = new PathValidator(root).validate('escape/secret.txt');
       expect(result.safe).toBe(false);
       expect(result.rejectionRule).toBe('SYMLINK_ESCAPE');

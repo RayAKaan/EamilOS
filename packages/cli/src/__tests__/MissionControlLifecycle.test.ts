@@ -93,7 +93,12 @@ describe('EAM-P02 CP-03: MissionControl reaches verified completion', () => {
       missions: MissionEngine;
     };
     const registry = (dispatcher as unknown as { scheduler: { registry: HarnessRegistry } }).scheduler.registry;
-    if (adapter) registry.register(adapter);
+    if (adapter) {
+      registry.register(adapter);
+      for (const descriptor of registry.list()) {
+        if (descriptor.id !== adapter.descriptor.id) registry.unregister(descriptor.id);
+      }
+    }
     return control;
   };
 

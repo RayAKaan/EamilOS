@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
@@ -166,9 +166,25 @@ export interface CaptureOptions {
  * clean" is worse than one that fails, because the guess propagates into a checkpoint that a
  * replacement harness will trust.
  */
+/**
+ * Canonical absolute path: resolve, then follow OS-level aliases where the path exists.
+ *
+ * macOS exposes `/var` as a symlink to `/private/var`, and Git reports the canonical form. Without
+ * this, the workspace identity (from the caller's path) and the repository identity (from Git)
+ * name the same directory differently and reconciliation reports a false divergence.
+ */
+function canonical(path: string): string {
+  const resolved = resolve(path);
+  try {
+    return normalize(realpathSync.native(resolved));
+  } catch {
+    return normalize(resolved);
+  }
+}
+
 export function captureWorkspaceState(options: CaptureOptions): WorkspaceState {
   const requestedRoot = options.root ?? process.cwd();
-  const workspaceId = normalize(resolve(requestedRoot));
+  const workspaceId = canonical(requestedRoot);
   const gaps: string[] = [];
 
   const rootCall = git(['rev-parse', '--show-toplevel'], workspaceId);
@@ -188,7 +204,7 @@ export function captureWorkspaceState(options: CaptureOptions): WorkspaceState {
     });
   }
 
-  const repositoryRoot = rootCall.stdout.trim();
+  const repositoryRoot = canonical(rootCall.stdout.trim());
   const worktree = repositoryRoot;
 
   const commitCall = git(['rev-parse', 'HEAD'], workspaceId);
@@ -202,7 +218,9 @@ export function captureWorkspaceState(options: CaptureOptions): WorkspaceState {
   if (detached && commit !== null) gaps.push('HEAD is detached; no branch recorded');
 
   const worktreeCall = git(['rev-parse', '--show-toplevel'], workspaceId);
-  const resolvedWorktree = worktreeCall.ok ? worktreeCall.stdout.trim() : worktree;
+  const resolvedWorktree = worktreeCall.ok
+    ? canonical(worktreeCall.stdout.trim())
+    : worktree;
 
   const statusCall = git(['status', '--porcelain=v1', '-z'], workspaceId);
   if (!statusCall.ok) {

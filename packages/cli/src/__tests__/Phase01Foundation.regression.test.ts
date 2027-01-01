@@ -201,8 +201,11 @@ describe('probeProcess: shared bounded probe contract', () => {
   };
 
   it('returns ok with the first output line for a successful command', async () => {
-    const ok = fixture('ok-harness', '#!/bin/sh\necho "ok-harness 2.0.14"\necho "extra noise"\n');
-    const result = await probeProcess(ok, ['--version'], 3000);
+    const result = await probeProcess(
+      process.execPath,
+      ['-e', 'console.log("ok-harness 2.0.14"); console.log("extra noise")'],
+      3000,
+    );
 
     expect(result.ok).toBe(true);
     expect(result.code).toBe(0);
@@ -211,8 +214,11 @@ describe('probeProcess: shared bounded probe contract', () => {
   });
 
   it('reports a non-zero exit as not ok, preserving the message', async () => {
-    const broken = fixture('broken-harness', '#!/bin/sh\necho "install is corrupt" >&2\nexit 127\n');
-    const result = await probeProcess(broken, ['--version'], 3000);
+    const result = await probeProcess(
+      process.execPath,
+      ['-e', 'console.error("install is corrupt"); process.exit(127)'],
+      3000,
+    );
 
     expect(result.ok).toBe(false);
     expect(result.code).toBe(127);
@@ -228,16 +234,19 @@ describe('probeProcess: shared bounded probe contract', () => {
   });
 
   it('bounds a blocking command and reports the timeout', async () => {
-    const hang = fixture('hang', '#!/bin/sh\nsleep 30\n');
     const started = Date.now();
-    const result = await probeProcess(hang, [], 400);
+    const result = await probeProcess(
+      process.execPath,
+      ['-e', 'setTimeout(() => {}, 30000)'],
+      400,
+    );
     const elapsed = Date.now() - started;
 
     expect(result.ok).toBe(false);
     expect(result.timedOut).toBe(true);
     expect(result.error).toContain('probe timeout after 400ms');
     expect(elapsed).toBeLessThan(5000);
-    try { execFileSync('pkill', ['-f', hang]); } catch { /* gone */ }
+    // probeProcess terminates the process tree on timeout; no POSIX pkill needed.
   }, 15000);
 
   it('does not leak a grandchild that would pin the event loop open', async () => {

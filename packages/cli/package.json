@@ -93,11 +93,11 @@
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.18.1",
-    "@vitest/coverage-v8": "^4.1.2",
+    "@vitest/coverage-v8": "^4.1.12",
     "esbuild": "^0.28.1",
-    "rimraf": "^5.0.0",
+    "rimraf": "^6.1.5",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.2"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=20.0.0"

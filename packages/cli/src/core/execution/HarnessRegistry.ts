@@ -115,22 +115,29 @@ export class HarnessRegistry {
         )
       : Array.from(this.adapters.values());
 
-    for (const adapter of adapters) {
-      const availability = await adapter.detect();
-      const health = await adapter.health();
-      const descriptor = this.descriptors.get(adapter.descriptor.id);
-      if (!descriptor) continue;
+    const refreshes = await Promise.all(
+      adapters.map(async (adapter) => {
+        const availability = await adapter.detect();
+        const health = await adapter.health();
+        const descriptor = this.descriptors.get(adapter.descriptor.id);
+        if (!descriptor) return undefined;
 
-      const status = this.statusFor(availability, health);
-      const updated: HarnessDescriptor = HarnessDescriptorSchema.parse({
-        ...descriptor,
-        status,
-        version: descriptor.version,
-        availability,
-      });
+        const status = this.statusFor(availability, health);
+        const updated: HarnessDescriptor = HarnessDescriptorSchema.parse({
+          ...descriptor,
+          status,
+          version: descriptor.version,
+          availability,
+        });
 
-      this.descriptors.set(updated.id, updated);
-      this.healthState.set(updated.id, health);
+        return { updated, health };
+      }),
+    );
+
+    for (const refreshed of refreshes) {
+      if (refreshed === undefined) continue;
+      this.descriptors.set(refreshed.updated.id, refreshed.updated);
+      this.healthState.set(refreshed.updated.id, refreshed.health);
     }
 
     return this.list();

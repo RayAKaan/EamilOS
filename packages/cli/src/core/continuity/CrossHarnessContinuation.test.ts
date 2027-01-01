@@ -1,9 +1,9 @@
 /**
- * MD-014 WP-03 — continuation onto a DIFFERENT harness executable.
+ * MD-014 WP-03 ? continuation onto a DIFFERENT harness executable.
  *
- * The demonstrations use genuinely different executables: a bash script and a python3 script. A relabelled
- * copy of one harness would prove nothing about moving work to a different tool, which is the capability at
- * issue.
+ * The demonstrations use genuinely different executables: bash and python3 on POSIX, Node and Windows
+ * PowerShell on Windows where bash is absent. A relabelled copy of one harness would prove nothing about
+ * moving work to a different tool, which is the capability at issue.
  */
 
 import { describe, expect, it, afterEach } from 'vitest';
@@ -37,12 +37,22 @@ afterEach(() => {
 
 const NOW = '2026-12-10T16:00:00.000Z';
 
-/** Write a real harness and return its path. `lang` selects bash or python3 — genuinely different runtimes. */
-function writeHarness(dir: string, name: string, lang: 'bash' | 'python', body: string): string {
-  const path = join(dir, name);
-  writeFileSync(path, lang === 'python' ? `#!/usr/bin/env python3\n${body}` : `#!/bin/bash\n${body}`, 'utf8');
+/** Write a real harness and return the command that runs it. */
+interface HarnessSpec { readonly command: string; readonly args: string[]; }
+
+function writeHarness(dir: string, name: string, lang: 'bash' | 'python', body: string): HarnessSpec {
+  const windows = process.platform === 'win32';
+  const extension = windows ? (lang === 'bash' ? '.js' : '.ps1') : (lang === 'python' ? '.py' : '.sh');
+  const path = join(dir, name + extension);
+  const contents = windows ? body : (lang === 'python' ? '#!/usr/bin/env python3\n' + body : '#!/bin/bash\n' + body);
+  writeFileSync(path, contents, 'utf8');
+  if (windows) {
+    return lang === 'bash'
+      ? { command: process.execPath, args: [path] }
+      : { command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-File', path] };
+  }
   chmodSync(path, 0o755);
-  return path;
+  return { command: path, args: [] };
 }
 
 function prepare(dir: string) {
@@ -88,7 +98,7 @@ function prepare(dir: string) {
 }
 
 describe('WP-03 cross-harness continuation', () => {
-  it('a bash harness\u2019s work is continued by a python3 harness, and the combined output is verified', { timeout: 60_000 }, async () => {
+  it('a first harness\u2019s work is continued by a different harness executable, and the combined output is verified', { timeout: 60_000 }, async () => {
     const dir = scratch();
     const ws = join(dir, 'ws');
     mkdirSync(ws, { recursive: true });
@@ -97,12 +107,20 @@ describe('WP-03 cross-harness continuation', () => {
     // Harness A: bash. Writes the first half and records its own pid.
     const harnessA = writeHarness(
       dir,
-      'harnessA.sh',
+      'harnessA',
       'bash',
-      `printf 'HALF-ONE by A pid=%s\\n' "$$" > "$(pwd)/work.txt"\nprintf 'A:%s' "$$" > "$(pwd)/identity.txt"\n`,
+      process.platform === 'win32'
+        ? [
+            "const fs = require('node:fs');",
+            "const path = require('node:path');",
+            "const cwd = process.cwd();",
+            "fs.writeFileSync(path.join(cwd, 'work.txt'), 'HALF-ONE by A pid=' + process.pid + '\\n');",
+            "fs.writeFileSync(path.join(cwd, 'identity.txt'), 'A:' + process.pid);",
+          ].join('\n')
+        : `printf 'HALF-ONE by A pid=%s\\n' "$$" > "$(pwd)/work.txt"\nprintf 'A:%s' "$$" > "$(pwd)/identity.txt"\n`,
     );
     const aRun = await runHarnessOnce({
-      harness: { harnessId: 'harness-A', command: harnessA, args: [], promptDelivery: 'argv' },
+      harness: { harnessId: 'harness-A', promptDelivery: 'argv', ...harnessA },
       prompt: 'write the first half',
       cwd: ws,
       timeoutMs: 20_000,
@@ -112,13 +130,19 @@ describe('WP-03 cross-harness continuation', () => {
     // Harness B: python3 — a different interpreter and a different file.
     const harnessB = writeHarness(
       dir,
-      'harnessB.py',
+      'harnessB',
       'python',
-      [
-        'import sys, os',
-        'open(os.path.join(os.getcwd(), "identity.txt"), "a").write("B:%d" % os.getpid())',
-        'open(os.path.join(os.getcwd(), "work.txt"), "a").write("HALF-TWO by B pid=%d\\n" % os.getpid())',
-      ].join('\n'),
+      process.platform === 'win32'
+        ? [
+            '$cwd = (Get-Location).Path',
+            '[System.IO.File]::AppendAllText((Join-Path $cwd \'identity.txt\'), "B:$PID")',
+            'Add-Content -LiteralPath (Join-Path $cwd \'work.txt\') -Value "HALF-TWO by B pid=$PID"',
+          ].join('\n')
+        : [
+            'import sys, os',
+            'open(os.path.join(os.getcwd(), "identity.txt"), "a").write("B:%d" % os.getpid())',
+            'open(os.path.join(os.getcwd(), "work.txt"), "a").write("HALF-TWO by B pid=%d\\n" % os.getpid())',
+          ].join('\n'),
     );
 
     const outcome = planCrossHarnessContinuation({
@@ -140,7 +164,7 @@ describe('WP-03 cross-harness continuation', () => {
     expect(outcome.strategy).toBe('portable');
 
     const bRun = await runHarnessOnce({
-      harness: { harnessId: 'harness-B', command: harnessB, args: [], promptDelivery: 'argv' },
+      harness: { harnessId: 'harness-B', promptDelivery: 'argv', ...harnessB },
       prompt: outcome.prompt ?? '',
       cwd: ws,
       timeoutMs: 20_000,

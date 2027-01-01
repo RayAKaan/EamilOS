@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, it, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EngineeringMemoryStore } from './EngineeringMemory.js';
@@ -208,12 +208,11 @@ describe('P07-AC-160 collaborative memory reuse', () => {
 
     // A genuine child process, given the prompt as argv exactly as the daemon does.
     const marker = join(root, 'seen.txt');
-    const script = join(root, 'record.sh');
-    writeFileSync(script, `#!/bin/sh\nprintf '%s' "$1" > ${JSON.stringify(marker)}\necho '{"ok":true}'\n`, 'utf8');
-    chmodSync(script, 0o755);
+    const script = join(root, 'record.js');
+    writeFileSync(script, `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(marker)}, process.argv[process.argv.length - 1] ?? '');\nconsole.log(JSON.stringify({ ok: true }));\n`, 'utf8');
 
     const terminal = await runHarnessOnce({
-      harness: { harnessId: 'record', command: script, args: [], promptDelivery: 'argv' },
+      harness: { harnessId: 'record', command: process.execPath, args: [script], promptDelivery: 'argv' },
       prompt,
       cwd: root,
       timeoutMs: 20_000,

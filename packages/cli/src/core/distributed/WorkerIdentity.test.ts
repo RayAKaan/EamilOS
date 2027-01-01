@@ -235,8 +235,12 @@ describe('worker authentication: credential hygiene', () => {
 
     // The worker's key file is the only thing in its directory, and it is not world-readable.
     expect(readdirSync(workerDir)).toEqual(['worker-a.key']);
-    const mode = statSync(join(workerDir, 'worker-a.key')).mode & 0o777;
-    expect(mode & 0o077, 'private key must not be group- or world-readable').toBe(0);
+    // Windows has no POSIX mode bits: statSync reports 0o666 for every file. The write still
+    // requests 0o600; the mode assertion is meaningful only where the OS enforces it.
+    if (process.platform !== 'win32') {
+      const mode = statSync(join(workerDir, 'worker-a.key')).mode & 0o777;
+      expect(mode & 0o077, 'private key must not be group- or world-readable').toBe(0);
+    }
   });
 });
 

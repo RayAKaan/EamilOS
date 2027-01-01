@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, existsSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CoordinatorTransport, type Envelope } from './WorkerTransport.js';
@@ -24,29 +24,27 @@ afterEach(async () => {
   for (const item of open.splice(0)) await item.close().catch(() => undefined);
 });
 
-/** A controlled harness that writes a marker file naming its own pid and the attempt. */
-function writeFixtureHarness(directory: string): string {
-  const path = join(directory, 'controlled-harness.sh');
+/** A controlled Node harness that writes a marker file naming its own pid and the attempt. */
+interface FixtureHarness { readonly command: string; readonly args: string[]; readonly script: string; }
+
+function writeFixtureHarness(directory: string): FixtureHarness {
+  const script = join(directory, 'controlled-harness.js');
   writeFileSync(
-    path,
+    script,
     [
-      '#!/bin/bash',
-      '# Controlled executable harness (F-02): deterministic local work, no network, no inference.',
-      'PROMPT="$2"',
-      'echo "harness-pid=$$" > harness-ran.txt',
-      'echo "prompt=$PROMPT" >> harness-ran.txt',
-      'sleep 0.35',
-      'echo "{\\"ok\\":true}"',
+      "const fs = require('node:fs');",
+      "const prompt = process.argv[process.argv.length - 1] ?? '';",
+      "fs.writeFileSync('harness-ran.txt', `harness-pid=${process.pid}\nprompt=${prompt}\n`);",
+      "setTimeout(() => { console.log(JSON.stringify({ ok: true })); }, 350);",
     ].join('\n'),
     'utf8',
   );
-  chmodSync(path, 0o755);
-  return path;
+  return { command: process.execPath, args: [script, 'run'], script };
 }
 
 interface Setup {
   readonly root: string;
-  readonly harnessPath: string;
+  readonly controlledHarness: FixtureHarness;
   readonly authenticator: WorkerAuthenticator;
   readonly credentials: Map<string, WorkerCredential>;
   readonly transport: CoordinatorTransport;
@@ -56,7 +54,7 @@ interface Setup {
 
 async function setup(workerIds: string[], missions: string[]): Promise<Setup> {
   const root = mkdtempSync(join(tmpdir(), 'eam-md013-dist-'));
-  const harnessPath = writeFixtureHarness(root);
+  const controlledHarness = writeFixtureHarness(root);
   const authenticator = new WorkerAuthenticator({ stateDir: join(root, 'auth'), coordinatorId: 'dist-coordinator' });
   const credentials = new Map<string, WorkerCredential>();
   for (const workerId of workerIds) {
@@ -71,7 +69,7 @@ async function setup(workerIds: string[], missions: string[]): Promise<Setup> {
   });
   const port = await transport.listen();
   open.push({ close: () => transport.close() });
-  return { root, harnessPath, authenticator, credentials, transport, port, received };
+  return { root, controlledHarness, authenticator, credentials, transport, port, received };
 }
 
 function daemonFor(s: Setup, workerId: string): { daemon: WorkerDaemon; incarnation: string } {
@@ -79,7 +77,7 @@ function daemonFor(s: Setup, workerId: string): { daemon: WorkerDaemon; incarnat
     workerId,
     port: s.port,
     credential: s.credentials.get(workerId)!,
-    harnesses: [{ harnessId: 'controlled', command: s.harnessPath, args: ['run'] }],
+    harnesses: [{ harnessId: 'controlled', ...s.controlledHarness }],
     workspaceRoot: join(s.root, 'workspaces', workerId),
     stateDir: join(s.root, 'daemon-state', workerId),
     heartbeatMs: 60_000,
@@ -203,15 +201,14 @@ describe('worker daemon: actual execution on a separate worker', () => {
   it('a failing harness is reported as FAILED with the real exit code, not as a completion', async () => {
     const s = await setup(['worker-a'], ['m-1']);
     const root = s.root;
-    const failing = join(root, 'failing-harness.sh');
-    writeFileSync(failing, '#!/bin/bash\nexit 7\n', 'utf8');
-    chmodSync(failing, 0o755);
+    const failing = join(root, 'failing-harness.js');
+    writeFileSync(failing, 'process.exit(7);\n', 'utf8');
 
     const daemon = new WorkerDaemon({
       workerId: 'worker-a',
       port: s.port,
       credential: s.credentials.get('worker-a')!,
-      harnesses: [{ harnessId: 'failing', command: failing }],
+      harnesses: [{ harnessId: 'failing', command: process.execPath, args: [failing] }],
       workspaceRoot: join(root, 'workspaces', 'worker-a'),
       stateDir: join(root, 'daemon-state', 'worker-a'),
       heartbeatMs: 60_000,
@@ -253,7 +250,7 @@ describe('worker daemon: lifecycle journal survives a restart', () => {
       workerId: 'worker-a',
       port: s.port,
       credential: s.credentials.get('worker-a')!,
-      harnesses: [{ harnessId: 'controlled', command: s.harnessPath, args: ['run'] }],
+      harnesses: [{ harnessId: 'controlled', ...s.controlledHarness }],
       workspaceRoot: join(s.root, 'workspaces', 'worker-a'),
       stateDir,
       heartbeatMs: 60_000,
@@ -275,12 +272,11 @@ describe('worker daemon: lifecycle journal survives a restart', () => {
 describe('harness runner: the shared launch-and-wait path', () => {
   it('reports a timeout as a failure with a signal, never as a completion', async () => {
     const root = mkdtempSync(join(tmpdir(), 'eam-md013-timeout-'));
-    const slow = join(root, 'slow.sh');
-    writeFileSync(slow, '#!/bin/bash\nsleep 5\n', 'utf8');
-    chmodSync(slow, 0o755);
+    const slow = join(root, 'slow.js');
+    writeFileSync(slow, 'setTimeout(() => {}, 5000);\n', 'utf8');
 
     const result = await runHarnessOnce({
-      harness: { harnessId: 'slow', command: slow },
+      harness: { harnessId: 'slow', command: process.execPath, args: [slow] },
       prompt: '',
       cwd: root,
       timeoutMs: 250,

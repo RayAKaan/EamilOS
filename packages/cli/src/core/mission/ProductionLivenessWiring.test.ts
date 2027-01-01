@@ -21,24 +21,34 @@
  * makes: refused while live, accepted after a real exit.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildSync } from 'esbuild';
 import { claimMissionOwnership, closeMissionOwnership } from './MissionIdentity.js';
 import { observeAttemptLiveness, readProcessIdentity, observeProcess } from './ProcessLiveness.js';
 
-const DIST = join(process.cwd(), 'dist');
+const SRC = join(process.cwd(), 'src', 'core', 'mission');
+
+/** Bundle the TypeScript entry for a real child process; tests run before `npm run build`. */
+function bundleForChild(cwd: string, entry: string, name: string): string {
+  const outfile = join(cwd, name);
+  buildSync({ entryPoints: [join(SRC, entry)], bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'silent' });
+  return outfile;
+}
 
 /**
  * Run a claim in a SEPARATE process so that "the holder died" is a real process exit rather than a mocked
  * return value. `dist` is used because the entry points under test are the compiled production ones.
  */
 function claimInChild(cwd: string, missionId: string, attemptId: string, holdMs: number): { pid: number } | undefined {
+  const missionBundle = bundleForChild(cwd, 'MissionIdentity.ts', 'mission-identity.cjs');
+  const livenessBundle = bundleForChild(cwd, 'ProcessLiveness.ts', 'process-liveness.cjs');
   const script = `
-    const { claimMissionOwnership } = require(${JSON.stringify(join(DIST, 'core/mission/MissionIdentity.js'))});
-    const { readProcessIdentity, observeAttemptLiveness } = require(${JSON.stringify(join(DIST, 'core/mission/ProcessLiveness.js'))});
+    const { claimMissionOwnership } = require(${JSON.stringify(missionBundle)});
+    const { readProcessIdentity, observeAttemptLiveness } = require(${JSON.stringify(livenessBundle)});
     const r = claimMissionOwnership({
       workspaceRoot: ${JSON.stringify(cwd)},
       missionId: ${JSON.stringify(missionId)},
@@ -72,6 +82,10 @@ function claimHere(cwd: string, missionId: string, attemptId: string) {
 }
 
 describe('P07-D-12 production liveness wiring', () => {
+  // The first cold Windows identity probe launches PowerShell (~3–4s). Warm it once so each claim
+  // is measured against the identity contract, not against platform process-start latency.
+  beforeAll(() => { readProcessIdentity(process.pid); }, 30_000);
+
   it('records the holder process identity in the durable ownership record', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'p07d12-'));
     try {
@@ -104,7 +118,7 @@ describe('P07-D-12 production liveness wiring', () => {
     }
   });
 
-  it('accepts a new claimant after a REAL child process that held the claim exited', () => {
+  it('accepts a new claimant after a REAL child process that held the claim exited', { timeout: 30_000 }, () => {
     const cwd = mkdtempSync(join(tmpdir(), 'p07d12-'));
     try {
       const child = claimInChild(cwd, 'm-dead', 'attempt-child', 50);

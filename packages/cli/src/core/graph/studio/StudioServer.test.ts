@@ -40,7 +40,8 @@ describe('Studio static asset path security', () => {
     writeFileSync(join(sibling, 'secret.txt'), 'private');
     expect(resolveStudioAssetPath(assets, '/index.html')).toBe(join(assets, 'index.html'));
     expect(resolveStudioAssetPath(assets, '/%2e%2e%2fassets-private%2fsecret.txt')).toBeUndefined();
-    symlinkSync(sibling, join(assets, 'linked'));
+    // Junctions need no elevation on Windows; a file/dir symlink does.
+    symlinkSync(sibling, join(assets, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
     expect(resolveStudioAssetPath(assets, '/linked/secret.txt')).toBeUndefined();
   });
 });
