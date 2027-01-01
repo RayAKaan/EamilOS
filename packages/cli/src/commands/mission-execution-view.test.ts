@@ -22,13 +22,12 @@ import * as esbuild from 'esbuild';
 import { OwnershipRegistry } from '../core/distributed/FencedOwnership.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const short = Math.random().toString(36).slice(2, 8);
 let root = '';
 let cliPath = '';
 let bundleDir = '';
 
 beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), `eam-p07-cp19-${short}-`));
+  root = mkdtempSync(join(tmpdir(), 'cp-'));
   // The bundle must live INSIDE the package: `src/index.ts` reads `../package.json` from its own
   // directory. A bundle in /tmp resolves that to /package.json and dies at startup — which is how
   // this test first failed, and the same layout constraint `dist/` obeys.
@@ -471,12 +470,18 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(1);
       rmSync(artifact);
       // The HTTP fixture resolves the isolated Git worktree used by mission run.
-      const direct = join(root, 'http-direct');
+      // Leave room for Git for Windows to create nested worktree refs and lock files.
+      const direct = join(root, 'd');
       gitInit(direct);
+      const trace = join(root, 'git-events.json');
+      const pinnedEnv = { ...env, GIT_TRACE2_EVENT: trace };
       writeFileSync(join(root, 'http-target'), direct);
       const pinned = runCli(['mission', 'run', 'pinned dispatch', '--dir', direct, '--agent', 'opendots:fixture',
-        '--accept', 'file_exists:controlled-harness.txt', '--accept', 'dir_exists:.', '--json'], env, { cwd: project });
-      expect(pinned.status, String(pinned.stderr) + String(pinned.stdout).slice(-500)).toBe(0);
+        '--accept', 'file_exists:controlled-harness.txt', '--accept', 'dir_exists:.', '--json'], pinnedEnv, { cwd: project });
+      const gitErrors = pinned.status !== 0 && existsSync(trace)
+        ? readFileSync(trace, 'utf8').split('\n').filter(line => line.includes('"event":"error"')).join('\n').slice(-1000)
+        : '';
+      expect(pinned.status, gitErrors + String(pinned.stderr) + String(pinned.stdout).slice(-500)).toBe(0);
       const record = JSON.parse(pinned.stdout);
       expect(record.mission.metadata.requiredHarnessId).toBe('opendots:fixture');
       expect(record.result.completed).toBe(true);
