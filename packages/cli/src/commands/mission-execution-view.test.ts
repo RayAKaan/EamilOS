@@ -15,20 +15,19 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import * as esbuild from 'esbuild';
 
 import { OwnershipRegistry } from '../core/distributed/FencedOwnership.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const short = Math.random().toString(36).slice(2, 8);
 let root = '';
 let cliPath = '';
 let bundleDir = '';
 
 beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), `eam-p07-cp19-${short}-`));
+  root = mkdtempSync(join(tmpdir(), 'cp-'));
   // The bundle must live INSIDE the package: `src/index.ts` reads `../package.json` from its own
   // directory. A bundle in /tmp resolves that to /package.json and dies at startup — which is how
   // this test first failed, and the same layout constraint `dist/` obeys.
@@ -164,7 +163,13 @@ function stderrForAssertion(result: ReturnType<typeof runCli>): string {
 function controlledPath(): string {
   if (process.platform !== 'win32') return '/usr/bin:/bin';
   const windows = process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows';
-  return [join(windows, 'System32'), windows].join(';');
+  // Git for Windows lives outside System32. Include only the directory
+  // containing the git.exe that initialized the fixture repository.
+  const system = join(windows, 'System32');
+  const git = execFileSync(join(system, 'where.exe'), ['git.exe'], { encoding: 'utf8' })
+    .split(/\r?\n/).find(line => line.trim().length > 0);
+  if (!git) throw new Error('Git for Windows is required for isolated mission tests');
+  return [system, windows, dirname(git.trim())].join(';');
 }
 
 /** Run the CLI with an isolated state root, so tests never touch the developer's real state. */
@@ -400,7 +405,16 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       "    req.on('data', (chunk) => { body += chunk; });",
       "    req.on('end', () => {",
       "      if (journal) fs.appendFileSync(journal, JSON.stringify({ event: 'run', pid: process.pid, ts: Date.now(), requestBytes: body.length }) + '\\n');",
-      "      fs.writeFileSync(artifact, 'controlled harness ran\\n');",
+      "      const path = require('node:path');",
+      "      const target = path.join(path.dirname(journal), 'http-target');",
+      "      let destination = artifact;",
+      "      if (fs.existsSync(target)) {",
+      "        const cwd = fs.readFileSync(target, 'utf8');",
+      "        const paths = require('node:child_process').execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {cwd, encoding:'utf8'}).split('\\0').filter(x => x.startsWith('worktree '));",
+      "        destination = path.join(paths[1].slice(9), 'controlled-harness.txt');",
+      "        fs.writeFileSync(target + '.out', destination);",
+      "      }",
+      "      fs.writeFileSync(destination, 'controlled harness ran\\n');",
       "      res.writeHead(200, { 'content-type': 'text/event-stream' });",
       "      res.write('data: {\"type\":\"RUN_STARTED\"}\\n\\n');",
       "      res.write('data: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"controlled\"}\\n\\n');",
@@ -447,6 +461,36 @@ describe('CP-19 — the production CLI exposes execution state', () => {
       expect(body.result?.lifecycle?.map((entry) => entry.outcome)).toContain('VERIFIED_COMPLETE');
       // Prompt exit: the controlled child is instant, so anything near the child deadline is a hang.
       expect(elapsedMs).toBeLessThan(120_000);
+
+      // L3: a missing pin must not fall back to the available fixture.
+      const env = { EAMILOS_OPENDOTS_URL: `http://127.0.0.1:${port}`, EAMILOS_OPENDOTS_AGENT_ID: 'fixture' };
+      const refused = runCli(['run', 'unavailable pin', '--mission', '--agent', 'missing-l3', '--accept', 'file_exists:controlled-harness.txt'], env, { cwd: project });
+      expect(refused.status).toBeGreaterThan(0);
+      expect(String(refused.stdout)).toContain('missing-l3');
+      expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(1);
+      rmSync(artifact);
+      // The HTTP fixture resolves the isolated Git worktree used by mission run.
+      // Leave room for Git for Windows to create nested worktree refs and lock files.
+      const direct = join(root, 'd');
+      gitInit(direct);
+      const trace = join(root, 'git-events.json');
+      const pinnedEnv = { ...env, GIT_TRACE2_EVENT: trace };
+      writeFileSync(join(root, 'http-target'), direct);
+      const pinned = runCli(['mission', 'run', 'pinned dispatch', '--dir', direct, '--agent', 'opendots:fixture',
+        '--accept', 'file_exists:controlled-harness.txt', '--accept', 'dir_exists:.', '--json'], pinnedEnv, { cwd: project });
+      const gitErrors = pinned.status !== 0 && existsSync(trace)
+        ? readFileSync(trace, 'utf8').split('\n').filter(line => line.includes('"event":"error"')).join('\n').slice(-1000)
+        : '';
+      expect(pinned.status, gitErrors + String(pinned.stderr) + String(pinned.stdout).slice(-500)).toBe(0);
+      const record = JSON.parse(pinned.stdout);
+      expect(record.mission.metadata.requiredHarnessId).toBe('opendots:fixture');
+      expect(record.result.completed).toBe(true);
+      expect(existsSync(readFileSync(join(root, 'http-target.out'), 'utf8'))).toBe(true);
+      expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(2);
+      const failed = runCli(['mission', 'run', 'refuse false success', '--dir', direct, '--agent', 'opendots:fixture',
+        '--accept', 'file_exists:missing-proof.txt', '--json'], env, { cwd: project });
+      expect(failed.status).toBeGreaterThan(0);
+      expect(JSON.parse(failed.stdout).result.completed).toBe(false);
     } finally {
       server.kill();
       await new Promise<void>((resolveExit) => {

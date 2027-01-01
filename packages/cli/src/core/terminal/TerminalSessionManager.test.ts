@@ -34,7 +34,8 @@ describe('TerminalSessionManager waitForExit timeout', () => {
       "const { spawn } = require('node:child_process');",
       "const fs = require('node:fs');",
       "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
-      "fs.writeFileSync(process.argv[1], JSON.stringify({ parent: process.pid, child: child.pid }));",
+      "fs.writeFileSync(process.argv[1] + '.tmp', JSON.stringify({ parent: process.pid, child: child.pid }));",
+      "fs.renameSync(process.argv[1] + '.tmp', process.argv[1]);",
       'setInterval(() => {}, 1000);',
     ].join('\n');
     const session = await manager.createSession('timeout-regression', process.execPath, ['-e', source, pidFile], directory, 'execution');

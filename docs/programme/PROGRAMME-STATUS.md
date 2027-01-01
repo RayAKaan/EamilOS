@@ -1,5 +1,11 @@
 # PROGRAMME STATUS
 
+## MD-018 · 2027-01-02
+
+08B merged in PR #92 at `a024505`. [L3 real agent execution](phase-08/L3-AGENT-EXECUTION.md) is submitted for review. Check the current PR matrix before closure. L4 remains queued.
+
+## Prior record
+
 ## Current engineering work · 2027-01-01
 
 Phase 08B graph control semantics is **SUBMITTED_FOR_ACCEPTANCE** on [#92](https://github.com/RayAKaan/EamilOS/pull/92). See the [handoff](phase-08/08B-HANDOFF.md) for the verified scope and the [execution queue](phase-08/EXECUTION-QUEUE.md) for MD-018 ordering. The candidate requires green checks at its current head. Founder acceptance and release remain separate decisions.

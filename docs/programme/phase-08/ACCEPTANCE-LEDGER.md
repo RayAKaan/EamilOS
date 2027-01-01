@@ -1,5 +1,11 @@
 # Phase 08 — Authoritative Acceptance Ledger
 
+## MD-018 · 2027-01-02
+
+08B merged in PR #92 at `a024505`. [L3 real agent execution](L3-AGENT-EXECUTION.md) is submitted for review. Check the current PR matrix before closure. L4 remains queued.
+
+## Prior record
+
 ## 2027-01-01 · 08B engineering submission
 
 The [B01–B20 reconciliation](08B-ACCEPTANCE.md) supersedes older partial entries. PR #91 at `25fafdf` passed [all six jobs](https://github.com/RayAKaan/EamilOS/actions/runs/53151649958). PR #92 contains the shared fixes, the integrated B17 routes, and stronger B18 assertions. See [handoff](08B-HANDOFF.md) for test scope, candidate checks and limitations. This records engineering work only.

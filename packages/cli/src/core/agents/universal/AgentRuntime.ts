@@ -71,6 +71,11 @@ export class UniversalAgentRuntime {
     const session = await this.createSession(request);
     const manager = getTerminalSessionManager();
     const launch = createLaunchContract(this.definition, request, this.options.executable);
+    // One-shot argv agents may also read piped stdin until EOF. Leaving
+    // this pipe open can stall a valid invocation before its first turn.
+    if (request.mode === 'execution' && launch.promptDelivery === 'argv' && launch.headless) {
+      manager.endInput(session.terminalId);
+    }
     let output = '';
     let exitCode: number | undefined;
     let settled = false;

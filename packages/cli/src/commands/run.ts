@@ -58,42 +58,50 @@ export async function run(
   options: RunOptions
 ): Promise<void> {
   if (options.mission) {
+    if (options.agent !== undefined && (!options.agent.trim() || process.env.EAMILOS_MISSION_DISPATCH === 'off')) {
+      throw new Error('A pinned mission requires a nonempty agent ID and enabled harness dispatch.');
+    }
     const runtimeHost = eamilos ?? await (await import('../core/index.js')).initEamilOS();
     const control = runtimeHost.runtime.missionControl;
     // EAM-P03 CP-11 §P.3: a bare objective must reach execution without an intelligence
     // provider. `--plan` is the explicit opt-in to planning; without it the objective
     // becomes a single deterministic task. No harness detection runs here — the task is
     // created either way and a missing harness surfaces as an actionable resource reason.
-    const mission = await control.create({
-      goal,
-      workingDir: process.cwd(),
-      planningIntent: options.plan ? 'explicit' : 'direct',
-      plannerAvailable: Boolean(options.plan),
-      acceptanceCriteria: options.accept ?? [],
-      metadata: {
-        legacyRunOptions: {
-          strategy: options.strategy,
-          agent: options.agent,
-          provider: options.provider,
-          model: options.model,
+    try {
+      const mission = await control.create({
+        goal,
+        workingDir: process.cwd(),
+        planningIntent: options.plan ? 'explicit' : 'direct',
+        plannerAvailable: Boolean(options.plan),
+        acceptanceCriteria: options.accept ?? [],
+        metadata: {
+          ...(options.agent === undefined ? {} : { requiredHarnessId: options.agent.trim() }),
+          legacyRunOptions: {
+            strategy: options.strategy,
+            agent: options.agent,
+            provider: options.provider,
+            model: options.model,
+          },
         },
-      },
-    });
-    const result = await control.start(mission.id);
-    console.log(JSON.stringify({ mission, ...result }, null, 2));
-    runtimeHost.shutdown();
-    // EAM-P02-DEF-205 (CP-08): one authority decides the exit status. `run --mission`
-    // used to exit 0 whenever nothing ran, so a caller could not distinguish verified
-    // success from "did nothing" for "verification failed".
-    const outcome = classifyMissionOutcome({
-      completed: result.result?.completed,
-      verificationFailed: result.result?.verificationFailed,
-      blocked: result.result?.blocked,
-      idle: result.result?.idle,
-      status: result.result?.status,
-      lifecycleOutcomes: result.result?.lifecycle?.map((entry) => entry.outcome),
-    });
-    process.exitCode = exitCodeFor(outcome);
+      });
+      const result = await control.start(mission.id);
+      console.log(JSON.stringify({ mission, ...result }, null, 2));
+
+      // EAM-P02-DEF-205 (CP-08): one authority decides the exit status. `run --mission`
+      // used to exit 0 whenever nothing ran, so a caller could not distinguish verified
+      // success from "did nothing" for "verification failed".
+      const outcome = classifyMissionOutcome({
+        completed: result.result?.completed,
+        verificationFailed: result.result?.verificationFailed,
+        blocked: result.result?.blocked,
+        idle: result.result?.idle,
+        status: result.result?.status,
+        lifecycleOutcomes: result.result?.lifecycle?.map((entry) => entry.outcome),
+      });
+      process.exitCode = exitCodeFor(outcome);
+    } finally {
+      runtimeHost.shutdown();
+    }
     return;
   }
 
