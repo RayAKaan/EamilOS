@@ -1,6 +1,6 @@
 import { CoordinationEngine } from '../coordination/CoordinationEngine.js';
 import { DEFAULT_FAIRNESS, rankReady, type FairnessPolicy } from './SchedulingOptimization.js';
-import { HarnessScheduler, type ScheduleExecutionResult } from '../execution/HarnessScheduler.js';
+import { HarnessScheduler, ResourceAdmissionRefused, type ScheduleExecutionResult } from '../execution/HarnessScheduler.js';
 import type { WorkerRegistry } from '../distributed/WorkerRegistry.js';
 import { HarnessRegistry } from '../execution/HarnessRegistry.js';
 import type { MissionEngine } from '../mission/MissionEngine.js';
@@ -115,7 +115,7 @@ export interface TaskDispatchRecord {
   /** Scheduler outcome for this task, when an attempt was made. */
   result?: ScheduleExecutionResult;
   /** Set when the task was not attempted. */
-  skipped?: 'NO_ELIGIBLE_HARNESS' | 'NO_ELIGIBLE_WORKER' | 'DISPATCH_ERROR' | 'LIMIT_REACHED' | 'CANCELLED';
+  skipped?: 'RESOURCE_REFUSED' | 'NO_ELIGIBLE_HARNESS' | 'NO_ELIGIBLE_WORKER' | 'DISPATCH_ERROR' | 'LIMIT_REACHED' | 'CANCELLED';
   error?: string;
 }
 
@@ -373,7 +373,7 @@ export class MissionTaskDispatcher {
         if (noHarness) blockedReason = message;
         return {
           taskId: task.id,
-          skipped: noHarness ? 'NO_ELIGIBLE_HARNESS' : 'DISPATCH_ERROR',
+          skipped: error instanceof ResourceAdmissionRefused ? 'RESOURCE_REFUSED' : noHarness ? 'NO_ELIGIBLE_HARNESS' : 'DISPATCH_ERROR',
           error: message,
         };
       }

@@ -557,6 +557,39 @@ describe('pinned subworkflow invocation', () => {
     expect(runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId)).toHaveLength(0);
   });
 
+  it.each(['recursion', 'mapping', 'expansion'])('refuses unsafe pinned child %s without dispatch', async (mode) => {
+    const input = node('input.collection', 'items', { values: { items: Array.from({ length: 63 }, (_, i) => i) } }, {
+      outputs: [{ name: 'items', type: 'collection', required: true }],
+    });
+    const fanout = node('parallel.fanout', 'workers', { maxItems: 64, maxConcurrency: 1, objectiveTemplate: 'Inspect {item}', checks: ['dir_exists:.'] }, {
+      inputs: [{ name: 'collection', type: 'collection', required: true }],
+      outputs: [{ name: 'results', type: 'collection', required: true }],
+    });
+    const child = graphs.publish({
+      schemaVersion: 1, id: newGraphId(), name: 'bounded child', revision: 1, nodes: [input, fanout],
+      edges: [{ id: 'items-fanout', from: { nodeId: input.id, port: 'items' }, to: { nodeId: fanout.id, port: 'collection' }, kind: 'data' }],
+      inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const invoke = node('subworkflow.invoke', 'invoke', {
+      revisionId: child.id, ...(mode === 'mapping' ? { outputMapping: { answer: input.id } } : {}),
+    });
+    const parent = graphs.publish({
+      schemaVersion: 1, id: mode === 'recursion' ? child.graphId : newGraphId(), name: 'parent', revision: 2,
+      nodes: [invoke], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
+    }, NOW);
+    const started = await runtime.start({ revisionId: parent.id, idempotencyKey: mode, workspaceRoot: workspace });
+    expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const result = await runtime.run(started.graphExecutionId);
+    expect(result.state).toBe('BLOCKED');
+    expect(result.blockedReason).toContain({ recursion: 'recursive subworkflow', mapping: 'output mapping', expansion: '64-node invocation bound after expansion' }[mode]);
+    const children = runtime.list().filter((entry) => entry.parentExecutionId === started.graphExecutionId);
+    expect(children).toHaveLength(mode === 'expansion' ? 1 : 0);
+    for (const entry of children) {
+      expect(entry.expansions ?? []).toHaveLength(0);
+      expect(missions.snapshot(entry.missionId).tasks).toHaveLength(2);
+    }
+  });
+
   it('refuses nested subworkflow invocation before child execution starts', async () => {
     const leaf = graphs.publish({ schemaVersion: 1, id: newGraphId(), name: 'leaf', revision: 1, nodes: [], edges: [], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW }, NOW);
     const nestedInvoke = node('subworkflow.invoke', 'nested invoke', { revisionId: leaf.id });
@@ -643,6 +676,9 @@ describe('pinned subworkflow invocation', () => {
       ], inputs: [], outputs: [], createdAt: NOW, updatedAt: NOW,
     };
     const parentRevision = graphs.publish(parent, NOW);
+    // Publishing a replacement with no usable output must not retarget the pinned invocation.
+    const replacement = graphs.publish({ ...child, revision: 2, nodes: [], edges: [] }, NOW);
+    expect(replacement.id).not.toBe(childRevision.id);
     const inheritedResourcePolicy = { freeOnly: true, maxConcurrentTasks: 2 };
     const inheritedPermissions = ['command.run:/usr/bin/node'];
     const started = await runtime.start({ revisionId: parentRevision.id, idempotencyKey: 'pinned-child-once', workspaceRoot: workspace, inputs: { variables: { payload: { value: 'typed-mapped-value' } } }, permissions: inheritedPermissions, resourcePolicy: inheritedResourcePolicy });
@@ -659,7 +695,10 @@ describe('pinned subworkflow invocation', () => {
 });
 
 describe('bounded finite fan-out', () => {
-  it('persists stable item instances before dispatch, preserves duplicate slots and enforces the stricter fan-out cap', async () => {
+  // macOS CI previously lost the recovered completion on the third run.
+  // Each iteration gets fresh mission stores, worktrees, and real child processes.
+  const runs = process.platform === 'darwin' && process.env.CI ? [1, 2, 3, 4, 5] : [1];
+  it.each(runs)('persists stable item instances before dispatch, preserves duplicate slots and enforces the stricter fan-out cap (run %i)', async () => {
     const timingFile = join(dir, 'fanout-times.csv');
     const harness = writeNodeHarness('fanout-harness', [
       "const fs = require('node:fs');",
@@ -1015,7 +1054,20 @@ describe('bounded retry through production graph dispatch', () => {
     const { createUniversalHarnessAdapters } = await import('../../execution/UniversalHarnessAdapter.js');
     const onlyRetryHarness = new HarnessRegistry(false, agentRegistry);
     for (const adapter of createUniversalHarnessAdapters(agentRegistry)) onlyRetryHarness.register(adapter);
-    const retryRuntime = new GraphRuntime({ graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'retry-execs'), skillRoot: join(dir, 'skills'), missions, harnessRegistry: onlyRetryHarness });
+    const { ResourceGate } = await import('../../execution/ResourceGate.js');
+    class ControlledGate extends ResourceGate {
+      override get active() { return true; }
+      override decide() {
+        return { harnessId: available ? 'custom:retry-demonstration' : null, reason: available ? 'capacity restored' : 'capacity unavailable', decision: null, preferenceOverridden: false };
+      }
+    }
+    let available = false;
+    const gate = new ControlledGate(null, () => { throw new Error('unexpected controls lookup'); });
+    const createRuntime = () => new GraphRuntime({
+      graphRoot: join(dir, 'graphs'), executionRoot: join(dir, 'retry-execs'), skillRoot: join(dir, 'skills'),
+      missions, harnessRegistry: onlyRetryHarness, resourceGate: gate,
+    });
+    let retryRuntime = createRuntime();
     writeFileSync(join(workspace, 'verify-remediated.js'), "const fs = require('node:fs'); process.exit(fs.existsSync('REMEDIATED.txt') ? 0 : 1);\n");
     writeFileSync(join(workspace, 'verify-never.js'), "const fs = require('node:fs'); process.exit(fs.existsSync('NEVER_CREATED.txt') ? 0 : 1);\n");
     const baseGraph = simpleGraph('bounded-retry');
@@ -1025,6 +1077,16 @@ describe('bounded retry through production graph dispatch', () => {
     const revision = graphs.publish(graph, NOW);
     const started = await retryRuntime.start({ revisionId: revision.id, idempotencyKey: 'real-retry', workspaceRoot: workspace });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    const denied = await retryRuntime.run(started.graphExecutionId, { workingDir: workspace });
+    expect(denied.state, JSON.stringify(denied)).toBe('WAITING');
+    expect(denied.waitingReason).toContain('capacity unavailable');
+    expect(existsSync(processLog)).toBe(false);
+    expect(missions.snapshot(started.missionId!).tasks.find((task) => task.id === `gt_${graph.id}_${graph.nodes[1].id}`)).toMatchObject({ state: 'READY', attempt: 0 });
+    retryRuntime.close();
+    retryRuntime = createRuntime();
+    expect((await retryRuntime.run(started.graphExecutionId)).state).toBe('WAITING');
+    expect(existsSync(processLog)).toBe(false);
+    available = true;
     const summary = await retryRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 5, timeoutMs: 10000 });
     expect(summary.state, summary.blockedReason).toBe('VERIFIED_COMPLETE');
     expect(readFileSync(counterFile, 'utf8').trim()).toBe('2');
@@ -1452,6 +1514,8 @@ describe('durable wait and resume', () => {
     const revision = graphs.publish(graph, NOW);
     const started = await runtime.start({ revisionId: revision.id, idempotencyKey: 'time-gate-restart', workspaceRoot: workspace });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
+    await expect(runtime.resume(started.graphExecutionId, wait.id)).rejects.toThrow(/has not reached a durable wait/);
+    expect(runtime.get(started.graphExecutionId)?.resumedNodeIds ?? []).toEqual([]);
     const waiting = await runtime.run(started.graphExecutionId);
     expect(waiting.state).toBe('WAITING');
     const deadline = runtime.get(started.graphExecutionId)?.waitDeadlines?.[wait.id];
@@ -1634,7 +1698,7 @@ describe('B17 - integrated production-path control-flow demonstration', () => {
       outputs: [{ name: 'items', type: 'collection', required: true }],
     });
     const fan = node('parallel.fanout', 'mapped work', {
-      maxItems: 2, maxConcurrency: 1, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:b17-child-ran.txt'],
+      maxItems: 2, maxConcurrency: 2, objectiveTemplate: 'Inspect {item}', checks: ['file_exists:b17-child-ran.txt'],
     }, {
       inputs: [{ name: 'collection', type: 'collection', required: true }],
       outputs: [{ name: 'results', type: 'collection', required: true }],
@@ -1678,10 +1742,10 @@ describe('B17 - integrated production-path control-flow demonstration', () => {
       missions, harnessRegistry, approvalStore: approvals,
     });
     const started = await integratedRuntime.start({
-      revisionId: revision.id, idempotencyKey: 'b17-integrated-true', workspaceRoot: workspace,
+      revisionId: revision.id, idempotencyKey: `b17-integrated-${choose}`, workspaceRoot: workspace, resourcePolicy: { maxConcurrentTasks: 1 },
     });
     expect(started.accepted, JSON.stringify(started.refusal)).toBe(true);
-    const summary = await integratedRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 8 });
+    const summary = await integratedRuntime.run(started.graphExecutionId, { workingDir: workspace, maxPasses: 8, maxConcurrency: 4 });
     expect(summary.state, summary.blockedReason).toBe('WAITING');
     const taskByNode = new Map(summary.tasks.map((task) => [task.nodeId, task]));
     expect(taskByNode.get(condition.id)?.state).toBe('COMPLETED');
@@ -2082,6 +2146,13 @@ describe('B18 - mandatory negative matrix', () => {
     expect(summary.state).toBe('BLOCKED');
     expect(summary.blockedReason).toContain('exact executable and argument vector');
     expect(missions.snapshot(started.missionId!).tasks[0]?.state).toBe('BLOCKED');
+  });
+
+  it('rejects an invalid resource limit before creating a mission', async () => {
+    const revision = graphs.publish(simpleGraph(), NOW);
+    const result = await runtime.start({ revisionId: revision.id, idempotencyKey: 'invalid-cap', workspaceRoot: workspace, resourcePolicy: { maxConcurrentTasks: 0 } });
+    expect(result).toMatchObject({ accepted: false, refusal: { code: 'invalid_resource_policy' } });
+    expect(missionStore.list()).toHaveLength(0);
   });
 
   it('15 - resource policy escalation refuses', async () => {

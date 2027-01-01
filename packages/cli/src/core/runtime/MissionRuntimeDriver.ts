@@ -232,6 +232,7 @@ export class MissionRuntimeDriver implements RuntimeDriver {
         retryable: true,
         costUsd: 0,
         blockedOnHarness: noHarness,
+        ...(record?.skipped === 'RESOURCE_REFUSED' ? { blockedOnResource: true } : {}),
         blockedReason: record?.error ?? summary.blockedReason ?? 'No harness could execute this task.',
       };
     }
@@ -470,6 +471,7 @@ export class MissionRuntimeDriver implements RuntimeDriver {
         retryable: true,
         costUsd: 0,
         blockedOnHarness: noHarness,
+        ...(record?.skipped === 'RESOURCE_REFUSED' ? { blockedOnResource: true } : {}),
         blockedReason: record?.error ?? fallbackReason ?? 'No harness could execute this task.',
       };
     }
