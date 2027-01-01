@@ -306,7 +306,7 @@ describe('CP-06 — skill delivery is composed into the attempt prompt', () => {
 describe('CP-06 — a real process runs, and it is the ONLY kind of evidence accepted', () => {
   it('the harness receives the composed prompt as a real process and leaves a real pid', async () => {
     // Register the controlled harness as an actual executable harness.
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const harness = writeNodeHarness('controlled-harness', [
       "const fs = require('node:fs');",
       "const args = process.argv.slice(2);",
@@ -646,7 +646,7 @@ describe('bounded finite fan-out', () => {
       "else if (prompt.includes('cancel')) { fs.appendFileSync(timing + '.cancel-pids', `cancel:${process.pid}\n`); setTimeout(() => {}, 30000); }",
       "else { setTimeout(() => { finish(); process.exit(0); }, 250); }",
     ].join('\n'));
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:bounded-fanout', name: 'Controlled fan-out harness',
       invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
@@ -845,7 +845,7 @@ describe('parallel graph wave execution', () => {
       "const started = Date.now();",
       "setTimeout(() => { fs.appendFileSync(timing, `${started},${Date.now()}\n`); process.exit(0); }, 350);",
     ].join('\n'));
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:parallel-wave', name: 'Controlled parallel-wave harness',
       invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
@@ -906,7 +906,7 @@ describe('bounded retry through production graph dispatch', () => {
       "fs.appendFileSync(log, `${count}\n`);",
       "if (count >= 2) fs.writeFileSync('REMEDIATED.txt', 'repaired');",
     ].join('\n'));
-    const agentRegistry = new UniversalAgentRegistry();
+    const agentRegistry = new UniversalAgentRegistry([]);
     const registration = registerCustomHarness(agentRegistry, {
       id: 'custom:retry-demonstration', name: 'Controlled retry demonstration',
       invocation: { executable: harness.executable, flags: harness.flags, promptPlacement: 'append' },
