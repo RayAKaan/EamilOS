@@ -157,14 +157,15 @@ function stderrForAssertion(result: ReturnType<typeof runCli>): string {
  * `npm ci` installs `opencode-ai` as an optional dependency, so on CI `opencode` resolves from
  * `node_modules/.bin`. The dispatch-off legacy loop then executes it for real and it never exits
  * (MD-018 diagnostic: probe 0 AVAILABLE, no `loop.execute.end`, one live ChildProcess at 30/90/150s).
- * A globally installed agent can produce the same failure even without node_modules.
- * The CLI and controlled OpenDots server are both launched with process.execPath.
- * Keep OS utilities available without inheriting developer or package-manager bins.
+ * Removing package-manager directories keeps the policy tests policy-only; the dispatch-enabled
+ * case below supplies its harness through the OpenDots HTTP adapter instead of PATH.
  */
 function controlledPath(): string {
-  if (process.platform !== 'win32') return '/usr/bin:/bin';
-  const windows = process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows';
-  return [join(windows, 'System32'), windows].join(';');
+  const separator = process.platform === 'win32' ? ';' : ':';
+  return (process.env.PATH ?? process.env.Path ?? '')
+    .split(separator)
+    .filter((entry) => entry !== '' && !/[\\/]node_modules[\\/]/.test(entry))
+    .join(separator);
 }
 
 /** Run the CLI with an isolated state root, so tests never touch the developer's real state. */
